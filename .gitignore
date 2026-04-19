@@ -1,0 +1,15 @@
+# plugin build output
+plugin/**/bin/
+plugin/**/obj/
+
+# copyrighted game and BepInEx DLLs
+plugin/**/Libs/
+
+# tooling, decompiled source and downloaded game files
+depots/
+
+# macOS
+.DS_Store
+
+# local docs
+docs/
