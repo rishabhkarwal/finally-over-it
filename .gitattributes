@@ -1,0 +1,2 @@
+# detect text files and store them with LF line endings
+* text=auto
