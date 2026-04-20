@@ -9,7 +9,9 @@ import numpy as np
 HOST = "127.0.0.1"
 PORT = 9999
 
-EPISODE_TIMEOUT    = 600.0
+EPISODE_TIMEOUT    = 120.0  # hard cap per episode, in seconds of game time
+STALL_STEPS        = 600  # restart if max_height hasn't improved in this many steps (~5 s at 120 fps)
+ACTION_SMOOTHING   = 0.3  # EMA alpha: lower is smoother but slower (0 frozen, 1 raw)
 COMPLETION_HEIGHT  = 85.0
 CHECKPOINT_HEIGHTS = [
     3.3,   # dead tree top
@@ -45,10 +47,12 @@ class GettingOverItEnv(gym.Env):
             high=np.array([ 30.0,  30.0], dtype=np.float32),
         )
 
-        self._prev_height = 0.0
-        self._max_height  = 0.0
-        self._checkpoints = set()
-        self._stall_steps  = 0
+        self._prev_height   = 0.0
+        self._max_height    = 0.0
+        self._checkpoints   = set()
+        self._stall_steps   = 0
+        self._smooth_action = np.zeros(2, dtype=np.float32)
+        self._episode_start = 0.0
 
         self._connect()
 
@@ -70,20 +74,31 @@ class GettingOverItEnv(gym.Env):
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
         # a reset sets ActionReady in the plugin, which releases one obs through DoReset
-        self._send({"cmd": "reset"})
-        raw = self._recv()
-        self._prev_height = raw.get("py", 0.0)
-        self._max_height  = self._prev_height
-        self._checkpoints = set()
-        self._stall_steps  = 0
+        for attempt in range(5):
+            self._send({"cmd": "reset"})
+            raw = self._recv()
+            if raw.get("py", 0.0) > -5.0:
+                break
+            print(f"[warn] bad reset (py={raw.get('py', 0):.2f}), retrying ({attempt+1}/5)")
+        self._prev_height   = raw.get("py", 0.0)
+        self._max_height    = self._prev_height
+        self._checkpoints   = set()
+        self._stall_steps   = 0
+        self._smooth_action = np.zeros(2, dtype=np.float32)
+        self._episode_start = raw.get("game_time", 0.0)
         return self._obs(raw), {}
 
     def step(self, action):
         action = np.clip(action, self.action_space.low, self.action_space.high)
-        self._send({"cmd": "step", "mouse_dx": float(action[0]), "mouse_dy": float(action[1])})
+        self._smooth_action = (ACTION_SMOOTHING * action
+                               + (1.0 - ACTION_SMOOTHING) * self._smooth_action)
+        self._send({"cmd": "step", "mouse_dx": float(self._smooth_action[0]),
+                                   "mouse_dy": float(self._smooth_action[1])})
         raw = self._recv()
+        stalled   = self._stall_steps > STALL_STEPS
         terminated = bool(raw.get("done", False))
-        truncated  = float(raw.get("game_time", 0)) > EPISODE_TIMEOUT
+        elapsed   = float(raw.get("game_time", 0)) - self._episode_start
+        truncated  = elapsed > EPISODE_TIMEOUT or stalled
         info = {
             "height":     raw.get("py", 0),
             "max_height": self._max_height,
@@ -109,7 +124,7 @@ class GettingOverItEnv(gym.Env):
 
         if h > self._max_height:
             r += (h - self._max_height) * 5.0
-            self._max_height = h
+            self._max_height  = h
             self._stall_steps = 0
         else:
             self._stall_steps += 1
@@ -125,7 +140,7 @@ class GettingOverItEnv(gym.Env):
         r -= 0.005
 
         if raw.get("done", False) and h > COMPLETION_HEIGHT:
-            elapsed = raw.get("game_time", EPISODE_TIMEOUT)
+            elapsed = raw.get("game_time", self._episode_start + EPISODE_TIMEOUT) - self._episode_start
             r += 1000.0 + max(0.0, 300.0 - elapsed) * 5.0
 
         return float(r)

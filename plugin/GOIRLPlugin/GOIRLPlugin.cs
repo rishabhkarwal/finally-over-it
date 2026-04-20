@@ -28,18 +28,21 @@ namespace GOIRLPlugin
         public static volatile bool ResetRequested = false;
         public static volatile bool ClientConnected = false;
 
+        public static BepInEx.Logging.ManualLogSource Log;
+
         private Harmony _harmony;
         private Thread  _serverThread;
 
         private void Awake()
         {
-            Logger.LogInfo("GOI RL Plugin initialising");
+            Log = Logger;
+            Log.LogInfo("GOI RL Plugin initialising");
             Application.runInBackground = true;
+            Screen.SetResolution(1312, 848, false);
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(GOIRLPlugin).Assembly);
             _serverThread = new Thread(ServerLoop) { IsBackground = true, Name = "GOIRLPlugin-Server" };
             _serverThread.Start();
-            Logger.LogInfo("Listening on 127.0.0.1:9999");
         }
 
         private void OnDestroy()
@@ -48,9 +51,24 @@ namespace GOIRLPlugin
             _serverThread = null;
         }
 
+        private static int ReadPort()
+        {
+            // each instance reads its port from BepInEx/port.txt (default 9999)
+            try
+            {
+                string path = System.IO.Path.Combine(Paths.BepInExRootPath, "port.txt");
+                if (System.IO.File.Exists(path))
+                    return int.Parse(System.IO.File.ReadAllText(path).Trim());
+            }
+            catch { }
+            return 9999;
+        }
+
         private static void ServerLoop()
         {
-            var listener = new TcpListener(IPAddress.Loopback, 9999);
+            int port = ReadPort();
+            Log.LogInfo($"Listening on 127.0.0.1:{port}");
+            var listener = new TcpListener(IPAddress.Loopback, port);
             listener.Start();
 
             while (true)
