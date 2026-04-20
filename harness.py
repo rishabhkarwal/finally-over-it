@@ -9,17 +9,22 @@ import time
 HOST = "127.0.0.1"
 PORT = 9999
 
-# discrete actions as (mouse_dx, mouse_dy)
+# 8 directions x 2 magnitudes (50%, 100% of 30) + no-op = 17 actions
+_D = 30.0
+_H = _D * 0.5               # half magnitude
+_X = _D * 0.707  # diagonal full (30 x 1/sqrt(2))
+_Y = _H * 0.707             # diagonal half
 ACTIONS = [
-    ( 20.0,   0.0),
-    (-20.0,   0.0),
-    (  0.0,  20.0),
-    (  0.0, -20.0),
-    ( 15.0,  15.0),
-    (-15.0,  15.0),
-    ( 15.0, -15.0),
-    (-15.0, -15.0),
+    # no-op
     (  0.0,   0.0),
+    # cardinal, half
+    ( _H,    0.0), (-_H,   0.0), (  0.0,  _H), (  0.0, -_H),
+    # cardinal, full
+    ( _D,    0.0), (-_D,   0.0), (  0.0,  _D), (  0.0, -_D),
+    # diagonal, half
+    ( _Y,   _Y), (-_Y,  _Y), ( _Y, -_Y), (-_Y, -_Y),
+    # diagonal, full
+    ( _X,   _X), (-_X,  _X), ( _X, -_X), (-_X, -_X),
 ]
 
 # hold each action this many frames, about 0.2 s at 50 Hz, for slow deliberate moves

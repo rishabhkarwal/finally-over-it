@@ -11,7 +11,18 @@ PORT = 9999
 
 EPISODE_TIMEOUT    = 600.0
 COMPLETION_HEIGHT  = 85.0
-CHECKPOINT_HEIGHTS = [10.0, 25.0, 40.0, 55.0, 70.0]  # dummy values
+CHECKPOINT_HEIGHTS = [
+    3.3,   # dead tree top
+    8.8,   # rock top
+    16.0,  # house top
+    22.0,  # pipe
+    32.5,  # barrels
+    47.2,  # zig zag
+    54.3,  # trash can
+    62.3,  # red bar
+    66.7,  # tunnel base
+    75.4,  # second light top
+]
 
 class GettingOverItEnv(gym.Env):
     metadata = {"render_modes": ["human"]}
@@ -23,10 +34,12 @@ class GettingOverItEnv(gym.Env):
         self.sock = None
         self.file = None
 
+        # bounds from recorded play; angle accumulates without bound, so leave headroom
         self.observation_space = gym.spaces.Box(
-            low=np.array( [-200, -50, -100, -100, -360, -500,    0,  -50, 0], dtype=np.float32),
-            high=np.array([ 200, 200,  100,  100,  360,  500, 7200,  200, 1], dtype=np.float32),
+            low=np.array( [ -60,  -10, -20000, -800, -1.2,    0,  -10, 0], dtype=np.float32),
+            high=np.array([  30,  100,   1000,  800,  0.8, 7200,  100, 1], dtype=np.float32),
         )
+        # obs: px, py, hammer_angle, hammer_angvel, hammer_ext, game_time, max_height, done
         self.action_space = gym.spaces.Box(
             low=np.array( [-30.0, -30.0], dtype=np.float32),
             high=np.array([ 30.0,  30.0], dtype=np.float32),
@@ -121,10 +134,9 @@ class GettingOverItEnv(gym.Env):
         return np.array([
             raw.get("px",            0.0),
             raw.get("py",            0.0),
-            raw.get("vx",            0.0),
-            raw.get("vy",            0.0),
             raw.get("hammer_angle",  0.0),
             raw.get("hammer_angvel", 0.0),
+            raw.get("hammer_ext",    0.0),
             raw.get("game_time",     0.0),
             raw.get("max_height",    self._max_height),
             float(raw.get("done",    False)),

@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using BepInEx;
 using HarmonyLib;
 using UnityEngine;
 
@@ -11,6 +13,12 @@ namespace GOIRLPlugin
         static System.Reflection.FieldInfo _inputsToSkip;
         static System.Reflection.FieldInfo _mouseSnap;
 
+        // passive recording state
+        static StreamWriter _log;
+        static float _lastPy    = float.MaxValue;
+        static float _lastAngle = float.MaxValue;
+        static float _lastExt   = float.MaxValue;
+
         static void CacheFields()
         {
             if (_pauseInputTimer != null) return;
@@ -20,7 +28,37 @@ namespace GOIRLPlugin
             _mouseSnap       = typeof(PlayerControl).GetField("mouseSnap",       f);
         }
 
-        // clear pauseInputTimer and inputsToSkip first, or the guard zeroes our injected axes
+        static void OpenLog()
+        {
+            if (_log != null) return;
+            string path = Path.Combine(Paths.BepInExRootPath, "record.log");
+            _log = new StreamWriter(path, append: false) { AutoFlush = true };
+            _log.WriteLine("# t  px  py  angle  angvel  ext");
+        }
+
+        static void MaybeRecord(PlayerControl instance)
+        {
+            OpenLog();
+            float py    = instance.transform.position.y;
+            float angle = instance.hj.jointAngle;
+            float ext   = instance.sj.jointTranslation;
+
+            bool moved = Math.Abs(py - _lastPy)       > 0.01f
+                      || Math.Abs(angle - _lastAngle)  > 0.5f
+                      || Math.Abs(ext   - _lastExt)    > 0.005f;
+
+            if (!moved) return;
+
+            _lastPy    = py;
+            _lastAngle = angle;
+            _lastExt   = ext;
+
+            float px     = instance.transform.position.x;
+            float angvel = instance.hj.jointSpeed;
+            float t      = Time.time;
+            _log.WriteLine($"{t:F2} {px:F3} {py:F3} {angle:F1} {angvel:F1} {ext:F3}");
+        }
+
         static void Prefix(PlayerControl __instance)
         {
             if (!GOIRLPlugin.ClientConnected) return;
@@ -30,10 +68,13 @@ namespace GOIRLPlugin
             _mouseSnap?.SetValue(__instance, false);
         }
 
-        // after physics steps, snapshot state and block until the trainer replies
         static void Postfix(PlayerControl __instance)
         {
-            if (!GOIRLPlugin.ClientConnected) return;
+            if (!GOIRLPlugin.ClientConnected)
+            {
+                MaybeRecord(__instance);
+                return;
+            }
 
             if (GOIRLPlugin.ResetRequested)
             {
