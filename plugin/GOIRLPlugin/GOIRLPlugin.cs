@@ -22,23 +22,40 @@ namespace GOIRLPlugin
         public static volatile bool ObsReady       = false;
 
         // written by server thread, read by Unity thread
-        public static float         ActionDX       = 0f;
-        public static float         ActionDY       = 0f;
-        public static volatile bool ActionReady    = false;
-        public static volatile bool ResetRequested = false;
+        public static float         ActionDX        = 0f;
+        public static float         ActionDY        = 0f;
+        public static volatile bool ActionReady     = false;
+        public static volatile bool ResetRequested  = false;
+        public static volatile bool StartRequested  = false;
         public static volatile bool ClientConnected = false;
+
+        // set by PatchPlayerControlStart once the gameplay scene is loaded
+        public static volatile bool InGame = false;
 
         public static BepInEx.Logging.ManualLogSource Log;
 
         private Harmony _harmony;
         private Thread  _serverThread;
 
+        private int _resolutionFrames = 60;  // enforce the resolution for the first 60 frames
+
+        private void Update()
+        {
+            if (_resolutionFrames > 0)
+            {
+                Screen.SetResolution(640, 400, false);
+                AudioListener.volume = 0f;
+                _resolutionFrames--;
+            }
+        }
+
         private void Awake()
         {
             Log = Logger;
             Log.LogInfo("GOI RL Plugin initialising");
             Application.runInBackground = true;
-            Screen.SetResolution(1312, 848, false);
+            Screen.SetResolution(640, 400, false);
+            AudioListener.volume = 0f;  // silence all Unity audio for this instance
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(GOIRLPlugin).Assembly);
             _serverThread = new Thread(ServerLoop) { IsBackground = true, Name = "GOIRLPlugin-Server" };
@@ -86,6 +103,35 @@ namespace GOIRLPlugin
             var writer = new StreamWriter(client.GetStream(), Encoding.UTF8) { AutoFlush = true };
 
             ClientConnected = true;
+
+            // wait for "start", call Loader.StartGame and wait for PlayerControl.Start; skip if already in game
+            if (!InGame)
+            {
+                // wait for the trainer's {"cmd":"start"}
+                string startLine = reader.ReadLine();
+                if (startLine == null) { ClientConnected = false; return; }
+
+                if (startLine.IndexOf("\"start\"", StringComparison.Ordinal) >= 0)
+                {
+                    StartRequested = true;
+
+                    // wait up to 90 s for InGame (set by PatchPlayerControlStart)
+                    var deadline = DateTime.UtcNow.AddSeconds(90);
+                    while (!InGame && DateTime.UtcNow < deadline)
+                        Thread.Sleep(50);
+                }
+
+                if (!InGame)
+                {
+                    writer.WriteLine("{\"status\":\"start_timeout\"}");
+                    ClientConnected = false;
+                    return;
+                }
+
+                writer.WriteLine("{\"status\":\"in_game\"}");
+            }
+
+            // RL obs and action loop
             while (client.Connected)
             {
                 while (!ObsReady)

@@ -7,7 +7,7 @@ from stable_baselines3.common.vec_env import SubprocVecEnv
 
 from environment import GettingOverItEnv
 
-PORTS = [9999, 10000]
+PORTS = [9999, 10000, 10001, 10002, 10003]
 
 
 def make_env(port):
@@ -39,7 +39,7 @@ if __name__ == "__main__":
             net_arch=dict(pi=[256, 256], vf=[256, 256]),
             activation_fn=torch.nn.Tanh,
         ),
-        device="cpu",  # MPS does not help MLP policies
+        device="cpu",
         tensorboard_log="./logs/",
         verbose=1,
     )

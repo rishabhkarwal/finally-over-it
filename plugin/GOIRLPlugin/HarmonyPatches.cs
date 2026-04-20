@@ -208,6 +208,43 @@ namespace GOIRLPlugin
         }
     }
 
+    // loader patches drive the menu to in-game transition over TCP
+
+    // when safeToClick, loadFinished and StartRequested are all set, call StartGame directly
+    [HarmonyPatch(typeof(Loader), "Update")]
+    static class PatchLoaderUpdate
+    {
+        static readonly System.Reflection.BindingFlags F =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+
+        static void Postfix(Loader __instance)
+        {
+            if (!GOIRLPlugin.StartRequested) return;
+
+            bool safe   = (bool)(typeof(Loader).GetField("safeToClick",  F)?.GetValue(__instance) ?? false);
+            bool loaded = (bool)(typeof(Loader).GetField("loadFinished", F)?.GetValue(__instance) ?? false);
+
+            if (!safe || !loaded) return;  // intro still running, so try next frame
+
+            GOIRLPlugin.StartRequested = false;
+            __instance.StartGame();  // deletes saves and triggers ContinueGame, which loads the scene
+        }
+    }
+
+    // PlayerControl.Start means the gameplay scene is live; push a first obs to unblock HandleClient
+    [HarmonyPatch(typeof(PlayerControl), "Start")]
+    static class PatchPlayerControlStart
+    {
+        static void Postfix()
+        {
+            GOIRLPlugin.InGame     = true;
+            GOIRLPlugin.LatestObs  = new ObsData { px = -44.292595f, py = -2.4218144f, game_time = Time.time };
+            GOIRLPlugin.ObsReady   = true;
+        }
+    }
+
+    // input patches
+
     // clear ActionReady after mouseY, which is always read second, so both axes see the action
     [HarmonyPatch(typeof(Rewired.Player), "GetAxis", new[] { typeof(string) })]
     static class PatchRewiredGetAxis
@@ -244,13 +281,12 @@ namespace GOIRLPlugin
         static bool Prefix() => !GOIRLPlugin.ClientConnected;
     }
 
-    // force the cursor free each Update in case something re-locks it
+    // keep the cursor free either way
     [HarmonyPatch(typeof(PlayerControl), "Update")]
     static class PatchCursorEveryFrame
     {
         static void Postfix()
         {
-            if (!GOIRLPlugin.ClientConnected) return;
             if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
             if (!Cursor.visible) Cursor.visible = true;
         }
