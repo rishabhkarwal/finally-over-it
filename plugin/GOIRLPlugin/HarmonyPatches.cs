@@ -4,13 +4,37 @@ using UnityEngine;
 
 namespace GOIRLPlugin
 {
-    // hook PlayerControl.FixedUpdate, where Rewired input is read and joints are driven
     [HarmonyPatch(typeof(PlayerControl), "FixedUpdate")]
     static class PatchPlayerControlFixedUpdate
     {
+        static System.Reflection.FieldInfo _pauseInputTimer;
+        static System.Reflection.FieldInfo _inputsToSkip;
+        static System.Reflection.FieldInfo _mouseSnap;
+
+        static void CacheFields()
+        {
+            if (_pauseInputTimer != null) return;
+            var f = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            _pauseInputTimer = typeof(PlayerControl).GetField("pauseInputTimer", f);
+            _inputsToSkip    = typeof(PlayerControl).GetField("inputsToSkip",    f);
+            _mouseSnap       = typeof(PlayerControl).GetField("mouseSnap",       f);
+        }
+
+        // clear pauseInputTimer and inputsToSkip first, or the guard zeroes our injected axes
+        static void Prefix(PlayerControl __instance)
+        {
+            if (!GOIRLPlugin.ClientConnected) return;
+            CacheFields();
+            _pauseInputTimer?.SetValue(__instance, 0f);
+            _inputsToSkip?.SetValue(__instance, 0);
+            _mouseSnap?.SetValue(__instance, false);
+        }
+
+        // after physics steps, snapshot state and block until the trainer replies
         static void Postfix(PlayerControl __instance)
         {
-            // handle the reset before writing obs
+            if (!GOIRLPlugin.ClientConnected) return;
+
             if (GOIRLPlugin.ResetRequested)
             {
                 GOIRLPlugin.ResetRequested = false;
@@ -18,20 +42,18 @@ namespace GOIRLPlugin
                 return;
             }
 
-            // read physics state from the mapped fields
             var obs = new ObsData
             {
-                px           = __instance.transform.position.x,
-                py           = __instance.transform.position.y,
-                hammer_angle = __instance.hj.jointAngle,
-                hammer_angvel= __instance.hj.jointSpeed,
-                hammer_ext   = __instance.sj.jointTranslation,
+                px             = __instance.transform.position.x,
+                py             = __instance.transform.position.y,
+                hammer_angle   = __instance.hj.jointAngle,
+                hammer_angvel  = __instance.hj.jointSpeed,
+                hammer_ext     = __instance.sj.jointTranslation,
                 hammer_ext_vel = __instance.sj.jointSpeed,
-                game_time    = Time.time,
-                done         = PatchOpenGift.Triggered,
+                game_time      = Time.time,
+                done           = PatchOpenGift.Triggered,
             };
 
-            // hammer linear velocity; Saviour.hammer is a Rigidbody2D
             var hammerRb = GetHammerRb();
             if (hammerRb != null)
             {
@@ -39,23 +61,19 @@ namespace GOIRLPlugin
                 obs.vy = hammerRb.velocity.y;
             }
 
-            obs.max_height = Math.Max(GOIRLPlugin.LatestObs?.max_height ?? obs.py, obs.py);
+            float prevMax = GOIRLPlugin.LatestObs?.max_height ?? obs.py;
+            obs.max_height = Math.Max(prevMax, obs.py);
             PatchOpenGift.Triggered = false;
 
             GOIRLPlugin.LatestObs = obs;
             GOIRLPlugin.ObsReady  = true;
 
-            // hold this physics frame until the trainer sends an action
-            int waited = 0;
             while (!GOIRLPlugin.ActionReady)
-            {
                 System.Threading.Thread.Sleep(0);
-                if (++waited > 10000) break;
-            }
-            GOIRLPlugin.ActionReady = false;
         }
 
         static Rigidbody2D _hammerRb;
+
         static Rigidbody2D GetHammerRb()
         {
             if (_hammerRb != null) return _hammerRb;
@@ -64,7 +82,7 @@ namespace GOIRLPlugin
                 var field = AccessTools.Field(typeof(Saviour), "hammer");
                 _hammerRb = field?.GetValue(null) as Rigidbody2D;
             }
-            catch { /* retry next frame */ }
+            catch { }
             return _hammerRb;
         }
 
@@ -77,37 +95,59 @@ namespace GOIRLPlugin
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[GOIRLPlugin] Saviour.ResetPlayerButNotDialogue failed: " + e.Message);
-
-                // fallback: reset physics to the known start position by hand
+                Debug.LogWarning("[GOIRLPlugin] reset fallback: " + e.Message);
                 var rb = instance.GetComponent<Rigidbody2D>();
                 if (rb != null) { rb.velocity = Vector2.zero; rb.angularVelocity = 0f; }
                 instance.transform.position = new Vector3(-44.292595f, -2.4218144f, 0f);
                 instance.transform.rotation = Quaternion.identity;
             }
 
-            GOIRLPlugin.LatestObs  = new ObsData { px = -44.292595f, py = -2.4218144f, game_time = Time.time };
-            GOIRLPlugin.ObsReady   = true;
-            GOIRLPlugin.ActionReady= false;
-            PatchOpenGift.Triggered= false;
+            GOIRLPlugin.LatestObs   = new ObsData { px = -44.292595f, py = -2.4218144f, game_time = Time.time };
+            GOIRLPlugin.ObsReady    = true;
+            GOIRLPlugin.ActionReady = false;
+            PatchOpenGift.Triggered = false;
         }
     }
 
-    // intercept Rewired.Player.GetAxis to inject the agent's mouse deltas into PlayerControl.FixedUpdate
+    // clear ActionReady after mouseY, which is always read second, so both axes see the action
     [HarmonyPatch(typeof(Rewired.Player), "GetAxis", new[] { typeof(string) })]
     static class PatchRewiredGetAxis
     {
         static bool Prefix(string actionName, ref float __result)
         {
-            if (!GOIRLPlugin.ActionReady) return true;  // no agent connected, so pass through
+            if (!GOIRLPlugin.ClientConnected) return true;
+            if (!GOIRLPlugin.ActionReady)     return true;
 
             if (actionName == "mouseX") { __result = GOIRLPlugin.ActionDX; return false; }
-            if (actionName == "mouseY") { __result = GOIRLPlugin.ActionDY; return false; }
+            if (actionName == "mouseY")
+            {
+                __result = GOIRLPlugin.ActionDY;
+                GOIRLPlugin.ActionReady = false;
+                return false;
+            }
             return true;
         }
     }
 
-    // detect completion: OpenGift.OnCollisionEnter2D fires when Tip or PotCollider hits the gift
+    // block the LockCursor coroutine while an agent is connected
+    [HarmonyPatch(typeof(PlayerControl), "OnApplicationFocus")]
+    static class PatchApplicationFocus
+    {
+        static bool Prefix() => !GOIRLPlugin.ClientConnected;
+    }
+
+    // force the cursor free each Update in case something re-locks it
+    [HarmonyPatch(typeof(PlayerControl), "Update")]
+    static class PatchCursorEveryFrame
+    {
+        static void Postfix()
+        {
+            if (!GOIRLPlugin.ClientConnected) return;
+            if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
+            if (!Cursor.visible) Cursor.visible = true;
+        }
+    }
+
     [HarmonyPatch(typeof(OpenGift), "OnCollisionEnter2D")]
     static class PatchOpenGift
     {
