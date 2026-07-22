@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRESS = os.path.join(ROOT, "run_logs", "progress.md")
 CURRENT = os.path.join(ROOT, "run_logs", "CURRENT_RUN")
 PY = os.path.join(ROOT, "venv", "bin", "python")
+BASE_TRAIN_CMD = None
 
 
 def tail_metric(text, key):
@@ -43,8 +44,23 @@ def note(line):
     print(line, flush=True)
 
 
+def capture_train_cmd():
+    """the running trainer's command line, so a relaunch keeps its checkpoint dir and step budget instead of hardcoded ones"""
+    res = subprocess.run(["pgrep", "-f", "train.py --ports"], capture_output=True, text=True)
+    pids = res.stdout.split()
+    if not pids:
+        return None
+    out = subprocess.run(["ps", "-o", "command=", "-p", pids[0]],
+                         capture_output=True, text=True).stdout.strip()
+    return out.split() if out else None
+
+
 def stray_instances(ports):
-    """game instances not serving one of our training ports; a leftover probe is about 1.4 GB, and enough of them push macOS into swap until it kills training instances with nothing in the BepInEx logs"""
+    """
+    game instances not serving one of our training ports
+    a leftover probe is about 1.4 GB; enough of them push macOS into swap and it kills training instances with nothing in the BepInEx logs
+    opt-in only, since a stray probe looks the same as a game someone opened to play
+    """
     res = subprocess.run(["pgrep", "-f", "GettingOverIt"], capture_output=True, text=True)
     running = {int(p) for p in res.stdout.split()}
     ours = set()
@@ -67,14 +83,28 @@ def relaunch(ports, resume, vecnorm):
 
     ts = time.strftime("%Y%m%d_%H%M%S")
     log = os.path.join(ROOT, "run_logs", f"train_overnight_{ts}.log")
-    cmd = [PY, os.path.join(ROOT, "train.py"),
-           "--ports", ",".join(str(p) for p in ports),
-           "--timesteps", "8000000",
-           "--checkpoint-dir", os.path.join(ROOT, "checkpoints_overnight_fixed"),
-           "--checkpoint-freq", "25000",
-           "--log-name", f"overnight_{ts}",
-           "--output-model", os.path.join(ROOT, "goi_ppo_overnight_fixed.zip"),
-           "--output-vecnorm", os.path.join(ROOT, "goi_overnight_fixed_vecnorm.pkl")]
+
+    base = list(BASE_TRAIN_CMD) if BASE_TRAIN_CMD else [
+        PY, os.path.join(ROOT, "train.py"),
+        "--ports", ",".join(str(p) for p in ports),
+        "--timesteps", "8000000",
+        "--checkpoint-dir", os.path.join(ROOT, "checkpoints_overnight_fixed"),
+        "--checkpoint-freq", "25000",
+        "--output-model", os.path.join(ROOT, "goi_ppo_overnight_fixed.zip"),
+        "--output-vecnorm", os.path.join(ROOT, "goi_overnight_fixed_vecnorm.pkl"),
+    ]
+
+    # drop the captured resume and log name; both are set below
+    cmd, skip = [], 0
+    for i, tok in enumerate(base):
+        if skip:
+            skip = 0
+            continue
+        if tok in ("--resume", "--vecnorm", "--log-name"):
+            skip = 1
+            continue
+        cmd.append(tok)
+    cmd += ["--log-name", f"overnight_{ts}"]
     if resume and os.path.exists(resume):
         cmd += ["--resume", resume]
         if vecnorm and os.path.exists(vecnorm):
@@ -109,12 +139,20 @@ def main():
     ap.add_argument("--ports", default="9999,10000,10001,10002")
     ap.add_argument("--interval", type=int, default=600)
     ap.add_argument("--checkpoints", default=os.path.join(ROOT, "checkpoints_overnight_fixed"))
+    ap.add_argument("--reap-strays", action="store_true",
+                    help="Kill game processes not serving a training port. Off by "
+                         "default: it cannot tell a stray probe from a game you "
+                         "launched yourself.")
     ap.add_argument("--target", type=int, default=8000000,
                     help="Stop relaunching once checkpoints reach this step count.")
     args = ap.parse_args()
     ports = [int(p) for p in args.ports.split(",")]
 
+    global BASE_TRAIN_CMD
+    BASE_TRAIN_CMD = capture_train_cmd()
     note(f"\n## watchdog started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    if BASE_TRAIN_CMD:
+        note(f"| tracking: {' '.join(BASE_TRAIN_CMD[1:])[:150]} |")
     note("| time | steps | fps | ep_len | ep_rew | height | landmarks | note |")
     note("|---|---|---|---|---|---|---|---|")
 
@@ -165,7 +203,7 @@ def main():
             stall_count = 0
             continue
 
-        stray = stray_instances(ports)
+        stray = stray_instances(ports) if args.reap_strays else set()
         if stray:
             for pid in stray:
                 subprocess.run(["kill", str(pid)], capture_output=True)
