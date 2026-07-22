@@ -70,6 +70,11 @@ def main():
     ap.add_argument("--min-speed", type=float, default=1.0,
                     help="Drop frames where the hammer is essentially still; they "
                          "teach the policy to do nothing.")
+    ap.add_argument("--max-angvel", type=float, default=900.0,
+                    help="Reject frames implying a faster hammer than the game can "
+                         "produce. Measured from the engine itself, |hammer_angvel| "
+                         "never exceeds about 900 deg/s, so anything beyond that is a "
+                         "tracking error rather than real play.")
     args = ap.parse_args()
 
     paths = []
@@ -81,11 +86,19 @@ def main():
         raise SystemExit("no rows loaded")
 
     obs, act, mask = build(rows)
+
+    # the engine never reports |hammer_angvel| above about 900 deg/s, so faster frames are tracker jumps and would teach motions the game cannot do
+    raw_angvel = np.abs(obs[:, 6])
+    plausible = raw_angvel <= args.max_angvel
+    n_impl = int((~plausible).sum())
+    obs, act = obs[plausible], act[plausible]
+
     speed = np.abs(act).max(axis=1)
     keep = speed >= args.min_speed
     obs, act = obs[keep], act[keep]
-    print(f"\n{len(rows)} frames -> {len(obs)} after dropping still frames "
-          f"({100.0 * len(obs) / len(rows):.0f}% kept)")
+    print(f"\n{len(rows)} frames -> {len(obs)} usable")
+    print(f"  rejected {n_impl} as physically impossible (>{args.max_angvel:.0f} deg/s)")
+    print(f"  rejected {int((~keep).sum())} as essentially still")
     print(f"observation width {OBS_DIM}, of which {int(mask.sum())} are learned from")
     print(f"action range: dx {act[:,0].min():.1f}..{act[:,0].max():.1f}  "
           f"dy {act[:,1].min():.1f}..{act[:,1].max():.1f}")

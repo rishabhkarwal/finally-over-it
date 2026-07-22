@@ -188,23 +188,42 @@ namespace GOIRLPlugin
         private static void ServerLoop()
         {
             int port = ReadPort();
-            Log.LogInfo($"Listening on 127.0.0.1:{port}");
-            var listener = new TcpListener(IPAddress.Loopback, port);
-            listener.Start();
+            TcpListener listener = null;
 
+            // any exception in accept used to kill this thread and the port with it, so rebuild the listener instead
             while (true)
             {
-                TcpClient client = listener.AcceptTcpClient();
-                // time the read out, or a trainer that died uncleanly parks HandleClient in ReadLine for good
-                client.ReceiveTimeout = CLIENT_READ_TIMEOUT_MS;
-                try   { HandleClient(client); }
-                catch (Exception e) { Debug.LogError("[GOIRLPlugin] client error: " + e.Message); }
-                finally
+                try
                 {
-                    client.Close();
+                    if (listener == null)
+                    {
+                        listener = new TcpListener(IPAddress.Loopback, port);
+                        listener.Start();
+                        Log.LogInfo($"Listening on 127.0.0.1:{port}");
+                    }
+
+                    TcpClient client = listener.AcceptTcpClient();
+                    // time the read out, or a trainer that died uncleanly parks HandleClient in ReadLine for good
+                    client.ReceiveTimeout = CLIENT_READ_TIMEOUT_MS;
+                    try   { HandleClient(client); }
+                    catch (Exception e) { Debug.LogError("[GOIRLPlugin] client error: " + e.Message); }
+                    finally
+                    {
+                        try { client.Close(); } catch { }
+                        ClientConnected = false;
+                        Passthrough     = false;
+                        ActionReady     = true;   // never leave FixedUpdate blocked
+                    }
+                }
+                catch (Exception e)
+                {
+                    // rebuild the listener; losing the port leaves an invisible instance holding a core and 750 MB
+                    Log.LogWarning("[GOIRLPlugin] accept failed, rebuilding listener: " + e.Message);
+                    try { if (listener != null) listener.Stop(); } catch { }
+                    listener = null;
                     ClientConnected = false;
-                    Passthrough     = false;
-                    ActionReady     = true;   // never leave FixedUpdate blocked
+                    ActionReady     = true;
+                    Thread.Sleep(1000);
                 }
             }
         }
