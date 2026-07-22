@@ -156,6 +156,7 @@ namespace GOIRLPlugin
             // an overlap query on the live collider, since tip_y misses a snap through the platform a frame later
             obs.hammer_stuck = IsHammerWedged();
             obs.wedge_depth  = LastWedgeDepth;
+            SampleTerrain(__instance);
 
             // keep lifting the hammer clear for a while after release; the zig-zag stage sinks it 0.25 units otherwise
             if (obs.hammer_stuck && _postResetLifts > 0)
@@ -365,6 +366,62 @@ namespace GOIRLPlugin
             }
             catch { }
             return false;
+        }
+
+        // fan of rays from the pot reporting normalised distance to terrain (1.0 open, toward 0.0 near)
+        internal const int   TERRAIN_RAYS   = 16;
+        internal const float TERRAIN_RANGE  = 6.0f;  // world units, ~2 pot widths ahead
+        static readonly float[] _terrain    = new float[TERRAIN_RAYS];
+        static int _terrainMask = 0;
+        static bool _terrainMaskReady = false;
+
+        static void SampleTerrain(PlayerControl instance)
+        {
+            if (!_terrainMaskReady)
+            {
+                // the hammer's collision mask is exactly the terrain the pot must negotiate
+                CacheHammerCollider(instance);
+                int layer = _hammerCollider != null
+                    ? _hammerCollider.gameObject.layer
+                    : instance.gameObject.layer;
+                _terrainMask = Physics2D.GetLayerCollisionMask(layer);
+                _terrainMaskReady = true;
+            }
+
+            Vector2 origin = instance.transform.position;
+            for (int i = 0; i < TERRAIN_RAYS; i++)
+            {
+                float ang = (2f * Mathf.PI * i) / TERRAIN_RAYS;
+                var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+
+                float best = TERRAIN_RANGE;
+                var hits = Physics2D.RaycastAll(origin, dir, TERRAIN_RANGE, _terrainMask);
+                for (int h = 0; h < hits.Length; h++)
+                {
+                    var col = hits[h].collider;
+                    if (col == null) continue;
+                    // ignore the player rig
+                    if (col.transform.IsChildOf(instance.transform.root)) continue;
+                    if (col.attachedRigidbody != null
+                        && col.attachedRigidbody.bodyType != RigidbodyType2D.Static) continue;
+                    if (hits[h].distance < best) best = hits[h].distance;
+                }
+                _terrain[i] = best / TERRAIN_RANGE;
+            }
+        }
+
+        internal static string TerrainJson()
+        {
+            var sb = new System.Text.StringBuilder(TERRAIN_RAYS * 7);
+            sb.Append('[');
+            for (int i = 0; i < TERRAIN_RAYS; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(_terrain[i].ToString("F4",
+                    System.Globalization.CultureInfo.InvariantCulture));
+            }
+            sb.Append(']');
+            return sb.ToString();
         }
 
         static Vector2 GetTipPosition(PlayerControl instance)

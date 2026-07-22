@@ -65,6 +65,9 @@ RESET_DAMP_STEPS    = 80
 RESET_REPAIR_ACTION = (0.0, 30.0)
 SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
+# terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
+TERRAIN_RAYS = 16
+
 # only spawns where the human rested on terrain; a teleport can't reproduce hammer contact, so hanging poses fall or wedge
 CURRICULUM_SPAWNS = [
     (-2.42, -44.28,      0.00,   0.00, -0.357,   0.00),  # start
@@ -108,10 +111,12 @@ class GettingOverItEnv(gym.Env):
         self.file = None
         self._initial_raw = None
 
-        # obs: px, py, vx, vy, sin and cos of angle, hammer angvel, ext and ext_vel; bounds from the human run
+        # obs: body (9) then terrain rays, so the policy can see the rock ahead instead of memorising positions
+        body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0]
+        body_high = [ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0]
         self.observation_space = gym.spaces.Box(
-            low=np.array( [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0], dtype=np.float32),
-            high=np.array([ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0], dtype=np.float32),
+            low=np.array( body_low  + [0.0] * TERRAIN_RAYS, dtype=np.float32),
+            high=np.array(body_high + [1.0] * TERRAIN_RAYS, dtype=np.float32),
         )
         self.action_space = gym.spaces.Box(
             low=np.array( [-30.0, -30.0], dtype=np.float32),
@@ -475,6 +480,10 @@ class GettingOverItEnv(gym.Env):
 
     def _obs(self, raw):
         angle_rad = np.deg2rad(raw.get("hammer_angle", 0.0))
+        # older plugins send no terrain, so pad with "open" to keep the obs width
+        terrain = raw.get("terrain") or [1.0] * TERRAIN_RAYS
+        if len(terrain) != TERRAIN_RAYS:
+            terrain = (list(terrain) + [1.0] * TERRAIN_RAYS)[:TERRAIN_RAYS]
         return np.array([
             raw.get("px",             0.0),
             raw.get("py",             0.0),
@@ -485,6 +494,7 @@ class GettingOverItEnv(gym.Env):
             raw.get("hammer_angvel",  0.0),
             raw.get("hammer_ext",     0.0),
             raw.get("hammer_ext_vel", 0.0),
+            *terrain,
         ], dtype=np.float32)
 
     def _send(self, msg):

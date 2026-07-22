@@ -271,7 +271,8 @@ namespace GOIRLPlugin
             "\"max_height\":"     + F(o.max_height)     + "," +
             "\"done\":"           + (o.done ? "true" : "false")    + "," +
             "\"hammer_stuck\":"   + (o.hammer_stuck ? "true" : "false") + "," +
-            "\"wedge_depth\":"    + F(o.wedge_depth) +
+            "\"wedge_depth\":"    + F(o.wedge_depth) + "," +
+            "\"terrain\":"        + PatchPlayerControlFixedUpdate.TerrainJson() +
             "}";
 
         private static float ParseFloat(string json, string key)
