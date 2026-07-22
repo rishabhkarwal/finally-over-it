@@ -15,6 +15,8 @@ PROGRESS = os.path.join(ROOT, "run_logs", "progress.md")
 CURRENT = os.path.join(ROOT, "run_logs", "CURRENT_RUN")
 PY = os.path.join(ROOT, "venv", "bin", "python")
 BASE_TRAIN_CMD = None
+# relaunch through this wrapper so the reward environment variables survive
+TRAIN_SCRIPT = os.environ.get("GOI_TRAIN_SCRIPT", "train_route.sh")
 
 
 def tail_metric(text, key):
@@ -112,15 +114,23 @@ def relaunch(ports, resume, vecnorm):
     ts = time.strftime("%Y%m%d_%H%M%S")
     log = os.path.join(ROOT, "run_logs", f"train_overnight_{ts}.log")
 
-    base = list(BASE_TRAIN_CMD) if BASE_TRAIN_CMD else [
-        PY, os.path.join(ROOT, "train.py"),
-        "--ports", ",".join(str(p) for p in ports),
-        "--timesteps", "8000000",
-        "--checkpoint-dir", os.path.join(ROOT, "checkpoints_overnight_fixed"),
-        "--checkpoint-freq", "25000",
-        "--output-model", os.path.join(ROOT, "goi_ppo_overnight_fixed.zip"),
-        "--output-vecnorm", os.path.join(ROOT, "goi_overnight_fixed_vecnorm.pkl"),
-    ]
+    # relaunch through train_route.sh, never the captured python argv, which drops the GOI_* reward variables (reverting to height-chasing defaults) and the venv interpreter ("No module named torch" while the watchdog thought it had recovered)
+    script = os.path.join(ROOT, TRAIN_SCRIPT)
+    args_only = []
+    if BASE_TRAIN_CMD:
+        seen_py = False
+        for tok in BASE_TRAIN_CMD:
+            if not seen_py:
+                if tok.endswith("train.py"):
+                    seen_py = True
+                continue
+            args_only.append(tok)
+    if not args_only:
+        args_only = ["--ports", ",".join(str(p) for p in ports),
+                     "--timesteps", "8000000",
+                     "--checkpoint-dir", os.path.join(ROOT, "checkpoints_final"),
+                     "--checkpoint-freq", "25000"]
+    base = [script] + args_only
 
     # drop the captured resume and log name; both are set below
     cmd, skip = [], 0
@@ -139,8 +149,8 @@ def relaunch(ports, resume, vecnorm):
             cmd += ["--vecnorm", vecnorm]
 
     with open(log, "w") as fh:
-        subprocess.Popen(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+        subprocess.Popen(["bash"] + cmd, cwd=ROOT, stdout=fh,
+                         stderr=subprocess.STDOUT, start_new_session=True)
     with open(CURRENT, "w") as fh:
         fh.write(log)
     note(f"| {time.strftime('%H:%M:%S')} | new log {os.path.basename(log)} |")
