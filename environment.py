@@ -62,17 +62,13 @@ RESET_DAMP_STEPS    = 80
 RESET_REPAIR_ACTION = (0.0, 30.0)
 SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
-# spawn points (py, px, angle, angvel, ext, ext_vel) from a human run; the plugin applies only px and py
+# only spawns where the human rested on terrain; a teleport can't reproduce hammer contact, so hanging poses fall or wedge
 CURRICULUM_SPAWNS = [
     (-2.42, -44.28,      0.00,   0.00, -0.357,   0.00),  # start
     ( 0.07, -20.78,  -3472.00, -76.75,  0.622, -41.10),  # dead tree hook
     ( 7.81, -15.21,  -4260.00, -28.70, -0.891, -20.41),  # top of first rock
-    # the oar spawn is left out: the human hung there by the hammer, and the teleported player keeps falling
     (17.99,   8.85,  -5674.00,   0.43,  0.686,  64.64),  # past the house
-    (21.52,  15.25,  -8538.00,  -3.92,  0.705,   0.04),  # hooked on pipe
-    (32.95,  20.92,  -9242.00,  26.65,  0.705,   0.12),  # hooked at cup
     (47.43,  24.78, -18445.00,  -5.80, -0.599,  -0.25),  # in the zig zag
-    (65.28,  26.88, -18773.00,   0.04, -0.764,  13.37),  # base of tunnel
 ]
 CURRICULUM_ADVANCE_EPISODES = 5
 CURRICULUM_HEIGHT_TOLERANCE = 0.5
