@@ -45,6 +45,9 @@ def note(line):
 
 def relaunch(ports, resume, vecnorm):
     note(f"| {time.strftime('%H:%M:%S')} | RELAUNCHING training |")
+    # kill the old trainer first; the plugin serves one client at a time, so two trainers would fight over the ports
+    subprocess.run(["pkill", "-f", "train.py --ports"], capture_output=True)
+    time.sleep(3)
     subprocess.run(["pkill", "-f", "GettingOverIt"], capture_output=True)
     time.sleep(5)
     subprocess.run([PY, os.path.join(ROOT, "launch_games.py"), str(len(ports))],
@@ -94,6 +97,8 @@ def main():
     ap.add_argument("--ports", default="9999,10000,10001,10002")
     ap.add_argument("--interval", type=int, default=600)
     ap.add_argument("--checkpoints", default=os.path.join(ROOT, "checkpoints_overnight_fixed"))
+    ap.add_argument("--target", type=int, default=8000000,
+                    help="Stop relaunching once checkpoints reach this step count.")
     args = ap.parse_args()
     ports = [int(p) for p in args.ports.split(",")]
 
@@ -102,6 +107,7 @@ def main():
     note("|---|---|---|---|---|---|---|---|")
 
     last_steps = None
+    stall_count = 0
     while True:
         time.sleep(args.interval)
         try:
@@ -124,14 +130,27 @@ def main():
                f"| {tail_metric(text, 'episode_landmarks_max100')} |")
 
         dead = ports_alive(ports)
-        stalled = steps == last_steps and steps != "-"
+        if steps == last_steps and steps != "-":
+            stall_count += 1
+        else:
+            stall_count = 0
+        # need two flat samples in a row, so one buffered or unlucky read cannot kill a healthy run
+        stalled = stall_count >= 2
+
         if not training_alive() or dead or stalled:
+            # resuming keeps the step counter, so past the target a relaunch would train for zero steps, exit and spin
+            ckpt, vec = latest_checkpoint(args.checkpoints)
+            done = re.search(r"(\d+)_steps", os.path.basename(ckpt)) if ckpt else None
+            if done and int(done.group(1)) >= args.target:
+                note(row + f" target {args.target} reached, watchdog stopping |")
+                return
+
             why = ("process gone" if not training_alive()
                    else f"ports down {dead}" if dead else "no step progress")
             note(row + f" {why} |")
-            ckpt, vec = latest_checkpoint(args.checkpoints)
             relaunch(ports, ckpt, vec)
             last_steps = None
+            stall_count = 0
             continue
 
         note(row + " ok |")
