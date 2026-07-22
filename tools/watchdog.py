@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""
+keep an overnight training run alive and log its progress
+appends a one-line summary to run_logs/progress.md on an interval, relaunches training when it dies or the log stalls, and relaunches game instances whose ports go quiet, since one dead instance takes the vec env down
+"""
+import argparse
+import os
+import re
+import socket
+import subprocess
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROGRESS = os.path.join(ROOT, "run_logs", "progress.md")
+CURRENT = os.path.join(ROOT, "run_logs", "CURRENT_RUN")
+PY = os.path.join(ROOT, "venv", "bin", "python")
+
+
+def tail_metric(text, key):
+    hits = re.findall(rf"\|\s+{re.escape(key)}\s+\|\s+([-\d.e+]+)\s+\|", text)
+    return hits[-1] if hits else "-"
+
+
+def training_alive():
+    res = subprocess.run(["pgrep", "-f", "train.py --ports"], capture_output=True, text=True)
+    return bool(res.stdout.strip())
+
+
+def ports_alive(ports):
+    dead = []
+    for port in ports:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=3).close()
+        except OSError:
+            dead.append(port)
+    return dead
+
+
+def note(line):
+    os.makedirs(os.path.dirname(PROGRESS), exist_ok=True)
+    with open(PROGRESS, "a") as f:
+        f.write(line + "\n")
+    print(line, flush=True)
+
+
+def relaunch(ports, resume, vecnorm):
+    note(f"| {time.strftime('%H:%M:%S')} | RELAUNCHING training |")
+    subprocess.run(["pkill", "-f", "GettingOverIt"], capture_output=True)
+    time.sleep(5)
+    subprocess.run([PY, os.path.join(ROOT, "launch_games.py"), str(len(ports))],
+                   cwd=ROOT, capture_output=True, timeout=900)
+
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    log = os.path.join(ROOT, "run_logs", f"train_overnight_{ts}.log")
+    cmd = [PY, os.path.join(ROOT, "train.py"),
+           "--ports", ",".join(str(p) for p in ports),
+           "--timesteps", "8000000",
+           "--checkpoint-dir", os.path.join(ROOT, "checkpoints_overnight_fixed"),
+           "--checkpoint-freq", "25000",
+           "--log-name", f"overnight_{ts}",
+           "--output-model", os.path.join(ROOT, "goi_ppo_overnight_fixed.zip"),
+           "--output-vecnorm", os.path.join(ROOT, "goi_overnight_fixed_vecnorm.pkl")]
+    if resume and os.path.exists(resume):
+        cmd += ["--resume", resume]
+        if vecnorm and os.path.exists(vecnorm):
+            cmd += ["--vecnorm", vecnorm]
+
+    with open(log, "w") as fh:
+        subprocess.Popen(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    with open(CURRENT, "w") as fh:
+        fh.write(log)
+    note(f"| {time.strftime('%H:%M:%S')} | new log {os.path.basename(log)} |")
+
+
+def latest_checkpoint(directory):
+    """newest checkpoint and its VecNormalize stats, if any"""
+    if not os.path.isdir(directory):
+        return None, None
+    zips = [f for f in os.listdir(directory) if f.endswith(".zip")]
+    if not zips:
+        return None, None
+    newest = max(zips, key=lambda f: os.path.getmtime(os.path.join(directory, f)))
+    steps = re.search(r"(\d+)_steps", newest)
+    vec = None
+    if steps:
+        cand = os.path.join(directory, f"goi_ppo_vecnormalize_{steps.group(1)}_steps.pkl")
+        vec = cand if os.path.exists(cand) else None
+    return os.path.join(directory, newest), vec
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--ports", default="9999,10000,10001,10002")
+    ap.add_argument("--interval", type=int, default=600)
+    ap.add_argument("--checkpoints", default=os.path.join(ROOT, "checkpoints_overnight_fixed"))
+    args = ap.parse_args()
+    ports = [int(p) for p in args.ports.split(",")]
+
+    note(f"\n## watchdog started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    note("| time | steps | fps | ep_len | ep_rew | height | landmarks | note |")
+    note("|---|---|---|---|---|---|---|---|")
+
+    last_steps = None
+    while True:
+        time.sleep(args.interval)
+        try:
+            with open(CURRENT) as f:
+                log = f.read().strip()
+            if not os.path.isabs(log):
+                log = os.path.join(ROOT, log)
+            with open(log) as f:
+                text = f.read()[-200000:]
+        except OSError:
+            note(f"| {time.strftime('%H:%M:%S')} | log unreadable |")
+            continue
+
+        steps = tail_metric(text, "total_timesteps")
+        row = (f"| {time.strftime('%H:%M:%S')} | {steps} "
+               f"| {tail_metric(text, 'fps')} "
+               f"| {tail_metric(text, 'ep_len_mean')} "
+               f"| {tail_metric(text, 'ep_rew_mean')} "
+               f"| {tail_metric(text, 'episode_max_height_max100')} "
+               f"| {tail_metric(text, 'episode_landmarks_max100')} |")
+
+        dead = ports_alive(ports)
+        stalled = steps == last_steps and steps != "-"
+        if not training_alive() or dead or stalled:
+            why = ("process gone" if not training_alive()
+                   else f"ports down {dead}" if dead else "no step progress")
+            note(row + f" {why} |")
+            ckpt, vec = latest_checkpoint(args.checkpoints)
+            relaunch(ports, ckpt, vec)
+            last_steps = None
+            continue
+
+        note(row + " ok |")
+        last_steps = steps
+
+
+if __name__ == "__main__":
+    main()
