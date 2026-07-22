@@ -69,6 +69,8 @@ SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
 # terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
 TERRAIN_RAYS = 32
+# the tip is the part that hooks geometry
+TIP_RAYS = 8
 
 # only spawns where the human rested on terrain; a teleport can't reproduce hammer contact, so hanging poses fall or wedge
 CURRICULUM_SPAWNS = [
@@ -113,12 +115,14 @@ class GettingOverItEnv(gym.Env):
         self.file = None
         self._initial_raw = None
 
-        # obs: body (9) then terrain rays, so the policy can see the rock ahead instead of memorising positions
-        body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0]
-        body_high = [ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0]
+        # obs: body (9), terrain rays, tip position (2), contact flags (2); angle as sin/cos so it never wraps
+        body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0, -50,  -5, 0.0, 0.0]
+        body_high = [ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0,  30,  90, 1.0, 1.0]
+        # terrain distance (32) + surface normal (32) + tip rays (8)
+        sensor_n  = TERRAIN_RAYS * 2 + TIP_RAYS
         self.observation_space = gym.spaces.Box(
-            low=np.array( body_low  + [0.0] * TERRAIN_RAYS, dtype=np.float32),
-            high=np.array(body_high + [1.0] * TERRAIN_RAYS, dtype=np.float32),
+            low=np.array( body_low  + [0.0] * sensor_n, dtype=np.float32),
+            high=np.array(body_high + [1.0] * sensor_n, dtype=np.float32),
         )
         self.action_space = gym.spaces.Box(
             low=np.array( [-30.0, -30.0], dtype=np.float32),
@@ -485,9 +489,14 @@ class GettingOverItEnv(gym.Env):
     def _obs(self, raw):
         angle_rad = np.deg2rad(raw.get("hammer_angle", 0.0))
         # older plugins send no terrain, so pad with "open" to keep the obs width
-        terrain = raw.get("terrain") or [1.0] * TERRAIN_RAYS
-        if len(terrain) != TERRAIN_RAYS:
-            terrain = (list(terrain) + [1.0] * TERRAIN_RAYS)[:TERRAIN_RAYS]
+        def _fit(key, n, fill):
+            v = raw.get(key) or [fill] * n
+            if len(v) != n:
+                v = (list(v) + [fill] * n)[:n]
+            return v
+        terrain = _fit("terrain", TERRAIN_RAYS, 1.0)
+        normals = _fit("terrain_normal", TERRAIN_RAYS, 0.5)
+        tiprays = _fit("tip_rays", TIP_RAYS, 1.0)
         return np.array([
             raw.get("px",             0.0),
             raw.get("py",             0.0),
@@ -498,7 +507,13 @@ class GettingOverItEnv(gym.Env):
             raw.get("hammer_angvel",  0.0),
             raw.get("hammer_ext",     0.0),
             raw.get("hammer_ext_vel", 0.0),
+            raw.get("tip_x", 0.0),
+            raw.get("tip_y", 0.0),
+            1.0 if raw.get("hammer_touching") else 0.0,
+            1.0 if raw.get("pot_grounded") else 0.0,
             *terrain,
+            *normals,
+            *tiprays,
         ], dtype=np.float32)
 
     def _send(self, msg):

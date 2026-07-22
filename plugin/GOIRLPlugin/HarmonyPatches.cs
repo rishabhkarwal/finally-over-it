@@ -157,6 +157,7 @@ namespace GOIRLPlugin
             obs.hammer_stuck = IsHammerWedged();
             obs.wedge_depth  = LastWedgeDepth;
             SampleTerrain(__instance);
+            SampleTip(__instance);
 
             // keep lifting the hammer clear for a while after release; the zig-zag stage sinks it 0.25 units otherwise
             if (obs.hammer_stuck && _postResetLifts > 0)
@@ -375,6 +376,14 @@ namespace GOIRLPlugin
         // 12 units, about four pot widths; at 6 most rays read a saturated 1.0 on the start platform
         internal const float TERRAIN_RANGE  = 12.0f;
         static readonly float[] _terrain    = new float[TERRAIN_RAYS];
+        // surface angle at each hit, since distance alone can't tell a floor from a wall
+        static readonly float[] _terrainNrm = new float[TERRAIN_RAYS];
+        // the tip hooks geometry, and the pot-centred fan says nothing about what it will catch
+        internal const int   TIP_RAYS  = 8;
+        internal const float TIP_RANGE = 3.0f;
+        static readonly float[] _tipRays = new float[TIP_RAYS];
+        static bool _hammerTouching = false;
+        static bool _potGrounded    = false;
         // fan heading, so the policy can recover world orientation
         static float _terrainHeading = 0f;
         // debug overlay: one LineRenderer per ray, built only when BepInEx/show_rays.txt exists
@@ -417,6 +426,7 @@ namespace GOIRLPlugin
                 var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
 
                 float best = TERRAIN_RANGE;
+                float bestNrm = 0.5f;  // 0.5 means no hit
                 var hits = Physics2D.RaycastAll(origin, dir, TERRAIN_RANGE, _terrainMask);
                 for (int h = 0; h < hits.Length; h++)
                 {
@@ -426,9 +436,16 @@ namespace GOIRLPlugin
                     if (col.transform.IsChildOf(instance.transform.root)) continue;
                     if (col.attachedRigidbody != null
                         && col.attachedRigidbody.bodyType != RigidbodyType2D.Static) continue;
-                    if (hits[h].distance < best) best = hits[h].distance;
+                    if (hits[h].distance < best)
+                    {
+                        best = hits[h].distance;
+                        // angle from straight up: 1.0 floor, 0.5 wall, 0.0 ceiling
+                        float d = Vector2.Dot(hits[h].normal, Vector2.up);
+                        bestNrm = (d + 1f) * 0.5f;
+                    }
                 }
                 _terrain[i] = best / TERRAIN_RANGE;
+                _terrainNrm[i] = bestNrm;
 
                 if (_vizEnabled && _rayViz != null && _rayViz[i] != null)
                 {
@@ -528,6 +545,68 @@ namespace GOIRLPlugin
             float half2  = FOVEA_HALF_DEG * Mathf.Deg2Rad;
             float sweep  = (2f * Mathf.PI) - (2f * half2);
             return half2 + sweep * ((j + 0.5f) / rear);
+        }
+
+        // tip rays and contact flags, since this game is about hooking
+        static void SampleTip(PlayerControl instance)
+        {
+            Vector2 tip = GetTipPosition(instance);
+            for (int i = 0; i < TIP_RAYS; i++)
+            {
+                float a = _terrainHeading + (2f * Mathf.PI * i) / TIP_RAYS;
+                var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                float best = TIP_RANGE;
+                var hits = Physics2D.RaycastAll(tip, dir, TIP_RANGE, _terrainMask);
+                for (int h = 0; h < hits.Length; h++)
+                {
+                    var col = hits[h].collider;
+                    if (col == null) continue;
+                    if (col.transform.IsChildOf(instance.transform.root)) continue;
+                    if (col.attachedRigidbody != null
+                        && col.attachedRigidbody.bodyType != RigidbodyType2D.Static) continue;
+                    if (hits[h].distance < best) best = hits[h].distance;
+                }
+                _tipRays[i] = best / TIP_RANGE;
+            }
+
+            // contact: a short probe under the pot and an overlap test on the hammer
+            _potGrounded = Physics2D.Raycast(instance.transform.position, Vector2.down,
+                                             1.4f, _terrainMask).collider != null;
+            _hammerTouching = false;
+            if (_hammerCollider != null && _hammerCollider.enabled)
+            {
+                var filter = new ContactFilter2D { useTriggers = false };
+                filter.SetLayerMask(_terrainMask);
+                var res = new Collider2D[4];
+                int n = _hammerCollider.OverlapCollider(filter, res);
+                for (int i = 0; i < n; i++)
+                {
+                    if (res[i] == null) continue;
+                    if (res[i].transform.IsChildOf(instance.transform.root)) continue;
+                    _hammerTouching = true; break;
+                }
+            }
+        }
+
+        internal static string ExtraSensorJson()
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(256);
+            sb.Append("\"terrain_normal\":[");
+            for (int i = 0; i < TERRAIN_RAYS; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(_terrainNrm[i].ToString("F4", ci));
+            }
+            sb.Append("],\"tip_rays\":[");
+            for (int i = 0; i < TIP_RAYS; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(_tipRays[i].ToString("F4", ci));
+            }
+            sb.Append("],\"hammer_touching\":").Append(_hammerTouching ? "true" : "false");
+            sb.Append(",\"pot_grounded\":").Append(_potGrounded ? "true" : "false");
+            return sb.ToString();
         }
 
         internal static float TerrainHeading { get { return _terrainHeading; } }

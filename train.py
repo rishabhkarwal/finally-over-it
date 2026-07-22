@@ -8,9 +8,9 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.utils import LinearSchedule
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecFrameStack, VecNormalize
 
-from environment import GettingOverItEnv
+from environment import GettingOverItEnv, _int_env
 
 DEFAULT_PORTS = [9999, 10000]
 DEFAULT_TIMESTEPS = 50_000_000
@@ -196,6 +196,10 @@ def make_env(port):
     return _init
 
 
+# past observations the policy sees at once; one frame cannot show motion, so rising, falling and slipping back look the same
+FRAME_STACK = _int_env("GOI_FRAME_STACK", 4)
+
+
 def build_vec_env(ports, vecnorm_path=None):
     env = SubprocVecEnv([make_env(p) for p in ports])
     if vecnorm_path:
@@ -205,16 +209,24 @@ def build_vec_env(ports, vecnorm_path=None):
             vec_env.training = True
             vec_env.norm_reward = False
             print(f"Loaded VecNormalize stats from {path}")
-            return vec_env
+            return _stack(vec_env)
         print(f"[warn] VecNormalize stats not found: {path}; starting fresh stats")
 
-    return VecNormalize(
+    return _stack(VecNormalize(
         env,
         norm_obs=True,
         norm_reward=False,
         clip_obs=10.0,
         gamma=0.99,
-    )
+    ))
+
+
+def _stack(vec_env):
+    """stack frames outside VecNormalize, so every frame is scaled by the same stats; stacking first would fit one set of stats across the concatenated frames"""
+    if FRAME_STACK <= 1:
+        return vec_env
+    print(f"Stacking {FRAME_STACK} frames for motion perception")
+    return VecFrameStack(vec_env, n_stack=FRAME_STACK)
 
 
 def load_bc_obs_stats(vec_env, path):
