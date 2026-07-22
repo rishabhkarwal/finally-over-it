@@ -58,6 +58,8 @@ STALL_BASE       = _int_env("GOI_STALL_BASE", 500)           # physics steps wit
 STALL_PER_UNIT   = _int_env("GOI_STALL_PER_UNIT", 20)
 PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
 STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
+# how far the pot may slip back and still earn height, so rocking is free but flinging back is not
+BACKTRACK_TOLERANCE = _float_env("GOI_BACKTRACK_TOLERANCE", 1.5)
 RESET_ATTEMPTS      = 8    # reset tries before falling back to the start spawn
 RESET_SETTLE_STEPS  = 20   # frames to let a transient post-reset wedge clear itself
 RESET_REPAIR_STEPS  = 50
@@ -326,7 +328,9 @@ class GettingOverItEnv(gym.Env):
             -ROUTE_DELTA_REWARD_CLIP,
             ROUTE_DELTA_REWARD_CLIP,
         ))
-        r += RECORD_REWARD_SCALE * record_gain
+        # pay height only while holding route ground, or flinging up and left scored as well as climbing
+        if px >= self._max_px - BACKTRACK_TOLERANCE:
+            r += RECORD_REWARD_SCALE * record_gain
         r += DELTA_REWARD_SCALE * float(np.clip(
             delta_gain,
             -DELTA_REWARD_CLIP,
