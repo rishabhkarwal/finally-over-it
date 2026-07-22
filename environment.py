@@ -57,6 +57,8 @@ STALL_BASE       = _int_env("GOI_STALL_BASE", 500)           # physics steps wit
 STALL_PER_UNIT   = _int_env("GOI_STALL_PER_UNIT", 20)
 PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
 STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
+RESET_ATTEMPTS      = 8    # reset tries before falling back to the start spawn
+RESET_SETTLE_STEPS  = 20   # frames to let a transient post-reset wedge clear itself
 RESET_REPAIR_STEPS  = 50
 RESET_DAMP_STEPS    = 80
 RESET_REPAIR_ACTION = (0.0, 30.0)
@@ -167,7 +169,13 @@ class GettingOverItEnv(gym.Env):
 
         raw = {}
         reset_ok = False
-        for attempt in range(5):
+        for attempt in range(RESET_ATTEMPTS):
+            # fall back to the start rather than kill the worker and the vec env with it
+            if attempt == RESET_ATTEMPTS - 1 and self._curriculum_stage != 0:
+                spawn_py, spawn_px = CURRICULUM_SPAWNS[0][:2]
+                spawn_angle, spawn_angvel, spawn_ext, spawn_ext_vel = CURRICULUM_SPAWNS[0][2:6]
+                print(f"[warn] port {self.port}: falling back to start spawn", flush=True)
+
             t0 = _ts()
             self._send({
                 "cmd": "reset",
@@ -176,6 +184,9 @@ class GettingOverItEnv(gym.Env):
                 "ext": spawn_ext, "ext_vel": spawn_ext_vel,
             })
             raw = self._recv()
+            # a first-frame wedge often clears within a few frames, so settle before judging
+            if raw.get("py", 0.0) > spawn_py - 5.0 and self._bad_reset_hammer(raw):
+                raw = self._settle_reset(raw)
             if raw.get("py", 0.0) > spawn_py - 5.0 and self._bad_reset_hammer(raw):
                 raw = self._repair_reset_hammer(raw)
             t1 = _ts()
@@ -185,7 +196,8 @@ class GettingOverItEnv(gym.Env):
                 reset_ok = True
                 break
             print(f"[warn] bad reset py={raw.get('py', 0):.2f} "
-                  f"tip_y={raw.get('tip_y', 0):.2f}, retrying ({attempt+1}/5)")
+                  f"tip_y={raw.get('tip_y', 0):.2f}, "
+                  f"retrying ({attempt+1}/{RESET_ATTEMPTS})")
         if not reset_ok:
             raise RuntimeError(
                 f"bad reset on port {self.port}: py={raw.get('py', 0):.2f}, "
@@ -399,6 +411,15 @@ class GettingOverItEnv(gym.Env):
         if raw.get("hammer_stuck"):
             return True
         return False
+
+    def _settle_reset(self, raw, steps=RESET_SETTLE_STEPS):
+        """hold neutral for a few frames so a transient wedge can clear"""
+        for _ in range(steps):
+            self._send({"cmd": "step", "mouse_dx": 0.0, "mouse_dy": 0.0})
+            raw = self._recv()
+            if not self._bad_reset_hammer(raw):
+                return raw
+        return raw
 
     def _repair_reset_hammer(self, raw):
         best = raw
