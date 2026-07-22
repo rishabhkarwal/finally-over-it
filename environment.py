@@ -72,6 +72,17 @@ SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
 # terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
 GOAL_DISTANCE_SCALE = 40.0
+
+# dense route polyline from human play, built by tools/build_route.py
+ROUTE_FILE = os.environ.get("GOI_ROUTE_FILE", "route.npy")
+ROUTE_DEVIATION_SCALE = _float_env("GOI_ROUTE_DEVIATION_SCALE", 0.15)
+ROUTE_CORRIDOR        = _float_env("GOI_ROUTE_CORRIDOR", 3.0)
+ROUTE_DEVIATION_CLIP  = _float_env("GOI_ROUTE_DEVIATION_CLIP", 20.0)
+try:
+    _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ROUTE_FILE)
+    ROUTE_POINTS = np.load(_rp).astype(np.float32) if os.path.exists(_rp) else None
+except Exception:
+    ROUTE_POINTS = None
 TERRAIN_RAYS = 32
 # the tip is the part that hooks geometry
 TIP_RAYS = 8
@@ -438,6 +449,12 @@ class GettingOverItEnv(gym.Env):
             HAMMER_MOVEMENT_REWARD_CLIP,
         ))
 
+        # cost for straying past a corridor, clipped so being lost doesn't stop the policy moving
+        if ROUTE_POINTS is not None and ROUTE_DEVIATION_SCALE > 0.0:
+            dev = self._route_deviation(px, py) - ROUTE_CORRIDOR
+            if dev > 0.0:
+                r -= ROUTE_DEVIATION_SCALE * float(min(dev, ROUTE_DEVIATION_CLIP))
+
         r -= STEP_COST
 
         # truncate big falls from the spawn quickly, rather than wasting minutes below
@@ -471,6 +488,13 @@ class GettingOverItEnv(gym.Env):
             float(np.clip(dist / GOAL_DISTANCE_SCALE, 0.0, 1.0)),
             float(len(self._landmarks_reached) / len(LANDMARKS)),
         )
+
+    def _route_deviation(self, px, py):
+        """distance from the route polyline, giving a signal between the sparse landmarks"""
+        if ROUTE_POINTS is None:
+            return 0.0
+        d2 = (ROUTE_POINTS[:, 0] - px) ** 2 + (ROUTE_POINTS[:, 1] - py) ** 2
+        return float(np.sqrt(d2.min()))
 
     def _route_potential(self, px, py):
         # a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
