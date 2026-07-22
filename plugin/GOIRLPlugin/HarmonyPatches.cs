@@ -149,12 +149,9 @@ namespace GOIRLPlugin
             obs.max_height = Math.Max(prevMax, obs.py);
             PatchOpenGift.Triggered = false;
 
-            // publish the first obs only after the settle window holds a stable spawn pose
+            // publish the first obs only after the settle window; SpawnOverride stays set, as clearing it raced the next reset
             if (_settleFrames == 1)
-            {
-                GOIRLPlugin.SpawnOverride = false;
                 HoldResetPose(__instance);
-            }
 
             // an overlap query on the live collider, since tip_y misses a snap through the platform a frame later
             obs.hammer_stuck = IsHammerWedged();

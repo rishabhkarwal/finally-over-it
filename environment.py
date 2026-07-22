@@ -175,6 +175,8 @@ class GettingOverItEnv(gym.Env):
                 spawn_py, spawn_px = CURRICULUM_SPAWNS[0][:2]
                 spawn_angle, spawn_angvel, spawn_ext, spawn_ext_vel = CURRICULUM_SPAWNS[0][2:6]
                 print(f"[warn] port {self.port}: falling back to start spawn", flush=True)
+            # validate against this attempt's spawn, not the stage's threshold
+            floor = spawn_py - 5.0
 
             t0 = _ts()
             self._send({
@@ -185,14 +187,14 @@ class GettingOverItEnv(gym.Env):
             })
             raw = self._recv()
             # a first-frame wedge often clears within a few frames, so settle before judging
-            if raw.get("py", 0.0) > spawn_py - 5.0 and self._bad_reset_hammer(raw):
+            if raw.get("py", 0.0) > floor and self._bad_reset_hammer(raw):
                 raw = self._settle_reset(raw)
-            if raw.get("py", 0.0) > spawn_py - 5.0 and self._bad_reset_hammer(raw):
+            if raw.get("py", 0.0) > floor and self._bad_reset_hammer(raw):
                 raw = self._repair_reset_hammer(raw)
             t1 = _ts()
             if _DIAG:
                 print(f"[diag port={self.port}] reset took {t1-t0:.3f}s py={raw.get('py',0):.2f}", flush=True)
-            if raw.get("py", 0.0) > spawn_py - 5.0 and not self._bad_reset_hammer(raw):
+            if raw.get("py", 0.0) > floor and not self._bad_reset_hammer(raw):
                 reset_ok = True
                 break
             print(f"[warn] bad reset py={raw.get('py', 0):.2f} "
