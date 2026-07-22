@@ -229,9 +229,7 @@ def main():
                f"| {tail_metric(text, 'episode_landmarks_max100')} |")
 
         dead = ports_alive(ports)
-        if EVAL_PORT and ports_alive([EVAL_PORT]):
-            note(f"| {time.strftime('%H:%M:%S')} | eval instance on {EVAL_PORT} is "
-                 f"down — stage-0 evaluation will be skipped until a relaunch |")
+        # the eval port is not probed, since a health connection would take the plugin's one client slot and cause the very failure it looks for; the log already shows "eval @" lines and "stage-0 eval skipped" warnings
         if steps == last_steps and steps != "-":
             stall_count += 1
         else:

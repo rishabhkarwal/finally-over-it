@@ -308,7 +308,8 @@ class StageZeroEval(BaseCallback):
                       f"landmarks_earned={np.mean(earned):.2f} "
                       f"height_gained={np.mean(gained):.2f}", flush=True)
         except Exception as exc:                     # never let eval kill a run
-            print(f"[warn] stage-0 eval skipped: {exc}", flush=True)
+            print(f"[warn] stage-0 eval skipped: {type(exc).__name__}: {exc}",
+                  flush=True)
             try:
                 if self._env is not None:
                     self._env.close()
