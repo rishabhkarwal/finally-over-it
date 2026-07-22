@@ -78,6 +78,10 @@ ROUTE_FILE = os.environ.get("GOI_ROUTE_FILE", "route.npy")
 ROUTE_DEVIATION_SCALE = _float_env("GOI_ROUTE_DEVIATION_SCALE", 0.15)
 ROUTE_CORRIDOR        = _float_env("GOI_ROUTE_CORRIDOR", 3.0)
 ROUTE_DEVIATION_CLIP  = _float_env("GOI_ROUTE_DEVIATION_CLIP", 20.0)
+# pay per route point advanced; after the grace period, charge per step without advance
+ROUTE_ADVANCE_SCALE = _float_env("GOI_ROUTE_ADVANCE_SCALE", 2.0)
+IDLE_PENALTY        = _float_env("GOI_IDLE_PENALTY", 0.08)
+IDLE_GRACE_STEPS    = _int_env("GOI_IDLE_GRACE_STEPS", 60)
 try:
     _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ROUTE_FILE)
     ROUTE_POINTS = np.load(_rp).astype(np.float32) if os.path.exists(_rp) else None
@@ -169,6 +173,8 @@ class GettingOverItEnv(gym.Env):
         self._seeded_landmarks = 0
         self._episode_stage    = 0
         self._worst_backtrack  = 0.0
+        self._max_route_index  = 0.0
+        self._idle_steps       = 0
 
         self._connect()
 
@@ -303,6 +309,9 @@ class GettingOverItEnv(gym.Env):
         # record what the spawn gave for free, so progress is reported net of it
         self._seeded_landmarks = len(self._landmarks_reached)
         self._worst_backtrack  = 0.0
+        self._max_route_index  = self._route_index(raw.get("px", spawn_px),
+                                                   raw.get("py", spawn_py))
+        self._idle_steps       = 0
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = raw.get("game_time", 0.0)
@@ -449,6 +458,18 @@ class GettingOverItEnv(gym.Env):
             HAMMER_MOVEMENT_REWARD_CLIP,
         ))
 
+        # pay for advancing; proximity alone made sitting at spawn (-1.0) safer than exploring (+81.5)
+        idx = self._route_index(px, py)
+        gain = idx - self._max_route_index
+        if gain > 0:
+            r += ROUTE_ADVANCE_SCALE * float(gain)
+            self._max_route_index = idx
+            self._idle_steps = 0
+        else:
+            self._idle_steps += 1
+            if self._idle_steps > IDLE_GRACE_STEPS:
+                r -= IDLE_PENALTY
+
         # cost for straying past a corridor, clipped so being lost doesn't stop the policy moving
         if ROUTE_POINTS is not None and ROUTE_DEVIATION_SCALE > 0.0:
             dev = self._route_deviation(px, py) - ROUTE_CORRIDOR
@@ -488,6 +509,13 @@ class GettingOverItEnv(gym.Env):
             float(np.clip(dist / GOAL_DISTANCE_SCALE, 0.0, 1.0)),
             float(len(self._landmarks_reached) / len(LANDMARKS)),
         )
+
+    def _route_index(self, px, py):
+        """route progress as a point index, since distance from the line alone lets the policy sit at spawn"""
+        if ROUTE_POINTS is None:
+            return 0.0
+        d2 = (ROUTE_POINTS[:, 0] - px) ** 2 + (ROUTE_POINTS[:, 1] - py) ** 2
+        return float(d2.argmin())
 
     def _route_deviation(self, px, py):
         """distance from the route polyline, giving a signal between the sparse landmarks"""
