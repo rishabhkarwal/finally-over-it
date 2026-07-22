@@ -44,6 +44,21 @@ def note(line):
     print(line, flush=True)
 
 
+def free_mb():
+    """free physical memory in MB, from vm_stat"""
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
+        page = 16384
+        for line in out.splitlines():
+            if "page size of" in line:
+                page = int(re.search(r"page size of (\d+)", line).group(1))
+            if line.startswith("Pages free"):
+                return int(re.search(r"(\d+)", line).group(1)) * page / 1048576
+    except Exception:
+        pass
+    return -1.0
+
+
 def capture_train_cmd():
     """the running trainer's command line, so a relaunch keeps its checkpoint dir and step budget instead of hardcoded ones"""
     res = subprocess.run(["pgrep", "-f", "train.py --ports"], capture_output=True, text=True)
@@ -143,6 +158,9 @@ def main():
                     help="Kill game processes not serving a training port. Off by "
                          "default: it cannot tell a stray probe from a game you "
                          "launched yourself.")
+    ap.add_argument("--min-free-mb", type=int, default=800,
+                    help="Warn when free memory drops below this. Running out is what "
+                         "silently kills game instances.")
     ap.add_argument("--target", type=int, default=8000000,
                     help="Stop relaunching once checkpoints reach this step count.")
     args = ap.parse_args()
@@ -202,6 +220,12 @@ def main():
             last_steps = None
             stall_count = 0
             continue
+
+        # out of memory, macOS kills the game instances with no crash report and nothing in the BepInEx log, just every port down after a burst of rejected resets; log it so that is diagnosable
+        mb = free_mb()
+        if 0 <= mb < args.min_free_mb:
+            note(row + f" LOW MEMORY {mb:.0f}MB free (< {args.min_free_mb}) — "
+                       f"instances are at risk of being killed; reduce --ports |")
 
         stray = stray_instances(ports) if args.reap_strays else set()
         if stray:

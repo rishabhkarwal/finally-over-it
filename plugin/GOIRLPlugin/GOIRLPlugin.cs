@@ -70,9 +70,36 @@ namespace GOIRLPlugin
             catch (Exception e) { Log.LogWarning("quality: " + e.Message); }
         }
 
+        private int  _camTick   = 0;
+        private bool _camWanted  = true;
+
+        private void UpdateCameraGating()
+        {
+            // sensing is raycasts, so turn the cameras off while training; the ray overlay turns them back on
+            if ((_camTick++ % 120) != 0) return;
+            bool watching;
+            try
+            {
+                watching = System.IO.File.Exists(
+                    System.IO.Path.Combine(Paths.BepInExRootPath, "show_rays.txt"));
+            }
+            catch { watching = true; }
+
+            if (watching == _camWanted) return;
+            _camWanted = watching;
+            try
+            {
+                foreach (var cam in Camera.allCameras)
+                    if (cam != null) cam.enabled = watching;
+                Log.LogInfo("camera rendering " + (watching ? "on" : "off"));
+            }
+            catch (Exception e) { Log.LogWarning("camera gate: " + e.Message); }
+        }
+
         private void Update()
         {
             ApplyLowQuality();
+            UpdateCameraGating();
             // Unity 2017 on macOS can restore the window size, so keep nudging it back
             if ((_resolutionTick++ % 30) == 0)
             {
