@@ -30,6 +30,8 @@ class MetricsCallback(BaseCallback):
         self._episode_route_potential = []
         self._episode_landmarks = []
         self._episode_stages = []
+        self._episode_gained = []
+        self._episode_earned = []
         self._completed = 0
 
     def _on_step(self):
@@ -39,6 +41,8 @@ class MetricsCallback(BaseCallback):
         current_route_potential = []
         current_landmarks = []
         current_stages = []
+        current_gained = []
+        current_earned = []
 
         for info in infos:
             if "max_height" in info:
@@ -51,6 +55,10 @@ class MetricsCallback(BaseCallback):
                 current_landmarks.append(float(info["landmark_count"]))
             if "curriculum_stage" in info:
                 current_stages.append(float(info["curriculum_stage"]))
+            if "height_gained" in info:
+                current_gained.append(float(info["height_gained"]))
+            if "landmarks_earned" in info:
+                current_earned.append(float(info["landmarks_earned"]))
 
             ep = info.get("episode")
             if not ep:
@@ -65,6 +73,10 @@ class MetricsCallback(BaseCallback):
                 self._episode_landmarks.append(float(ep["landmark_count"]))
             if "curriculum_stage" in ep:
                 self._episode_stages.append(float(ep["curriculum_stage"]))
+            if "height_gained" in ep:
+                self._episode_gained.append(float(ep["height_gained"]))
+            if "landmarks_earned" in ep:
+                self._episode_earned.append(float(ep["landmarks_earned"]))
             if ep.get("completed"):
                 self._completed += 1
 
@@ -77,6 +89,11 @@ class MetricsCallback(BaseCallback):
         self._record_current("env/current_route", current_route_potential)
         self._record_current("env/current_landmarks", current_landmarks)
         self._record_current("env/current_curriculum_stage", current_stages)
+        # independent of spawn, so the only progress numbers comparable across stages
+        self._record_current("env/current_height_gained", current_gained)
+        self._record_current("env/current_landmarks_earned", current_earned)
+        self._record_episode("env/episode_height_gained", self._episode_gained)
+        self._record_episode("env/episode_landmarks_earned", self._episode_earned)
         self._record_episode("env/episode_max_height", self._episode_heights)
         self._record_episode("env/episode_max_progress", self._episode_progress)
         self._record_episode("env/episode_route", self._episode_route_potential)
@@ -169,6 +186,8 @@ def make_env(port):
                 "route_potential",
                 "max_route_potential",
                 "landmark_count",
+                "height_gained",
+                "landmarks_earned",
                 "curriculum_stage",
                 "game_time",
                 "completed",

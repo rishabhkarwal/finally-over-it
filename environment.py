@@ -73,6 +73,8 @@ CURRICULUM_SPAWNS = [
     (17.99,   8.85,  -5674.00,   0.43,  0.686,  64.64),  # past the house
     (47.43,  24.78, -18445.00,  -5.80, -0.599,  -0.25),  # in the zig zag
 ]
+# set GOI_MAX_CURRICULUM_STAGE=0 to evaluate from the real start, since higher stages hand out free height and landmarks
+MAX_CURRICULUM_STAGE = _int_env("GOI_MAX_CURRICULUM_STAGE", len(CURRICULUM_SPAWNS) - 1)
 CURRICULUM_ADVANCE_EPISODES = 5
 CURRICULUM_HEIGHT_TOLERANCE = 0.5
 CURRICULUM_X_TOLERANCE      = 1.0
@@ -129,6 +131,7 @@ class GettingOverItEnv(gym.Env):
         self._spawn_py      = -2.4  # updated each reset; lake = below this
         self._curriculum_stage = 0
         self._advance_count    = 0
+        self._seeded_landmarks = 0
 
         self._connect()
 
@@ -151,9 +154,10 @@ class GettingOverItEnv(gym.Env):
         super().reset(seed=seed)
 
         # advance on reaching the next stage's height and region, not on a combined score
-        next_stage = min(self._curriculum_stage + 1, len(CURRICULUM_SPAWNS) - 1)
+        top_stage  = min(MAX_CURRICULUM_STAGE, len(CURRICULUM_SPAWNS) - 1)
+        next_stage = min(self._curriculum_stage + 1, top_stage)
         if (self._reached_stage(next_stage)
-                and self._curriculum_stage < len(CURRICULUM_SPAWNS) - 1):
+                and self._curriculum_stage < top_stage):
             self._advance_count += 1
             if self._advance_count >= CURRICULUM_ADVANCE_EPISODES:
                 self._curriculum_stage += 1
@@ -198,9 +202,12 @@ class GettingOverItEnv(gym.Env):
             if raw.get("py", 0.0) > floor and not self._bad_reset_hammer(raw):
                 reset_ok = True
                 break
+            # name the failed check and by how much; position and wedge failures have different causes
+            reason = ("below floor" if raw.get("py", 0.0) <= floor
+                      else f"wedged {raw.get('wedge_depth', 0.0):.3f}")
             print(f"[warn] bad reset py={raw.get('py', 0):.2f} "
-                  f"tip_y={raw.get('tip_y', 0):.2f}, "
-                  f"retrying ({attempt+1}/{RESET_ATTEMPTS})")
+                  f"tip_y={raw.get('tip_y', 0):.2f} target={spawn_py:.2f} "
+                  f"({reason}), retrying ({attempt+1}/{RESET_ATTEMPTS})")
         if not reset_ok:
             raise RuntimeError(
                 f"bad reset on port {self.port}: py={raw.get('py', 0):.2f}, "
@@ -224,6 +231,8 @@ class GettingOverItEnv(gym.Env):
                 and raw.get("px", spawn_px) >= target_px - LANDMARK_X_TOLERANCE
             )
         }
+        # record what the spawn gave for free, so progress is reported net of it
+        self._seeded_landmarks = len(self._landmarks_reached)
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = raw.get("game_time", 0.0)
@@ -274,6 +283,9 @@ class GettingOverItEnv(gym.Env):
             "route_potential": self._route_potential(raw.get("px", 0.0), raw.get("py", 0.0)),
             "max_route_potential": self._max_route_potential,
             "landmark_count": len(self._landmarks_reached),
+            # the only spawn-independent progress figures; height and landmarks start seeded from the spawn
+            "height_gained": self._max_height - self._spawn_py,
+            "landmarks_earned": len(self._landmarks_reached) - self._seeded_landmarks,
             "curriculum_stage": self._curriculum_stage,
             "game_time":  raw.get("game_time", 0),
             "completed":  bool(raw.get("done", False)) and raw.get("py", 0) > COMPLETION_HEIGHT,
