@@ -244,9 +244,16 @@ def load_bc_obs_stats(vec_env, path):
     floor[:n] = MIN_BC_OBS_STD[:n]
     var = np.maximum(var, floor * floor)
     count = float(stats["count"][0]) if "count" in stats.files else 1.0
-    if mean.shape != vec_env.observation_space.shape:
-        print(f"[warn] BC obs stats shape {mean.shape} does not match env {vec_env.observation_space.shape}")
-        return False
+
+    # stats are saved at the stacked width to match the BC net, but VecNormalize sits under the stack and sees one frame, so take the first frame's slice; the full width breaks the first reset with a broadcast error
+    target = vec_env.obs_rms.mean.shape[0]
+    if mean.shape[0] != target:
+        if mean.shape[0] % target == 0:
+            mean, var = mean[:target], var[:target]
+        else:
+            print(f"[warn] BC obs stats width {mean.shape[0]} is not compatible "
+                  f"with the env's {target}")
+            return False
 
     vec_env.obs_rms.mean = mean
     vec_env.obs_rms.var = var
