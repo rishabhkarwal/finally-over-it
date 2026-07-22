@@ -45,8 +45,34 @@ namespace GOIRLPlugin
         private int _resolutionTick = 0;
         private int _audioTick = 0;
 
+        private bool _qualityDone   = false;
+        private int  _qualityFrames = 0;
+
+        private void ApplyLowQuality()
+        {
+            // deferred: touching QualitySettings in Awake crashed the player and left a dialog that blocked later launches
+            if (_qualityDone || _qualityFrames++ < 600) return;
+            _qualityDone = true;
+            try
+            {
+                QualitySettings.masterTextureLimit   = LOW_TEXTURE_LEVEL;
+                QualitySettings.shadows              = ShadowQuality.Disable;
+                QualitySettings.shadowDistance       = 0f;
+                QualitySettings.antiAliasing         = 0;
+                QualitySettings.anisotropicFiltering = AnisotropicFiltering.Disable;
+                QualitySettings.realtimeReflectionProbes = false;
+                QualitySettings.softParticles        = false;
+                QualitySettings.lodBias              = 0.3f;
+                QualitySettings.pixelLightCount      = 0;
+                Resources.UnloadUnusedAssets();
+                Log.LogInfo("render quality reduced for training");
+            }
+            catch (Exception e) { Log.LogWarning("quality: " + e.Message); }
+        }
+
         private void Update()
         {
+            ApplyLowQuality();
             // Unity 2017 on macOS can restore the window size, so keep nudging it back
             if ((_resolutionTick++ % 30) == 0)
             {
@@ -128,6 +154,9 @@ namespace GOIRLPlugin
 
         // well above the physics rate so it never holds up FixedUpdate
         private const int TARGET_FRAME_RATE = 60;
+
+        // mip level 2 is quarter resolution: invisible to raycasts, but a large share of memory
+        private const int LOW_TEXTURE_LEVEL = 2;
 
         private static void ServerLoop()
         {

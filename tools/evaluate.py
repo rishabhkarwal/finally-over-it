@@ -13,13 +13,23 @@ os.environ.setdefault("GOI_MAX_CURRICULUM_STAGE", "0")
 
 import numpy as np
 from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecFrameStack, VecNormalize
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from environment import GettingOverItEnv, CURRICULUM_SPAWNS  # noqa: E402
+from train import FRAME_STACK  # noqa: E402  keep the wrapper chain identical
 
 SPAWN_PY = CURRICULUM_SPAWNS[0][0]
 SPAWN_PX = CURRICULUM_SPAWNS[0][1]
+
+
+def _wrap(vec, training):
+    """same wrapper chain as train.py, which normalises and then stacks frames; without the stack the policy gets one frame and fails the shape check, or mis-scales when the widths happen to match"""
+    vec.training = training
+    vec.norm_reward = False
+    if FRAME_STACK > 1:
+        vec = VecFrameStack(vec, n_stack=FRAME_STACK)
+    return vec
 
 
 def make_env(port):
@@ -89,8 +99,8 @@ def main():
 
     model = None
     if args.random:
-        vec = VecNormalize(env, norm_obs=True, norm_reward=False, clip_obs=10.0)
-        vec.training = False
+        vec = _wrap(VecNormalize(env, norm_obs=True, norm_reward=False, clip_obs=10.0),
+                    training=False)
     else:
         if args.vecnorm and os.path.exists(args.vecnorm):
             vec = VecNormalize.load(args.vecnorm, env)
@@ -98,9 +108,14 @@ def main():
             print("[warn] no VecNormalize stats — observations will be mis-scaled "
                   "and the result will understate the policy")
             vec = VecNormalize(env, norm_obs=True, norm_reward=False, clip_obs=10.0)
-        vec.training = False
-        vec.norm_reward = False
+        vec = _wrap(vec, training=False)
         model = PPO.load(args.model, device="cpu")
+        exp = model.observation_space.shape[0]
+        got = vec.observation_space.shape[0]
+        if exp != got:
+            raise SystemExit(
+                f"observation mismatch: policy expects {exp}, env provides {got}. "
+                f"The evaluation wrapper chain must match training exactly.")
 
     label = args.label or ("random policy" if args.random else os.path.basename(args.model))
     try:

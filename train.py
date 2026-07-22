@@ -251,6 +251,73 @@ def load_bc_obs_stats(vec_env, path):
     return True
 
 
+class StageZeroEval(BaseCallback):
+    """
+    roll the policy out from the start platform now and then and log real progress
+    training metrics mix curriculum stages and seed max_height and landmark_count from the spawn, so this pins its own env to stage 0 and logs landmarks earned and height gained
+    """
+
+    def __init__(self, port, every_steps=50000, episodes=4, verbose=0):
+        super().__init__(verbose)
+        self.port = port
+        self.every = every_steps
+        self.episodes = episodes
+        self._next = every_steps
+        self._env = None
+
+    def _build(self):
+        import os as _os
+        prev = _os.environ.get("GOI_MAX_CURRICULUM_STAGE")
+        _os.environ["GOI_MAX_CURRICULUM_STAGE"] = "0"     # never teleport during eval
+        env = SubprocVecEnv([make_env(self.port)])
+        if prev is None:
+            _os.environ.pop("GOI_MAX_CURRICULUM_STAGE", None)
+        else:
+            _os.environ["GOI_MAX_CURRICULUM_STAGE"] = prev
+        env = VecNormalize(env, norm_obs=True, norm_reward=False, clip_obs=10.0)
+        env.training = False
+        return _stack(env)
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps < self._next:
+            return True
+        self._next = self.num_timesteps + self.every
+        try:
+            if self._env is None:
+                self._env = self._build()
+            # carry the live normalisation statistics over to the eval env
+            src = self.model.get_vec_normalize_env()
+            dst = self._env.venv if hasattr(self._env, "venv") else self._env
+            if src is not None and hasattr(dst, "obs_rms"):
+                dst.obs_rms = src.obs_rms
+
+            gained, earned, done = [], [], 0
+            obs = self._env.reset()
+            while done < self.episodes:
+                act, _ = self.model.predict(obs, deterministic=True)
+                obs, _r, dns, infos = self._env.step(act)
+                for i, info in enumerate(infos):
+                    if dns[i]:
+                        gained.append(float(info.get("height_gained", 0.0)))
+                        earned.append(float(info.get("landmarks_earned", 0.0)))
+                        done += 1
+            if gained:
+                self.logger.record("eval/height_gained", float(np.mean(gained)))
+                self.logger.record("eval/landmarks_earned", float(np.mean(earned)))
+                print(f"[eval @ {self.num_timesteps}] from start: "
+                      f"landmarks_earned={np.mean(earned):.2f} "
+                      f"height_gained={np.mean(gained):.2f}", flush=True)
+        except Exception as exc:                     # never let eval kill a run
+            print(f"[warn] stage-0 eval skipped: {exc}", flush=True)
+            try:
+                if self._env is not None:
+                    self._env.close()
+            except Exception:
+                pass
+            self._env = None
+        return True
+
+
 def make_model(vec_env, args):
     return PPO(
         policy="MlpPolicy",
@@ -331,6 +398,11 @@ def perturb_policy(model, std):
 def parse_args():
     parser = argparse.ArgumentParser(description="Train the Getting Over It PPO agent.")
     parser.add_argument("--ports", default=",".join(map(str, DEFAULT_PORTS)))
+    parser.add_argument("--eval-port", type=int, default=None,
+                        help="Dedicated game instance for stage-0 evaluation. Must not "
+                             "be one of --ports.")
+    parser.add_argument("--eval-freq", type=int, default=50000,
+                        help="Environment steps between stage-0 evaluations.")
     parser.add_argument("--timesteps", type=int, default=DEFAULT_TIMESTEPS)
     parser.add_argument("--resume", default=None, help="Path to a PPO .zip checkpoint")
     parser.add_argument("--vecnorm", default=None, help="Path to VecNormalize stats when resuming")
@@ -408,9 +480,14 @@ if __name__ == "__main__":
     metrics_cb = MetricsCallback(log_freq=max(1000 // len(ports), 1))
     best_episode_cb = BestEpisodeCallback(args.checkpoint_dir)
 
+    cbs = [checkpoint_cb, best_episode_cb, metrics_cb]
+    if args.eval_port:
+        cbs.append(StageZeroEval(args.eval_port, every_steps=args.eval_freq))
+        print(f"Stage-0 evaluation every {args.eval_freq} steps on port {args.eval_port}")
+
     model.learn(
         total_timesteps=args.timesteps,
-        callback=CallbackList([checkpoint_cb, best_episode_cb, metrics_cb]),
+        callback=CallbackList(cbs),
         tb_log_name=args.log_name,
         reset_num_timesteps=reset_num_timesteps,
     )

@@ -68,6 +68,7 @@ RESET_REPAIR_ACTION = (0.0, 30.0)
 SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
 # terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
+GOAL_DISTANCE_SCALE = 40.0
 TERRAIN_RAYS = 32
 # the tip is the part that hooks geometry
 TIP_RAYS = 8
@@ -115,9 +116,11 @@ class GettingOverItEnv(gym.Env):
         self.file = None
         self._initial_raw = None
 
-        # obs: body (9), terrain rays, tip position (2), contact flags (2); angle as sin/cos so it never wraps
-        body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0, -50,  -5, 0.0, 0.0]
-        body_high = [ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0,  30,  90, 1.0, 1.0]
+        # obs: body (9), terrain rays, tip position (2), contact flags (2), goal vector (4); angle as sin/cos so it never wraps
+        body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0, -50,  -5, 0.0, 0.0,
+                     -1.0, -1.0, 0.0, 0.0]
+        body_high = [ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0,  30,  90, 1.0, 1.0,
+                      1.0,  1.0, 1.0, 1.0]
         # terrain distance (32) + surface normal (32) + tip rays (8)
         sensor_n  = TERRAIN_RAYS * 2 + TIP_RAYS
         self.observation_space = gym.spaces.Box(
@@ -140,11 +143,31 @@ class GettingOverItEnv(gym.Env):
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = 0.0
         self._spawn_py      = -2.4  # updated each reset; lake = below this
-        self._curriculum_stage = 0
+        # keep the stage across restarts, or relaunched runs never build up curriculum progress
+        self._stage_file = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "run_logs", f"curriculum_stage_{port}.txt")
+        self._curriculum_stage = self._load_stage()
         self._advance_count    = 0
         self._seeded_landmarks = 0
 
         self._connect()
+
+    def _load_stage(self):
+        try:
+            with open(self._stage_file) as f:
+                return max(0, min(int(f.read().strip()),
+                                  len(CURRICULUM_SPAWNS) - 1, MAX_CURRICULUM_STAGE))
+        except (OSError, ValueError):
+            return 0
+
+    def _save_stage(self):
+        try:
+            os.makedirs(os.path.dirname(self._stage_file), exist_ok=True)
+            with open(self._stage_file, "w") as f:
+                f.write(str(self._curriculum_stage))
+        except OSError:
+            pass
 
     def _connect(self, retries=40, delay=2.0):
         for i in range(1, retries + 1):
@@ -174,6 +197,7 @@ class GettingOverItEnv(gym.Env):
                 self._curriculum_stage += 1
                 self._advance_count     = 0
                 adv_py, adv_px = CURRICULUM_SPAWNS[self._curriculum_stage][:2]
+                self._save_stage()
                 print(f"[curriculum] stage {self._curriculum_stage} "
                       f"— spawn py={adv_py}, px={adv_px}")
 
@@ -270,8 +294,10 @@ class GettingOverItEnv(gym.Env):
             if _DIAG and (t1-t0 > 0.1 or t2-t1 > 0.1):
                 print(f"[diag port={self.port}] send={t1-t0:.3f}s recv={t2-t1:.3f}s", flush=True)
             elapsed    = float(raw.get("game_time", 0)) - self._episode_start
-            timeout    = EPISODE_BASE_S + self._max_height * EPISODE_PER_UNIT
-            stall_cap  = STALL_BASE + int(self._max_height * STALL_PER_UNIT)
+            # budgets scale with height climbed, not height spawned, or high stages get up to 3.2x the budget for free
+            climbed    = max(0.0, self._max_height - self._spawn_py)
+            timeout    = EPISODE_BASE_S + climbed * EPISODE_PER_UNIT
+            stall_cap  = STALL_BASE + int(climbed * STALL_PER_UNIT)
             terminated = bool(raw.get("done", False))
             truncated  = (
                 elapsed > timeout
@@ -394,6 +420,27 @@ class GettingOverItEnv(gym.Env):
 
         return float(r)
 
+    def _goal_vector(self, px, py):
+        """unit direction and distance to the next unreached landmark, as (dx, dy, distance, route_fraction) in [0, 1]"""
+        target = None
+        for idx, (_name, ty, tx, _b) in enumerate(LANDMARKS):
+            if idx not in self._landmarks_reached:
+                target = (tx, ty)
+                break
+        if target is None:  # route complete, so aim at the summit
+            target = (LANDMARKS[-1][2], COMPLETION_HEIGHT)
+
+        dx, dy = target[0] - px, target[1] - py
+        dist = float(np.hypot(dx, dy))
+        if dist > 1e-6:
+            dx, dy = dx / dist, dy / dist
+        return (
+            float(np.clip(dx, -1.0, 1.0)),
+            float(np.clip(dy, -1.0, 1.0)),
+            float(np.clip(dist / GOAL_DISTANCE_SCALE, 0.0, 1.0)),
+            float(len(self._landmarks_reached) / len(LANDMARKS)),
+        )
+
     def _route_potential(self, px, py):
         # a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
         points = [("start", CURRICULUM_SPAWNS[0][0], CURRICULUM_SPAWNS[0][1])]
@@ -511,6 +558,7 @@ class GettingOverItEnv(gym.Env):
             raw.get("tip_y", 0.0),
             1.0 if raw.get("hammer_touching") else 0.0,
             1.0 if raw.get("pot_grounded") else 0.0,
+            *self._goal_vector(raw.get("px", 0.0), raw.get("py", 0.0)),
             *terrain,
             *normals,
             *tiprays,
