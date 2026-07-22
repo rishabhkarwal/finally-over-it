@@ -238,7 +238,11 @@ def load_bc_obs_stats(vec_env, path):
     stats = np.load(path)
     mean = stats["mean"].astype(np.float64)
     var = stats["var"].astype(np.float64)
-    var = np.maximum(var, MIN_BC_OBS_STD * MIN_BC_OBS_STD)
+    # the floor was written for the original 9-dim obs; pad it to the demos' width so the sensor slots get a small floor instead of crashing the load
+    floor = np.full(var.shape, 0.05, dtype=np.float64)
+    n = min(len(MIN_BC_OBS_STD), len(floor))
+    floor[:n] = MIN_BC_OBS_STD[:n]
+    var = np.maximum(var, floor * floor)
     count = float(stats["count"][0]) if "count" in stats.files else 1.0
     if mean.shape != vec_env.observation_space.shape:
         print(f"[warn] BC obs stats shape {mean.shape} does not match env {vec_env.observation_space.shape}")

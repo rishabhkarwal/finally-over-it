@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """
-behaviour cloning warm start from play_log.csv; train.py loads the weights before PPO
+behaviour cloning warm start: train on demos and save weights for train.py
 
-usage: python3 pretrain.py
+demos/expert_technique.npz comes from video, so only hammer slots are real and the rest are masked out of the loss
+play_log.csv is a local recording, so every slot is real, but it is one non-expert run
+
+usage:
+    python3 pretrain.py                        # expert video demos
+    python3 pretrain.py --demos play_log.csv   # the old local recording
 """
+import argparse
 import csv
 import numpy as np
 import torch
@@ -11,15 +17,28 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from environment import ACTION_REPEAT
+from train import FRAME_STACK
 
-LOG_FILE   = "play_log.csv"
+LOG_FILE   = "demos/expert_technique.npz"
 OUT_FILE   = "bc_policy.pth"
 OBS_STATS_FILE = "bc_obs_stats.npz"
 EPOCHS     = 200
 BATCH_SIZE = 256
 LR         = 1e-3
 CLIP_OBS   = 10.0
-MIN_OBS_STD = np.array([1.0, 1.0, 3.0, 3.0, 0.05, 0.05, 50.0, 0.05, 25.0], dtype=np.float64)
+# std floors, so a slot that barely varies in the demos isn't blown up into noise; sensors are already in [0, 1]
+MIN_OBS_STD_BODY = np.array([1.0, 1.0, 3.0, 3.0, 0.05, 0.05, 50.0, 0.05, 25.0],
+                            dtype=np.float64)
+
+
+def load_npz(path):
+    """expert demos plus the mask of which slots are real"""
+    d = np.load(path)
+    obs, act = d["obs"].astype(np.float32), d["act"].astype(np.float32)
+    mask = d["mask"].astype(np.float32) if "mask" in d else np.ones(obs.shape[1], np.float32)
+    print(f"  {len(obs)} demonstration frames, {obs.shape[1]} obs dims, "
+          f"{int(mask.sum())} of them real")
+    return obs, act, mask
 
 
 def load_demos(path):
@@ -59,14 +78,17 @@ def load_demos(path):
 
 
 def normalise_obs(obs):
+    n = obs.shape[1]
+    floor = np.ones(n, dtype=np.float64) * 0.05
+    floor[:len(MIN_OBS_STD_BODY)] = MIN_OBS_STD_BODY
     mean = obs.mean(axis=0).astype(np.float64)
-    std = np.maximum(obs.std(axis=0).astype(np.float64), MIN_OBS_STD)
+    std = np.maximum(obs.std(axis=0).astype(np.float64), floor)
     var = std * std
     obs_norm = np.clip((obs - mean) / np.sqrt(var), -CLIP_OBS, CLIP_OBS)
     return obs_norm.astype(np.float32), mean, var
 
 
-def build_policy_net(obs_dim=9, act_dim=2, hidden=256):
+def build_policy_net(obs_dim, act_dim=2, hidden=256):
     return nn.Sequential(
         nn.Linear(obs_dim, hidden), nn.Tanh(),
         nn.Linear(hidden, hidden),  nn.Tanh(),
@@ -81,7 +103,7 @@ def train_bc(obs, acts):
     dataset = TensorDataset(obs_t, acts_t)
     loader  = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=True)
 
-    net  = build_policy_net()
+    net  = build_policy_net(obs.shape[1])
     opt  = torch.optim.Adam(net.parameters(), lr=LR)
     loss_fn = nn.MSELoss()
 
@@ -128,10 +150,31 @@ def inject_weights(bc_net, ppo_model):
 
 
 if __name__ == "__main__":
-    print("Loading demo data...")
-    obs, acts = load_demos(LOG_FILE)
-    print(f"  {len(obs)} transitions loaded")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--demos", default=LOG_FILE,
+                    help="Expert .npz from tools/video_to_demos.py, or play_log.csv")
+    ap.add_argument("--epochs", type=int, default=EPOCHS)
+    args = ap.parse_args()
+    EPOCHS = args.epochs
+
+    print(f"Loading demonstrations from {args.demos}...")
+    if args.demos.endswith(".npz"):
+        obs, acts, mask = load_npz(args.demos)
+    else:
+        obs, acts = load_demos(args.demos)
+        mask = np.ones(obs.shape[1], dtype=np.float32)
+        print(f"  {len(obs)} transitions loaded")
+
+    # repeat each demo frame across FRAME_STACK, since video has no frame history; PPO learns the motion part
+    if FRAME_STACK > 1:
+        obs = np.tile(obs, (1, FRAME_STACK))
+        mask = np.tile(mask, FRAME_STACK)
+        print(f"  tiled across {FRAME_STACK} stacked frames -> {obs.shape[1]} dims")
+
     obs, obs_mean, obs_var = normalise_obs(obs)
+
+    # zero the unobserved slots after normalising, so invented values can't influence the network
+    obs = obs * mask[None, :]
 
     print("\nTraining behavioural cloning policy...")
     bc_net = train_bc(obs, acts)
@@ -140,6 +183,7 @@ if __name__ == "__main__":
         OBS_STATS_FILE,
         mean=obs_mean,
         var=obs_var,
+        mask=mask,
         count=np.array([len(obs)], dtype=np.float64),
         clip_obs=np.array([CLIP_OBS], dtype=np.float64),
     )
