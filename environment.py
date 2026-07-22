@@ -60,6 +60,9 @@ PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
 STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
 # how far the pot may slip back and still earn height, so rocking is free but flinging back is not
 BACKTRACK_TOLERANCE = _float_env("GOI_BACKTRACK_TOLERANCE", 1.5)
+# cost per unit lost behind the furthest x, clipped so falls don't make the policy afraid to climb
+BACKTRACK_PENALTY      = _float_env("GOI_BACKTRACK_PENALTY", 0.75)
+BACKTRACK_PENALTY_CLIP = _float_env("GOI_BACKTRACK_PENALTY_CLIP", 8.0)
 RESET_ATTEMPTS      = 8    # reset tries before falling back to the start spawn
 RESET_SETTLE_STEPS  = 20   # frames to let a transient post-reset wedge clear itself
 RESET_REPAIR_STEPS  = 50
@@ -380,6 +383,11 @@ class GettingOverItEnv(gym.Env):
         # pay height only while holding route ground, or flinging up and left scored as well as climbing
         if px >= self._max_px - BACKTRACK_TOLERANCE:
             r += RECORD_REWARD_SCALE * record_gain
+
+        # charge for lost x: the opening runs right and up, and a free leftward move beat standing still
+        backtrack = self._max_px - BACKTRACK_TOLERANCE - px
+        if backtrack > 0.0:
+            r -= BACKTRACK_PENALTY * float(min(backtrack, BACKTRACK_PENALTY_CLIP))
         r += DELTA_REWARD_SCALE * float(np.clip(
             delta_gain,
             -DELTA_REWARD_CLIP,
