@@ -68,7 +68,7 @@ RESET_REPAIR_ACTION = (0.0, 30.0)
 SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 
 # terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
-TERRAIN_RAYS = 16
+TERRAIN_RAYS = 32
 
 # only spawns where the human rested on terrain; a teleport can't reproduce hammer contact, so hanging poses fall or wedge
 CURRICULUM_SPAWNS = [

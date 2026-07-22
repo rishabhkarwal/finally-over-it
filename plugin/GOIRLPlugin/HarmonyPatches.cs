@@ -369,10 +369,14 @@ namespace GOIRLPlugin
         }
 
         // fan of rays from the pot reporting normalised distance to terrain (1.0 open, toward 0.0 near)
-        internal const int   TERRAIN_RAYS   = 16;
+        // 32 rays 11.25 deg apart; at 16 a ledge could hide in a 4.68-unit gap at full range
+        // must match TERRAIN_RAYS in environment.py
+        internal const int   TERRAIN_RAYS   = 32;
         // 12 units, about four pot widths; at 6 most rays read a saturated 1.0 on the start platform
         internal const float TERRAIN_RANGE  = 12.0f;
         static readonly float[] _terrain    = new float[TERRAIN_RAYS];
+        // fan heading, so the policy can recover world orientation
+        static float _terrainHeading = 0f;
         // debug overlay: one LineRenderer per ray, built only when BepInEx/show_rays.txt exists
         static LineRenderer[] _rayViz;
         static bool _vizChecked = false;
@@ -396,6 +400,11 @@ namespace GOIRLPlugin
             }
 
             Vector2 origin = instance.transform.position;
+
+            // cast relative to the hammer, so a terrain pattern reads the same at any orientation
+            float baseAng = instance.hj.jointAngle * Mathf.Deg2Rad;
+            _terrainHeading = baseAng;
+
             if (_vizEnabled && _originMark != null)
             {
                 // magenta cross at the sensor's world position
@@ -404,7 +413,7 @@ namespace GOIRLPlugin
             }
             for (int i = 0; i < TERRAIN_RAYS; i++)
             {
-                float ang = (2f * Mathf.PI * i) / TERRAIN_RAYS;
+                float ang = baseAng + RayOffset(i);
                 var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
 
                 float best = TERRAIN_RANGE;
@@ -439,15 +448,39 @@ namespace GOIRLPlugin
 
         static LineRenderer _originMark;
 
+        static int _vizRecheck = 0;
+
         static void EnsureRayViz()
         {
-            if (_vizChecked) return;
+            // re-read the marker about once a second, so the overlay can toggle while running
+            if (_vizChecked && (_vizRecheck++ % 120) != 0) return;
+            bool wanted;
+            try
+            {
+                wanted = System.IO.File.Exists(
+                    System.IO.Path.Combine(Paths.BepInExRootPath, "show_rays.txt"));
+            }
+            catch { wanted = false; }
+
+            if (_vizChecked)
+            {
+                // already built, so just show or hide
+                if (wanted != _vizEnabled)
+                {
+                    _vizEnabled = wanted;
+                    if (_rayViz != null)
+                        for (int i = 0; i < _rayViz.Length; i++)
+                            if (_rayViz[i] != null) _rayViz[i].enabled = wanted;
+                    if (_originMark != null) _originMark.enabled = wanted;
+                    GOIRLPlugin.Log.LogInfo("terrain ray overlay " + (wanted ? "on" : "off"));
+                }
+                return;
+            }
+            if (!wanted) return;   // nothing built yet and not requested
             _vizChecked = true;
             try
             {
-                _vizEnabled = System.IO.File.Exists(
-                    System.IO.Path.Combine(Paths.BepInExRootPath, "show_rays.txt"));
-                if (!_vizEnabled) return;
+                _vizEnabled = true;
 
                 _vizMat = new Material(Shader.Find("Sprites/Default"));
                 _rayViz = new LineRenderer[TERRAIN_RAYS];
@@ -477,6 +510,27 @@ namespace GOIRLPlugin
             }
             catch (Exception e) { GOIRLPlugin.Log.LogWarning("ray viz: " + e.Message); }
         }
+
+        // foveated layout: most rays in a cone around the hammer, so the agent aims its perception by swinging
+        // 32 rays give ~4.3 deg in the cone, 27 deg in the periphery, against 11.2 deg evenly spaced
+        internal const float FOVEA_HALF_DEG = 45f;
+        internal const int   FOVEA_RAYS     = 22;
+
+        internal static float RayOffset(int i)
+        {
+            if (i < FOVEA_RAYS)
+            {
+                float half = FOVEA_HALF_DEG * Mathf.Deg2Rad;
+                return -half + (2f * half * i) / (FOVEA_RAYS - 1);
+            }
+            int   rear   = TERRAIN_RAYS - FOVEA_RAYS;
+            int   j      = i - FOVEA_RAYS;
+            float half2  = FOVEA_HALF_DEG * Mathf.Deg2Rad;
+            float sweep  = (2f * Mathf.PI) - (2f * half2);
+            return half2 + sweep * ((j + 0.5f) / rear);
+        }
+
+        internal static float TerrainHeading { get { return _terrainHeading; } }
 
         internal static string TerrainJson()
         {
