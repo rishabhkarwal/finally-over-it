@@ -83,6 +83,9 @@ CURRICULUM_SPAWNS = [
 ]
 # set GOI_MAX_CURRICULUM_STAGE=0 to evaluate from the real start, since higher stages hand out free height and landmarks
 MAX_CURRICULUM_STAGE = _int_env("GOI_MAX_CURRICULUM_STAGE", len(CURRICULUM_SPAWNS) - 1)
+# the start and the frontier get fixed shares so neither is forgotten
+CURRICULUM_START_SHARE    = _float_env("GOI_CURRICULUM_START_SHARE", 0.35)
+CURRICULUM_FRONTIER_SHARE = _float_env("GOI_CURRICULUM_FRONTIER_SHARE", 0.35)
 CURRICULUM_ADVANCE_EPISODES = 5
 CURRICULUM_HEIGHT_TOLERANCE = 0.5
 CURRICULUM_X_TOLERANCE      = 1.0
@@ -150,8 +153,21 @@ class GettingOverItEnv(gym.Env):
         self._curriculum_stage = self._load_stage()
         self._advance_count    = 0
         self._seeded_landmarks = 0
+        self._episode_stage    = 0
 
         self._connect()
+
+    def _sample_stage(self):
+        """pick an unlocked stage, favouring the start and the frontier"""
+        top = self._curriculum_stage
+        if top <= 0:
+            return 0
+        r = self.np_random.random()
+        if r < CURRICULUM_START_SHARE:
+            return 0                      # keep the real start position fresh
+        if r < CURRICULUM_START_SHARE + CURRICULUM_FRONTIER_SHARE:
+            return top                    # keep pushing the furthest stage
+        return int(self.np_random.integers(0, top + 1))   # revisit anything unlocked
 
     def _load_stage(self):
         try:
@@ -201,17 +217,20 @@ class GettingOverItEnv(gym.Env):
                 print(f"[curriculum] stage {self._curriculum_stage} "
                       f"— spawn py={adv_py}, px={adv_px}")
 
-        spawn_py, spawn_px = CURRICULUM_SPAWNS[self._curriculum_stage][:2]
+        # sample a stage: always spawning at the furthest one made the policy forget the start (landmarks 1.50 to 0.00)
+        stage = self._sample_stage()
+        spawn_py, spawn_px = CURRICULUM_SPAWNS[stage][:2]
+        self._episode_stage = stage
 
         # send the full hammer pose, or the joints keep the last episode's state and the hammer sinks into the ground
         spawn_angle, spawn_angvel, spawn_ext, spawn_ext_vel = \
-            CURRICULUM_SPAWNS[self._curriculum_stage][2:6]
+            CURRICULUM_SPAWNS[stage][2:6]
 
         raw = {}
         reset_ok = False
         for attempt in range(RESET_ATTEMPTS):
             # fall back to the start rather than kill the worker and the vec env with it
-            if attempt == RESET_ATTEMPTS - 1 and self._curriculum_stage != 0:
+            if attempt == RESET_ATTEMPTS - 1 and stage != 0:
                 spawn_py, spawn_px = CURRICULUM_SPAWNS[0][:2]
                 spawn_angle, spawn_angvel, spawn_ext, spawn_ext_vel = CURRICULUM_SPAWNS[0][2:6]
                 print(f"[warn] port {self.port}: falling back to start spawn", flush=True)
@@ -323,7 +342,7 @@ class GettingOverItEnv(gym.Env):
             # the only spawn-independent progress figures; height and landmarks start seeded from the spawn
             "height_gained": self._max_height - self._spawn_py,
             "landmarks_earned": len(self._landmarks_reached) - self._seeded_landmarks,
-            "curriculum_stage": self._curriculum_stage,
+            "curriculum_stage": self._episode_stage,
             "game_time":  raw.get("game_time", 0),
             "completed":  bool(raw.get("done", False)) and raw.get("py", 0) > COMPLETION_HEIGHT,
         }
