@@ -17,6 +17,7 @@ PY = os.path.join(ROOT, "venv", "bin", "python")
 BASE_TRAIN_CMD = None
 # relaunch through this wrapper so the reward environment variables survive
 TRAIN_SCRIPT = os.environ.get("GOI_TRAIN_SCRIPT", "train_route.sh")
+EVAL_PORT = None
 
 
 def tail_metric(text, key):
@@ -108,7 +109,9 @@ def relaunch(ports, resume, vecnorm):
     time.sleep(3)
     subprocess.run(["pkill", "-f", "GettingOverIt"], capture_output=True)
     time.sleep(5)
-    subprocess.run([PY, os.path.join(ROOT, "launch_games.py"), str(len(ports))],
+    # launch one extra instance when an eval port is in use; relaunching only len(ports) games killed eval, and its callback fails safe, so the run silently lost its only real progress measure
+    n_games = len(ports) + (1 if EVAL_PORT else 0)
+    subprocess.run([PY, os.path.join(ROOT, "launch_games.py"), str(n_games)],
                    cwd=ROOT, capture_output=True, timeout=900)
 
     ts = time.strftime("%Y%m%d_%H%M%S")
@@ -181,6 +184,9 @@ def main():
                     help="Kill game processes not serving a training port. Off by "
                          "default: it cannot tell a stray probe from a game you "
                          "launched yourself.")
+    ap.add_argument("--eval-port", type=int, default=None,
+                    help="Evaluation instance port, so relaunches recreate it too and "
+                         "its health is reported.")
     ap.add_argument("--min-free-mb", type=int, default=1500,
                     help="Warn when reclaimable memory (free+inactive) drops below "
                          "this. Running out is what silently kills game instances.")
@@ -189,8 +195,9 @@ def main():
     args = ap.parse_args()
     ports = [int(p) for p in args.ports.split(",")]
 
-    global BASE_TRAIN_CMD
+    global BASE_TRAIN_CMD, EVAL_PORT
     BASE_TRAIN_CMD = capture_train_cmd()
+    EVAL_PORT = args.eval_port
     note(f"\n## watchdog started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
     if BASE_TRAIN_CMD:
         note(f"| tracking: {' '.join(BASE_TRAIN_CMD[1:])[:150]} |")
@@ -222,6 +229,9 @@ def main():
                f"| {tail_metric(text, 'episode_landmarks_max100')} |")
 
         dead = ports_alive(ports)
+        if EVAL_PORT and ports_alive([EVAL_PORT]):
+            note(f"| {time.strftime('%H:%M:%S')} | eval instance on {EVAL_PORT} is "
+                 f"down — stage-0 evaluation will be skipped until a relaunch |")
         if steps == last_steps and steps != "-":
             stall_count += 1
         else:
