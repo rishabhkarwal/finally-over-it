@@ -74,6 +74,10 @@ namespace GOIRLPlugin
             Log.LogInfo("mouse lockout: " + (MouseLockout ? "on" : "off (human.txt present)"));
 
             Application.runInBackground = true;
+
+            // cap rendering: an uncapped hidden instance used ~283% CPU and starved physics
+            QualitySettings.vSyncCount  = 0;   // vSync would override targetFrameRate
+            Application.targetFrameRate = TARGET_FRAME_RATE;
             Screen.SetResolution(640, 400, false);
             SilenceAudio();  // silence all Unity audio for this instance
             _harmony = new Harmony(PluginGuid);
@@ -121,6 +125,9 @@ namespace GOIRLPlugin
 
         // long enough for a slow PPO update, short enough to free the port before a relaunch
         private const int CLIENT_READ_TIMEOUT_MS = 300000;
+
+        // well above the physics rate so it never holds up FixedUpdate
+        private const int TARGET_FRAME_RATE = 60;
 
         private static void ServerLoop()
         {

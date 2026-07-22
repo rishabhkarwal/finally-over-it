@@ -172,7 +172,8 @@ namespace GOIRLPlugin
         static Rigidbody2D       _hammerRb;
         static PolygonCollider2D _hammerCollider;
         internal static int      _settleFrames = 0;
-        const    int             SETTLE_FRAMES = 100;
+        // snapping with collisions live settles almost at once, and a 2 s settle dominated ~20-step episodes
+        const    int             SETTLE_FRAMES = 30;
         static float             _resetPX = -44.292595f;
         static float             _resetPY = -2.4218144f;
         static Vector3           _prePinPlayerPos;

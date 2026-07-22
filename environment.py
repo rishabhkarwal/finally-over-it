@@ -57,7 +57,6 @@ STALL_BASE       = _int_env("GOI_STALL_BASE", 500)           # physics steps wit
 STALL_PER_UNIT   = _int_env("GOI_STALL_PER_UNIT", 20)
 PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
 STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
-RESET_TIP_MIN_DELTA = 0.2  # tip must start above the player and terrain
 RESET_REPAIR_STEPS  = 50
 RESET_DAMP_STEPS    = 80
 RESET_REPAIR_ACTION = (0.0, 30.0)
@@ -400,13 +399,10 @@ class GettingOverItEnv(gym.Env):
         )
 
     def _bad_reset_hammer(self, raw):
-        # the plugin's overlap query is ground truth; tip_y below the pot still catches a visibly wrong pose
+        # trust the plugin's penetration query; a tip_y check flagged the canonical start pose and cut episodes to ~21 steps
         if raw.get("hammer_stuck"):
             return True
-        tip_y = raw.get("tip_y")
-        if tip_y is None:
-            return False
-        return tip_y < raw.get("py", 0.0) + RESET_TIP_MIN_DELTA
+        return False
 
     def _repair_reset_hammer(self, raw):
         best = raw
