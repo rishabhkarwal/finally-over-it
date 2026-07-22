@@ -157,6 +157,7 @@ class GettingOverItEnv(gym.Env):
         self._advance_count    = 0
         self._seeded_landmarks = 0
         self._episode_stage    = 0
+        self._worst_backtrack  = 0.0
 
         self._connect()
 
@@ -290,6 +291,7 @@ class GettingOverItEnv(gym.Env):
         }
         # record what the spawn gave for free, so progress is reported net of it
         self._seeded_landmarks = len(self._landmarks_reached)
+        self._worst_backtrack  = 0.0
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = raw.get("game_time", 0.0)
@@ -384,10 +386,12 @@ class GettingOverItEnv(gym.Env):
         if px >= self._max_px - BACKTRACK_TOLERANCE:
             r += RECORD_REWARD_SCALE * record_gain
 
-        # charge for lost x: the opening runs right and up, and a free leftward move beat standing still
-        backtrack = self._max_px - BACKTRACK_TOLERANCE - px
-        if backtrack > 0.0:
-            r -= BACKTRACK_PENALTY * float(min(backtrack, BACKTRACK_PENALTY_CLIP))
+        # charge newly lost ground once; billing the whole deficit each step drove ep_rew_mean to -2800
+        deficit = max(0.0, self._max_px - BACKTRACK_TOLERANCE - px)
+        newly_lost = max(0.0, deficit - self._worst_backtrack)
+        self._worst_backtrack = max(self._worst_backtrack, deficit)
+        if newly_lost > 0.0:
+            r -= BACKTRACK_PENALTY * float(min(newly_lost, BACKTRACK_PENALTY_CLIP))
         r += DELTA_REWARD_SCALE * float(np.clip(
             delta_gain,
             -DELTA_REWARD_CLIP,
