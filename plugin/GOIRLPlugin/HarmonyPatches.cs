@@ -36,7 +36,14 @@ namespace GOIRLPlugin
             if (_log != null) return;
             string path = Path.Combine(Paths.BepInExRootPath, "record.log");
             _log = new StreamWriter(path, append: false) { AutoFlush = true };
-            _log.WriteLine("step,game_time,elapsed,px,py,vx,vy,hammer_angle,hammer_angvel,hammer_ext,hammer_ext_vel,max_height,delta_py,delta_px,done");
+            // full observation, so BC trains on what the agent sees, terrain sensors included
+            var hdr = new System.Text.StringBuilder(
+                "step,game_time,elapsed,px,py,vx,vy,hammer_angle,hammer_angvel,hammer_ext,hammer_ext_vel,max_height,delta_py,delta_px,done");
+            hdr.Append(",tip_x,tip_y,hammer_touching,pot_grounded");
+            for (int i = 0; i < TERRAIN_RAYS; i++) hdr.Append(",terrain").Append(i);
+            for (int i = 0; i < TERRAIN_RAYS; i++) hdr.Append(",normal").Append(i);
+            for (int i = 0; i < TIP_RAYS; i++)     hdr.Append(",tip_ray").Append(i);
+            _log.WriteLine(hdr.ToString());
             _logStep = 0;
         }
 
@@ -72,7 +79,17 @@ namespace GOIRLPlugin
             var rb = GetHammerRb();
             if (rb != null) { vx = rb.velocity.x; vy = rb.velocity.y; }
 
-            _log.WriteLine($"{_logStep},{t:F3},{(t - _logStartTime):F3},{px:F4},{py:F4},{vx:F4},{vy:F4},{angle:F2},{angvel:F2},{ext:F4},{extVel:F4},{_logMaxHeight:F4},{deltaPy:F4},{deltaPx:F4},false");
+            // sample the same sensors as the RL obs
+            SampleTerrain(instance);
+            SampleTip(instance);
+            var tip = GetTipPosition(instance);
+            var row = new System.Text.StringBuilder(512);
+            row.Append($"{_logStep},{t:F3},{(t - _logStartTime):F3},{px:F4},{py:F4},{vx:F4},{vy:F4},{angle:F2},{angvel:F2},{ext:F4},{extVel:F4},{_logMaxHeight:F4},{deltaPy:F4},{deltaPx:F4},false");
+            row.Append($",{tip.x:F4},{tip.y:F4},{(_hammerTouching?1:0)},{(_potGrounded?1:0)}");
+            for (int i = 0; i < TERRAIN_RAYS; i++) row.Append(',').Append(_terrain[i].ToString("F4", System.Globalization.CultureInfo.InvariantCulture));
+            for (int i = 0; i < TERRAIN_RAYS; i++) row.Append(',').Append(_terrainNrm[i].ToString("F4", System.Globalization.CultureInfo.InvariantCulture));
+            for (int i = 0; i < TIP_RAYS; i++)     row.Append(',').Append(_tipRays[i].ToString("F4", System.Globalization.CultureInfo.InvariantCulture));
+            _log.WriteLine(row.ToString());
             _logStep++;
 
             _lastPy    = py;

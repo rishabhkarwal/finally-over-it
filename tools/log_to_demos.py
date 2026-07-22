@@ -68,6 +68,9 @@ def main():
     obs[:, 17 + TERRAIN_RAYS:17 + 2 * TERRAIN_RAYS] = 0.5
     obs[:, 17 + 2 * TERRAIN_RAYS:] = 1.0
 
+    has_sensors = bool(rows) and "terrain0" in rows[0]
+    print(f"  log format: {'FULL (sensors present)' if has_sensors else 'legacy (sensors masked)'}")
+
     reached, keep = set(), []
     for i, r in enumerate(rows):
         px, py = float(r["px"]), float(r["py"])
@@ -82,6 +85,16 @@ def main():
             if j not in reached and py >= ty - 0.5 and px >= tx - 1.0:
                 reached.add(j)
         obs[i, 13:17] = goal_vector(px, py, reached)
+        if has_sensors:
+            # recordings from the current plugin carry the agent's own sensor values, so terrain is real, not masked
+            obs[i, 9] = float(r.get("tip_x", 0.0)); obs[i, 10] = float(r.get("tip_y", 0.0))
+            obs[i, 11] = float(r.get("hammer_touching", 0.0))
+            obs[i, 12] = float(r.get("pot_grounded", 0.0))
+            for k in range(TERRAIN_RAYS):
+                obs[i, 17 + k] = float(r.get(f"terrain{k}", 1.0))
+                obs[i, 17 + TERRAIN_RAYS + k] = float(r.get(f"normal{k}", 0.5))
+            for k in range(TIP_RAYS):
+                obs[i, 17 + 2 * TERRAIN_RAYS + k] = float(r.get(f"tip_ray{k}", 1.0))
         act[i, 0] = np.clip(float(r["hammer_angvel"]) / ANGVEL_P95, -1.0, 1.0)
         act[i, 1] = np.clip(float(r["hammer_ext_vel"]) / EXTVEL_P95, -1.0, 1.0)
         if lo is not None and not (lo <= px <= hi):
@@ -95,7 +108,8 @@ def main():
     obs, act = obs[moving], act[moving]
 
     mask = np.zeros(OBS_DIM, dtype=np.float32)
-    mask[KNOWN_SLOTS] = 1.0
+    # a full recording unmasks every slot; a legacy one only body and goal
+    mask[list(range(OBS_DIM)) if has_sensors else KNOWN_SLOTS] = 1.0
 
     region = f" in px {lo}..{hi}" if lo is not None else ""
     print(f"{len(rows)} frames -> {len(obs)} usable{region}")
