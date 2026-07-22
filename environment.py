@@ -31,6 +31,8 @@ PORT = 9999
 
 ACTION_SMOOTHING  = _float_env("GOI_ACTION_SMOOTHING", 0.15)  # low = more committed sweeps
 ACTION_REPEAT     = _int_env("GOI_ACTION_REPEAT", 3)           # physics steps per agent decision
+# the hammer response saturates near 5, so this uses the whole useful range
+ACTION_DELTA_SCALE = _float_env("GOI_ACTION_DELTA_SCALE", 5.0)
 COMPLETION_HEIGHT = 85.0
 PX_WEIGHT         = _float_env("GOI_PX_WEIGHT", 0.3)  # map is mostly vertical; px matters less than py
 RECORD_REWARD_SCALE = _float_env("GOI_RECORD_REWARD_SCALE", 4.0)
@@ -152,9 +154,10 @@ class GettingOverItEnv(gym.Env):
             low=np.array( body_low  + [0.0] * sensor_n, dtype=np.float32),
             high=np.array(body_high + [1.0] * sensor_n, dtype=np.float32),
         )
+        # the plugin's mouse delta saturates near 5, so the policy acts in [-1, 1] and step() maps it onto the useful band
         self.action_space = gym.spaces.Box(
-            low=np.array( [-30.0, -30.0], dtype=np.float32),
-            high=np.array([ 30.0,  30.0], dtype=np.float32),
+            low=np.array( [-1.0, -1.0], dtype=np.float32),
+            high=np.array([ 1.0,  1.0], dtype=np.float32),
         )
 
         self._max_progress  = 0.0
@@ -325,6 +328,8 @@ class GettingOverItEnv(gym.Env):
         action = np.clip(action, self.action_space.low, self.action_space.high)
         self._smooth_action = (ACTION_SMOOTHING * action
                                + (1.0 - ACTION_SMOOTHING) * self._smooth_action)
+        # map the smoothed action onto the band the hammer responds to
+        mouse = self._smooth_action * ACTION_DELTA_SCALE
 
         reward     = 0.0
         terminated = False
@@ -334,8 +339,8 @@ class GettingOverItEnv(gym.Env):
         for _ in range(ACTION_REPEAT):
             t0 = _ts()
             self._send({"cmd": "step",
-                        "mouse_dx": float(self._smooth_action[0]),
-                        "mouse_dy": float(self._smooth_action[1])})
+                        "mouse_dx": float(mouse[0]),
+                        "mouse_dy": float(mouse[1])})
             t1 = _ts()
             raw        = self._recv()
             t2 = _ts()
@@ -354,7 +359,7 @@ class GettingOverItEnv(gym.Env):
                 or (elapsed < 2.0 and self._bad_reset_hammer(raw))
             )
             reward    += self._reward(raw)
-            action_mag = float(np.mean((self._smooth_action / 30.0) ** 2))
+            action_mag = float(np.mean(self._smooth_action ** 2))
             reward    -= ACTION_COST * action_mag
             if terminated or truncated:
                 break
