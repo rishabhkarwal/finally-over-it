@@ -396,6 +396,12 @@ namespace GOIRLPlugin
             }
 
             Vector2 origin = instance.transform.position;
+            if (_vizEnabled && _originMark != null)
+            {
+                // magenta cross at the sensor's world position
+                _originMark.SetPosition(0, new Vector3(origin.x - 0.6f, origin.y, -2f));
+                _originMark.SetPosition(1, new Vector3(origin.x + 0.6f, origin.y, -2f));
+            }
             for (int i = 0; i < TERRAIN_RAYS; i++)
             {
                 float ang = (2f * Mathf.PI * i) / TERRAIN_RAYS;
@@ -431,6 +437,8 @@ namespace GOIRLPlugin
             }
         }
 
+        static LineRenderer _originMark;
+
         static void EnsureRayViz()
         {
             if (_vizChecked) return;
@@ -455,6 +463,16 @@ namespace GOIRLPlugin
                     lr.endWidth      = 0.06f;
                     _rayViz[i] = lr;
                 }
+                var mgo = new GameObject("GOIRLOrigin");
+                UnityEngine.Object.DontDestroyOnLoad(mgo);
+                _originMark = mgo.AddComponent<LineRenderer>();
+                _originMark.material      = _vizMat;
+                _originMark.useWorldSpace = true;
+                _originMark.positionCount = 2;
+                _originMark.startWidth    = 0.25f;
+                _originMark.endWidth      = 0.25f;
+                _originMark.startColor    = Color.magenta;
+                _originMark.endColor      = Color.magenta;
                 GOIRLPlugin.Log.LogInfo("terrain ray overlay enabled");
             }
             catch (Exception e) { GOIRLPlugin.Log.LogWarning("ray viz: " + e.Message); }
