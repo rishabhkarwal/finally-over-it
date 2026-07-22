@@ -1,101 +1,115 @@
 #!/usr/bin/env python3
-"""usage: start the game with run_bepinex.sh, then python harness.py"""
+"""
+log manual play: pass real mouse input through and log every physics step to play_log.csv
 
+usage: start a game instance, run python harness.py, play, then Ctrl+C
+"""
+
+import csv
 import json
-import random
 import socket
 import time
 
 HOST = "127.0.0.1"
 PORT = 9999
+LOG_FILE = "play_log.csv"
 
-# 8 directions x 2 magnitudes (50%, 100% of 30) + no-op = 17 actions
-_D = 30.0
-_H = _D * 0.5               # half magnitude
-_X = _D * 0.707  # diagonal full (30 x 1/sqrt(2))
-_Y = _H * 0.707             # diagonal half
-ACTIONS = [
-    # no-op
-    (  0.0,   0.0),
-    # cardinal, half
-    ( _H,    0.0), (-_H,   0.0), (  0.0,  _H), (  0.0, -_H),
-    # cardinal, full
-    ( _D,    0.0), (-_D,   0.0), (  0.0,  _D), (  0.0, -_D),
-    # diagonal, half
-    ( _Y,   _Y), (-_Y,  _Y), ( _Y, -_Y), (-_Y, -_Y),
-    # diagonal, full
-    ( _X,   _X), (-_X,  _X), ( _X, -_X), (-_X, -_X),
+FIELDS = [
+    "step", "game_time", "elapsed",
+    "px", "py", "vx", "vy",
+    "hammer_angle", "hammer_angvel", "hammer_ext", "hammer_ext_vel",
+    "max_height", "delta_py", "delta_px", "done",
 ]
 
-# hold each action this many frames, about 0.2 s at 50 Hz, for slow deliberate moves
-HOLD_FRAMES = 10
 
-
-def connect(retries: int = 40, delay: float = 2.0) -> socket.socket:
-    for attempt in range(1, retries + 1):
+def connect(retries=40, delay=2.0):
+    for i in range(1, retries + 1):
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.connect((HOST, PORT))
             s.settimeout(30.0)
-            print(f"Connected to plugin on {HOST}:{PORT}")
+            print(f"Connected on {HOST}:{PORT}")
             return s
         except ConnectionRefusedError:
-            print(f"Waiting for plugin ({attempt}/{retries})...")
+            print(f"Waiting ({i}/{retries})...")
             time.sleep(delay)
-    raise RuntimeError("Could not connect — is the game running with BepInEx?")
+    raise RuntimeError("Could not connect")
 
 
-def send(sock: socket.socket, msg: dict) -> None:
-    sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
-
-def recv(f) -> dict:
-    line = f.readline()
-    if not line:
-        raise RuntimeError("Game closed the connection")
-    return json.loads(line.strip())
-
-def fmt(obs: dict) -> str:
-    return (
-        f"py={obs['py']:+.2f}  "
-        f"angle={obs['hammer_angle']:+.1f}  "
-        f"angvel={obs['hammer_angvel']:+.1f}  "
-        f"ext={obs['hammer_ext']:+.3f}  "
-        f"t={obs['game_time']:.1f}s"
-    )
-
-def main() -> None:
+def main():
     sock = connect()
     f = sock.makefile("r", encoding="utf-8-sig")
 
-    step = 0
-    action = random.choice(ACTIONS)
-    hold_remaining = HOLD_FRAMES
+    # send passthrough so the plugin applies the real mouse while the step lock keeps ticking
 
-    try:
-        while True:
-            if hold_remaining <= 0:
-                action = random.choice(ACTIONS)
-                hold_remaining = HOLD_FRAMES
+    with open(LOG_FILE, "w", newline="") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=FIELDS)
+        writer.writeheader()
 
-            send(sock, {"cmd": "step", "mouse_dx": action[0], "mouse_dy": action[1]})
-            obs = recv(f)
-            step += 1
-            hold_remaining -= 1
+        step = 0
+        prev_py = None
+        prev_px = None
+        start_time = None
 
-            print(f"[{step:>5}] dx={action[0]:+5.1f}  dy={action[1]:+5.1f}  |  {fmt(obs)}")
+        print(f"Logging to {LOG_FILE} — play normally, Ctrl+C to stop\n")
+        print(f"{'step':>6}  {'py':>7}  {'px':>7}  {'angle':>8}  {'ext':>7}  {'max_h':>7}")
+        print("-" * 55)
 
-            if obs.get("done"):
-                print("Episode complete — resetting")
-                send(sock, {"cmd": "reset"})
-                obs = recv(f)
-                step = 0
-                action = random.choice(ACTIONS)
-                hold_remaining = HOLD_FRAMES
+        try:
+            while True:
+                # passthrough: the plugin lets the real mouse through and only sends obs back
+                sock.sendall((json.dumps({"cmd": "passthrough"}) + "\n").encode())
+                line = f.readline()
+                if not line:
+                    break
+                obs = json.loads(line.strip())
 
-    except KeyboardInterrupt:
-        print("\nStopped.")
-    finally:
-        sock.close()
+                py = obs.get("py", 0.0)
+                px = obs.get("px", 0.0)
+                t  = obs.get("game_time", 0.0)
+
+                if start_time is None:
+                    start_time = t
+                if prev_py is None:
+                    prev_py = py
+                if prev_px is None:
+                    prev_px = px
+
+                row = {
+                    "step":          step,
+                    "game_time":     round(t, 3),
+                    "elapsed":       round(t - start_time, 3),
+                    "px":            round(px, 3),
+                    "py":            round(py, 3),
+                    "vx":            round(obs.get("vx", 0.0), 3),
+                    "vy":            round(obs.get("vy", 0.0), 3),
+                    "hammer_angle":  round(obs.get("hammer_angle", 0.0), 2),
+                    "hammer_angvel": round(obs.get("hammer_angvel", 0.0), 2),
+                    "hammer_ext":    round(obs.get("hammer_ext", 0.0), 4),
+                    "hammer_ext_vel":round(obs.get("hammer_ext_vel", 0.0), 4),
+                    "max_height":    round(obs.get("max_height", py), 3),
+                    "delta_py":      round(py - prev_py, 4),
+                    "delta_px":      round(px - prev_px, 4),
+                    "done":          int(obs.get("done", False)),
+                }
+                writer.writerow(row)
+
+                if step % 30 == 0:
+                    print(f"{step:>6}  {py:>7.2f}  {px:>7.2f}  {obs.get('hammer_angle', 0):>8.1f}  {obs.get('hammer_ext', 0):>7.4f}  {obs.get('max_height', py):>7.2f}")
+
+                prev_py = py
+                prev_px = px
+                step += 1
+
+                if obs.get("done"):
+                    print(f"\n  *** reached the top at step {step} ***\n")
+
+        except KeyboardInterrupt:
+            pass
+
+    print(f"\nSaved {step} steps to {LOG_FILE}")
+    sock.close()
+
 
 if __name__ == "__main__":
     main()

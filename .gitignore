@@ -20,3 +20,14 @@ docs/
 
 # runs
 checkpoints/
+venv_broken_py311/
+checkpoints_overnight/
+checkpoints_reward_v2_smoke/
+training_curves_current_resume/
+run_logs/
+plots/
+*.zip
+*.pkl
+*.pth
+*.npz
+play_log.csv

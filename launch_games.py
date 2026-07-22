@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
-import sys
 import time
 
-PORTS         = [9999, 10000, 10001, 10002, 10003]
+PORTS         = [9999, 10000, 10001, 10002, 10003, 10004]
+DEFAULT_N     = 2
 WINDOW_W      = 640
 WINDOW_H      = 400
+WINDOW_GAP    = 8
+# park hidden windows just below the desktop; macOS clamps sideways offsets back on screen, and speed is the same either way
+OFFSCREEN_MARGIN = 60
 STEAM_ROOT    = os.path.expanduser("~/Library/Application Support/Steam/steamapps/common")
 GAME_SRC      = os.path.join(STEAM_ROOT, "Getting Over It")
 INSTANCES_DIR = os.path.expanduser("~/goi_instances")
 BUNDLE_ID     = "net.Foddy.GettingOverIt"
-CONNECT_TIMEOUT = 60
-START_TIMEOUT   = 90
+CONNECT_TIMEOUT = int(os.environ.get("GOI_LAUNCH_CONNECT_TIMEOUT", "90"))
+START_TIMEOUT   = int(os.environ.get("GOI_LAUNCH_START_TIMEOUT", "180"))
+INSTANCE_START_RETRIES = int(os.environ.get("GOI_LAUNCH_INSTANCE_RETRIES", "3"))
+PLUGIN_NAME = "GOIRLPlugin.dll"
 
 
 def force_resolution():
@@ -33,6 +40,25 @@ def force_resolution():
     print(f"  resolution locked to {WINDOW_W}x{WINDOW_H}")
 
 
+def arrange_windows(count, app_name="GettingOverIt"):
+    script = f'''
+tell application "System Events"
+    set procs to (every process whose name contains "{app_name}")
+    set n to count of procs
+    if n > {count} then set n to {count}
+    repeat with i from 1 to n
+        set proc to item i of procs
+        if (count of windows of proc) > 0 then
+            set win to window 1 of proc
+            set miniaturized of win to false
+            set size of win to {{{WINDOW_W}, {WINDOW_H}}}
+            set position of win to {{{WINDOW_GAP} + ((i - 1) * ({WINDOW_W} + {WINDOW_GAP})), {WINDOW_GAP}}}
+        end if
+    end repeat
+end tell'''
+    subprocess.run(["osascript", "-e", script], capture_output=True)
+
+
 def bepinex_log(game_dir):
     return os.path.join(game_dir, "BepInEx", "LogOutput.log")
 
@@ -44,9 +70,21 @@ def write_port(game_dir, port):
         f.write(str(port))
 
 
+def sync_plugin(game_dir):
+    src = os.path.join(GAME_SRC, "BepInEx", "plugins", PLUGIN_NAME)
+    dst_dir = os.path.join(game_dir, "BepInEx", "plugins")
+    dst = os.path.join(dst_dir, PLUGIN_NAME)
+    if os.path.exists(src):
+        os.makedirs(dst_dir, exist_ok=True)
+        if os.path.abspath(src) == os.path.abspath(dst):
+            return
+        shutil.copy2(src, dst)
+
+
 def setup_instance(idx, port):
     if idx == 0:
         write_port(GAME_SRC, port)
+        sync_plugin(GAME_SRC)
         return os.path.join(GAME_SRC, "run_bepinex.sh"), bepinex_log(GAME_SRC)
 
     inst_dir = os.path.join(INSTANCES_DIR, f"instance_{idx}")
@@ -71,17 +109,69 @@ def setup_instance(idx, port):
         )
 
     write_port(inst_dir, port)
+    sync_plugin(inst_dir)
     return sh_dst, bepinex_log(inst_dir)
 
 
-def launch_instance(sh_path):
+def launch_instance(sh_path, headless=False):
+    game_args = [
+        "-screen-width", str(WINDOW_W),
+        "-screen-height", str(WINDOW_H),
+        "-screen-fullscreen", "0",
+        "-silent-crashes",
+    ]
+    if headless:
+        game_args.extend(["-batchmode", "-nographics"])
+
     return subprocess.Popen(
-        ["bash", sh_path],
+        ["bash", sh_path, *game_args],
         cwd=os.path.dirname(sh_path),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+
+
+def stop_proc(proc, grace=8):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.time() + grace
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            return
+        time.sleep(0.25)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def pids_on_ports(ports):
+    pids = set()
+    own_pid = os.getpid()
+    for port in ports:
+        res = subprocess.run(["lsof", "-tiTCP:" + str(port)], capture_output=True, text=True)
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if line.isdigit() and int(line) != own_pid:
+                pids.add(int(line))
+    return sorted(pids)
+
+
+def kill_port_processes(ports):
+    pids = pids_on_ports(ports)
+    if not pids:
+        return
+    subprocess.run(["kill", *[str(pid) for pid in pids]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    remaining = pids_on_ports(ports)
+    if remaining:
+        subprocess.run(["kill", "-9", *[str(pid) for pid in remaining]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
 
 
 def send_start_and_wait(port):
@@ -125,6 +215,72 @@ def send_start_and_wait(port):
     raise RuntimeError(f"port {port}: never reached in_game")
 
 
+def desktop_bottom(default=1600):
+    """bottom edge of the desktop, for parking windows out of view"""
+    res = subprocess.run(
+        ["osascript", "-e", "tell application \"Finder\" to get bounds of window of desktop"],
+        capture_output=True, text=True)
+    try:
+        return int(res.stdout.strip().split(",")[3])
+    except (IndexError, ValueError):
+        return default
+
+
+def hide_windows(count, app_name="GettingOverIt"):
+    """park windows just below the desktop; they keep running and peek_window brings one back"""
+    y = desktop_bottom() - OFFSCREEN_MARGIN
+    script = f'''
+tell application "System Events"
+    set procs to (every process whose name contains "{app_name}")
+    set n to count of procs
+    if n > {count} then set n to {count}
+    repeat with i from 1 to n
+        set proc to item i of procs
+        if (count of windows of proc) > 0 then
+            set win to window 1 of proc
+            set miniaturized of win to false
+            set size of win to {{{WINDOW_W}, {WINDOW_H}}}
+            set position of win to {{((i - 1) * 30), {y}}}
+        end if
+    end repeat
+end tell'''
+    subprocess.run(["osascript", "-e", script], capture_output=True)
+
+
+def peek_window(idx, app_name="GettingOverIt"):
+    """bring one hidden instance on screen and focus it"""
+    subprocess.run(["osascript", "-e", f'''
+tell application "System Events"
+    set procs to (every process whose name contains "{app_name}")
+    if (count of procs) >= {idx + 1} then
+        set proc to item {idx + 1} of procs
+        if (count of windows of proc) > 0 then
+            set win to window 1 of proc
+            set miniaturized of win to false
+            set size of win to {{{WINDOW_W}, {WINDOW_H}}}
+            set position of win to {{{WINDOW_GAP}, {WINDOW_GAP}}}
+            perform action "AXRaise" of win
+            set frontmost of proc to true
+        end if
+    end if
+end tell'''], capture_output=True)
+
+
+def unpeek_window(idx, app_name="GettingOverIt"):
+    """send a peeked instance back off screen"""
+    y = desktop_bottom() - OFFSCREEN_MARGIN
+    subprocess.run(["osascript", "-e", f'''
+tell application "System Events"
+    set procs to (every process whose name contains "{app_name}")
+    if (count of procs) >= {idx + 1} then
+        set proc to item {idx + 1} of procs
+        if (count of windows of proc) > 0 then
+            set position of window 1 of proc to {{{idx * 30}, {y}}}
+        end if
+    end if
+end tell'''], capture_output=True)
+
+
 def unminimise_game_window(idx, app_name="GettingOverIt"):
     subprocess.run(["osascript", "-e", f'''
         tell application "System Events"
@@ -139,22 +295,115 @@ def unminimise_game_window(idx, app_name="GettingOverIt"):
     '''], capture_output=True)
 
 
+def minimise_windows(count, app_name="GettingOverIt"):
+    script = f'''
+tell application "System Events"
+    set procs to (every process whose name contains "{app_name}")
+    set n to count of procs
+    if n > {count} then set n to {count}
+    repeat with i from 1 to n
+        set proc to item i of procs
+        if (count of windows of proc) > 0 then
+            set miniaturized of window 1 of proc to true
+        end if
+    end repeat
+end tell'''
+    subprocess.run(["osascript", "-e", script], capture_output=True)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Launch GOI instances for RL training.")
+    parser.add_argument("count", nargs="?", type=int, default=DEFAULT_N)
+    parser.add_argument("--visible", action="store_true",
+                        help="Leave windows on screen and tiled instead of hiding them.")
+    parser.add_argument("--minimise", action="store_true",
+                        help="Minimise windows instead of parking them off-screen. "
+                             "Same throughput; harder to peek at.")
+    parser.add_argument("--headless", action="store_true",
+                        help="Experimental: pass Unity -batchmode -nographics to the standalone player.")
+    parser.add_argument("--peek", type=int, metavar="IDX",
+                        help="Bring an already-running hidden instance on screen, then exit. "
+                             "Does not disturb training.")
+    parser.add_argument("--unpeek", type=int, metavar="IDX",
+                        help="Send a peeked instance back off-screen, then exit.")
+    parser.add_argument("--hide-all", action="store_true",
+                        help="Park all running instances off-screen, then exit.")
+    return parser.parse_args()
+
+
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else len(PORTS)
+    args = parse_args()
+    n = args.count
+
+    # window-only modes act on running instances and exit
+    if args.peek is not None:
+        peek_window(args.peek)
+        print(f"Instance {args.peek} is on screen. Hide it again with --unpeek {args.peek}")
+        return
+    if args.unpeek is not None:
+        unpeek_window(args.unpeek)
+        print(f"Instance {args.unpeek} parked off-screen.")
+        return
+    if args.hide_all:
+        hide_windows(n)
+        print(f"Parked up to {n} instance(s) off-screen.")
+        return
+
     ports = PORTS[:n]
-    print(f"Launching {n} instance(s) on ports {ports}")
+    if args.headless:
+        mode = "true headless"
+    elif args.visible:
+        mode = "visible"
+    elif args.minimise:
+        mode = "minimised window"
+    else:
+        mode = "hidden off-screen"
+    print(f"Launching {n} instance(s) on ports {ports} ({mode} mode)")
     force_resolution()
 
     procs = []
-    for idx, port in enumerate(ports):
-        print(f"\n[{idx}] port {port}")
-        sh, _ = setup_instance(idx, port)
-        p = launch_instance(sh)
-        procs.append(p)
-        send_start_and_wait(port)
+    try:
+        for idx, port in enumerate(ports):
+            print(f"\n[{idx}] port {port}")
+            sh, _ = setup_instance(idx, port)
+            last_error = None
+            for attempt in range(1, INSTANCE_START_RETRIES + 1):
+                if attempt > 1:
+                    print(f"  [{port}] retrying instance launch ({attempt}/{INSTANCE_START_RETRIES})")
+                p = launch_instance(sh, headless=args.headless)
+                try:
+                    send_start_and_wait(port)
+                    procs.append(p)
+                    if not args.headless:
+                        arrange_windows(idx + 1)
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    print(f"  [{port}] launch failed: {exc}")
+                    stop_proc(p)
+                    kill_port_processes([port])
+                    time.sleep(3)
+            else:
+                raise RuntimeError(f"port {port}: failed after {INSTANCE_START_RETRIES} launches: {last_error}")
+    except Exception:
+        for proc in procs:
+            stop_proc(proc)
+        kill_port_processes(ports)
+        raise
 
     print(f"\nAll {n} ready. PIDs: {[p.pid for p in procs]}")
-    print("Run train.py, then minimise_games.py to tile the windows.")
+    if not args.headless:
+        arrange_windows(n)
+        if args.visible:
+            print("Windows left visible.")
+        elif args.minimise:
+            minimise_windows(n)
+            print("Windows minimised. Training will keep running in the background.")
+        else:
+            hide_windows(n)
+            print(f"Windows parked off-screen and still rendering at full speed.")
+            print(f"Peek at one with:  python3 launch_games.py --peek <0-{n-1}>")
+    print("Run train.py when ready.")
 
 
 if __name__ == "__main__":

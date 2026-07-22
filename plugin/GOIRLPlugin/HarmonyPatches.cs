@@ -16,6 +16,7 @@ namespace GOIRLPlugin
         // passive recording state
         static StreamWriter _log;
         static float _lastPy    = float.MaxValue;
+        static float _lastPx    = float.MaxValue;
         static float _lastAngle = float.MaxValue;
         static float _lastExt   = float.MaxValue;
 
@@ -28,13 +29,19 @@ namespace GOIRLPlugin
             _mouseSnap       = typeof(PlayerControl).GetField("mouseSnap",       f);
         }
 
+        static int _logStep = 0;
+
         static void OpenLog()
         {
             if (_log != null) return;
             string path = Path.Combine(Paths.BepInExRootPath, "record.log");
             _log = new StreamWriter(path, append: false) { AutoFlush = true };
-            _log.WriteLine("# t  px  py  angle  angvel  ext");
+            _log.WriteLine("step,game_time,elapsed,px,py,vx,vy,hammer_angle,hammer_angvel,hammer_ext,hammer_ext_vel,max_height,delta_py,delta_px,done");
+            _logStep = 0;
         }
+
+        static float _logStartTime = -1f;
+        static float _logMaxHeight = float.MinValue;
 
         static void MaybeRecord(PlayerControl instance)
         {
@@ -49,23 +56,51 @@ namespace GOIRLPlugin
 
             if (!moved) return;
 
-            _lastPy    = py;
-            _lastAngle = angle;
-            _lastExt   = ext;
-
             float px     = instance.transform.position.x;
             float angvel = instance.hj.jointSpeed;
+            float extVel = instance.sj.jointSpeed;
             float t      = Time.time;
-            _log.WriteLine($"{t:F2} {px:F3} {py:F3} {angle:F1} {angvel:F1} {ext:F3}");
+
+            if (_logStartTime < 0f) _logStartTime = t;
+            if (py > _logMaxHeight) _logMaxHeight = py;
+
+            float deltaPy = _lastPy == float.MaxValue ? 0f : py - _lastPy;
+            float deltaPx = _lastPx == float.MaxValue ? 0f : px - _lastPx;
+
+            // hammer body velocity, as in the RL obs
+            float vx = 0f, vy = 0f;
+            var rb = GetHammerRb();
+            if (rb != null) { vx = rb.velocity.x; vy = rb.velocity.y; }
+
+            _log.WriteLine($"{_logStep},{t:F3},{(t - _logStartTime):F3},{px:F4},{py:F4},{vx:F4},{vy:F4},{angle:F2},{angvel:F2},{ext:F4},{extVel:F4},{_logMaxHeight:F4},{deltaPy:F4},{deltaPx:F4},false");
+            _logStep++;
+
+            _lastPy    = py;
+            _lastPx    = px;
+            _lastAngle = angle;
+            _lastExt   = ext;
         }
+
+        static int _framesSinceStart = 0;
 
         static void Prefix(PlayerControl __instance)
         {
+            // capture the game's own start pose once the scene settles; every reset snaps back to it
+            if (!_canonicalCaptured && GOIRLPlugin.InGame)
+            {
+                _framesSinceStart++;
+                if (_framesSinceStart > 30) CaptureCanonicalPose(__instance);
+            }
+
             if (!GOIRLPlugin.ClientConnected) return;
             CacheFields();
 
-            // let pauseInputTimer count down during settle so the game's snap guard keeps the cursor on the tip
-            if (_settleFrames > 0) return;
+            if (_settleFrames > 0)
+            {
+                HoldResetPose(__instance);
+                _settleFrames--;
+                return;
+            }
 
             _pauseInputTimer?.SetValue(__instance, 0f);
             _inputsToSkip?.SetValue(__instance, 0);
@@ -99,6 +134,10 @@ namespace GOIRLPlugin
                 done           = PatchOpenGift.Triggered,
             };
 
+            var tipPos = GetTipPosition(__instance);
+            obs.tip_x = tipPos.x;
+            obs.tip_y = tipPos.y;
+
             var hammerRb = GetHammerRb();
             if (hammerRb != null)
             {
@@ -110,9 +149,18 @@ namespace GOIRLPlugin
             obs.max_height = Math.Max(prevMax, obs.py);
             PatchOpenGift.Triggered = false;
 
-            // re-enable the hammer collider after settle
-            if (_settleFrames == 1 && _hammerCollider != null)
-                _hammerCollider.enabled = true;
+            // publish the first obs only after the settle window holds a stable spawn pose
+            if (_settleFrames == 1)
+            {
+                GOIRLPlugin.SpawnOverride = false;
+                HoldResetPose(__instance);
+            }
+
+            // an overlap query on the live collider, since tip_y misses a snap through the platform a frame later
+            obs.hammer_stuck = IsHammerWedged();
+
+            // no obs during settle, and LatestObs keeps DoReset's value, or the trainer can read a bogus pose
+            if (_settleFrames > 0) return;
 
             GOIRLPlugin.LatestObs = obs;
             GOIRLPlugin.ObsReady  = true;
@@ -124,7 +172,28 @@ namespace GOIRLPlugin
         static Rigidbody2D       _hammerRb;
         static PolygonCollider2D _hammerCollider;
         internal static int      _settleFrames = 0;
-        const    int             SETTLE_FRAMES = 300;
+        const    int             SETTLE_FRAMES = 100;
+        static float             _resetPX = -44.292595f;
+        static float             _resetPY = -2.4218144f;
+        static Vector3           _prePinPlayerPos;
+
+        // the game's own fresh-start hammer pose, measured once and reused for every reset
+        static Vector2 _canonicalHammerOffset;
+        static float   _canonicalHammerRotation;
+        static bool    _canonicalCaptured = false;
+
+        internal static void CaptureCanonicalPose(PlayerControl instance)
+        {
+            if (_canonicalCaptured) return;
+            var hammerRb = GetHammerRb();
+            if (hammerRb == null) return;
+            _canonicalHammerOffset   = hammerRb.position - (Vector2)instance.transform.position;
+            _canonicalHammerRotation = hammerRb.rotation;
+            _canonicalCaptured       = true;
+            GOIRLPlugin.Log.LogInfo(
+                $"canonical hammer pose: offset=({_canonicalHammerOffset.x:F4},{_canonicalHammerOffset.y:F4}) "
+                + $"rot={_canonicalHammerRotation:F3}");
+        }
 
         static void CacheHammerCollider(PlayerControl instance)
         {
@@ -139,10 +208,116 @@ namespace GOIRLPlugin
             try
             {
                 var field = AccessTools.Field(typeof(Saviour), "hammer");
-                _hammerRb = field?.GetValue(null) as Rigidbody2D;
+                if (field == null) return null;
+                if (field.IsStatic)
+                {
+                    _hammerRb = field.GetValue(null) as Rigidbody2D;
+                }
+                else
+                {
+                    var saviourInst = UnityEngine.Object.FindObjectOfType<Saviour>();
+                    if (saviourInst != null)
+                        _hammerRb = field.GetValue(saviourInst) as Rigidbody2D;
+                }
             }
             catch { }
             return _hammerRb;
+        }
+
+        static void HoldResetPose(PlayerControl instance)
+        {
+            // capture before moving the player, so the hammer moves by the same delta
+            _prePinPlayerPos = instance.transform.position;
+            instance.transform.position = new Vector3(_resetPX, _resetPY, 0f);
+
+            var bodyRb = instance.GetComponent<Rigidbody2D>();
+            if (bodyRb != null)
+            {
+                bodyRb.velocity = Vector2.zero;
+                bodyRb.angularVelocity = 0f;
+            }
+
+            try
+            {
+                var limits = instance.sj.limits;
+                limits.min = -0.36f;
+                limits.max = 0.70f;
+                instance.sj.limits = limits;
+                instance.sj.useLimits = true;
+            }
+            catch { }
+
+            // snap to the canonical offset; carrying the last offset drifted ~0.0015 units lower per reset
+            var hammerRb = GetHammerRb();
+            if (hammerRb != null && _canonicalCaptured)
+            {
+                hammerRb.position = new Vector2(_resetPX, _resetPY) + _canonicalHammerOffset;
+                hammerRb.rotation = _canonicalHammerRotation;
+                hammerRb.velocity = Vector2.zero;
+                hammerRb.angularVelocity = 0f;
+            }
+            else if (hammerRb != null)
+            {
+                // no canonical pose yet, so carry the offset
+                hammerRb.position += (Vector2)(new Vector3(_resetPX, _resetPY, 0f) - _prePinPlayerPos);
+                hammerRb.velocity = Vector2.zero;
+                hammerRb.angularVelocity = 0f;
+            }
+
+            Physics2D.SyncTransforms();
+
+            try
+            {
+                var saviourInst = UnityEngine.Object.FindObjectOfType<Saviour>();
+                var cursorRb = AccessTools.Field(typeof(Saviour), "cursor")?.GetValue(saviourInst) as Rigidbody2D;
+                if (cursorRb != null)
+                {
+                    cursorRb.position = GetTipPosition(instance);
+                    cursorRb.velocity = Vector2.zero;
+                    cursorRb.angularVelocity = 0f;
+                }
+            }
+            catch { }
+
+            Physics2D.SyncTransforms();
+        }
+
+        // true only when the hammer penetrates static geometry; resting contacts have separation >= 0
+        const float WEDGE_DEPTH = -0.05f;
+
+        static bool IsHammerWedged()
+        {
+            if (_hammerCollider == null || !_hammerCollider.enabled) return false;
+            try
+            {
+                var filter = new ContactFilter2D { useTriggers = false };
+                filter.SetLayerMask(Physics2D.GetLayerCollisionMask(_hammerCollider.gameObject.layer));
+                var results = new Collider2D[8];
+                int count = _hammerCollider.OverlapCollider(filter, results);
+                for (int i = 0; i < count; i++)
+                {
+                    var other = results[i];
+                    if (other == null) continue;
+                    // skip the player rig; only terrain counts
+                    if (other.transform.IsChildOf(_hammerCollider.transform.root)) continue;
+
+                    var dist = _hammerCollider.Distance(other);
+                    if (dist.isValid && dist.distance < WEDGE_DEPTH) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static Vector2 GetTipPosition(PlayerControl instance)
+        {
+            try
+            {
+                var tip = AccessTools.Field(typeof(PlayerControl), "tip")?.GetValue(instance) as Transform;
+                if (tip != null) return tip.position;
+            }
+            catch { }
+            return new Vector2(_resetPX, _resetPY + 1.0f);
         }
 
         static void DoReset(PlayerControl instance)
@@ -163,46 +338,42 @@ namespace GOIRLPlugin
             }
             catch (Exception e) { Debug.LogWarning("[GOIRLPlugin] ghostedCols clear: " + e.Message); }
 
-            // call the game's reset
-            try
-            {
-                AccessTools.Method(typeof(Saviour), "ResetPlayerButNotDialogue")?.Invoke(null, null);
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning("[GOIRLPlugin] reset fallback: " + e.Message);
-                instance.transform.position = new Vector3(-44.292595f, -2.4218144f, 0f);
-            }
+            _resetPX = GOIRLPlugin.SpawnOverride ? GOIRLPlugin.SpawnPX : -44.292595f;
+            _resetPY = GOIRLPlugin.SpawnOverride ? GOIRLPlugin.SpawnPY : -2.4218144f;
 
-            // sync the broadphase now, or colliders lag a step and the hammer tunnels on the first frame
+            // set the position directly: ResetPlayerButNotDialogue loads async and overwrites it, often under water
+            HoldResetPose(instance);
+
+            // sync the broadphase now
             Physics2D.SyncTransforms();
 
-            // zero cursor velocity, which Load() leaves behind and which drags the hammer
+            // stop coroutines on PlayerControl and Saviour, or the lake respawn moves the player to py=-13
+            try { instance.StopAllCoroutines(); } catch { }
             try
             {
                 var saviourInst = UnityEngine.Object.FindObjectOfType<Saviour>();
+                if (saviourInst != null) saviourInst.StopAllCoroutines();
                 var cursorRb = AccessTools.Field(typeof(Saviour), "cursor")?.GetValue(saviourInst) as Rigidbody2D;
                 if (cursorRb != null) { cursorRb.velocity = Vector2.zero; cursorRb.angularVelocity = 0f; }
             }
-            catch (Exception e) { Debug.LogWarning("[GOIRLPlugin] cursor velocity zero: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[GOIRLPlugin] saviour reset: " + e.Message); }
 
-            // re-arm pauseInputTimer so the game snaps the cursor to the tip for the settle window
+            // arm pauseInputTimer for the whole settle window so the cursor-snap guard prevents free fall
             CacheFields();
-            _pauseInputTimer?.SetValue(instance, 2f);
+            _pauseInputTimer?.SetValue(instance, 3f);
 
             // zero motor state carried from the last episode
             typeof(PlayerControl).GetField("mouseInput",           f)?.SetValue(instance, Vector2.zero);
             typeof(PlayerControl).GetField("oldMouse",             f)?.SetValue(instance, Vector2.zero);
             typeof(PlayerControl).GetField("mouseVelocityAverage", f)?.SetValue(instance, 0f);
 
-            // disable the collider so the hammer can't stick in geometry during settle
+            // keep the collider on through settle; moving it with collisions off left it resting inside terrain
             CacheHammerCollider(instance);
-            if (_hammerCollider != null) _hammerCollider.enabled = false;
+            if (_hammerCollider != null) _hammerCollider.enabled = true;
 
             _settleFrames = SETTLE_FRAMES;
 
-            GOIRLPlugin.LatestObs   = new ObsData { px = -44.292595f, py = -2.4218144f, game_time = Time.time };
-            GOIRLPlugin.ObsReady    = true;
+            GOIRLPlugin.ObsReady    = false;
             GOIRLPlugin.ActionReady = false;
             PatchOpenGift.Triggered = false;
         }
@@ -251,13 +422,30 @@ namespace GOIRLPlugin
     {
         static bool Prefix(string actionName, ref float __result)
         {
-            if (!GOIRLPlugin.ClientConnected) return true;
+            // passthrough lets the real mouse through; checked before the lockout so the harness works
+            if (GOIRLPlugin.Passthrough)
+            {
+                if (actionName == "mouseY") GOIRLPlugin.ActionReady = false;
+                return true;
+            }
 
-            // during settle push the hammer up and leave ActionReady alone
+            // agent-driven instances never see the real mouse, or a stray cursor corrupts training
+            if (!GOIRLPlugin.ClientConnected)
+            {
+                if (GOIRLPlugin.MouseLockout
+                    && (actionName == "mouseX" || actionName == "mouseY"))
+                {
+                    __result = 0f;
+                    return false;
+                }
+                return true;
+            }
+
+            // feed neutral input during settle so the hammer can't overextend below the platform
             if (PatchPlayerControlFixedUpdate._settleFrames > 0)
             {
                 if (actionName == "mouseX") { __result =  0f; return false; }
-                if (actionName == "mouseY") { __result = 30f; PatchPlayerControlFixedUpdate._settleFrames--; return false; }
+                if (actionName == "mouseY") { __result =  0f; return false; }
                 return true;
             }
 
@@ -290,6 +478,13 @@ namespace GOIRLPlugin
             if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
             if (!Cursor.visible) Cursor.visible = true;
         }
+    }
+
+    // block the lake-fall respawn while an agent is connected; its async Load overwrites our reset
+    [HarmonyPatch(typeof(Saviour), "ResetPlayerButNotDialogue")]
+    static class PatchResetPlayerButNotDialogue
+    {
+        static bool Prefix() => !GOIRLPlugin.ClientConnected;
     }
 
     [HarmonyPatch(typeof(OpenGift), "OnCollisionEnter2D")]

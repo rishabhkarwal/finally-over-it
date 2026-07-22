@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -27,7 +28,11 @@ namespace GOIRLPlugin
         public static volatile bool ActionReady     = false;
         public static volatile bool ResetRequested  = false;
         public static volatile bool StartRequested  = false;
-        public static volatile bool ClientConnected = false;
+        public static volatile bool ClientConnected  = false;
+        public static volatile bool Passthrough      = false;  // log-only mode: real mouse drives the game
+
+        // keep the real mouse off training windows; BepInEx/human.txt turns this off for harness.py recordings
+        public static volatile bool MouseLockout = true;
 
         // set by PatchPlayerControlStart once the gameplay scene is loaded
         public static volatile bool InGame = false;
@@ -37,15 +42,20 @@ namespace GOIRLPlugin
         private Harmony _harmony;
         private Thread  _serverThread;
 
-        private int _resolutionFrames = 60;  // enforce the resolution for the first 60 frames
+        private int _resolutionTick = 0;
+        private int _audioTick = 0;
 
         private void Update()
         {
-            if (_resolutionFrames > 0)
+            // Unity 2017 on macOS can restore the window size, so keep nudging it back
+            if ((_resolutionTick++ % 30) == 0)
             {
                 Screen.SetResolution(640, 400, false);
-                AudioListener.volume = 0f;
-                _resolutionFrames--;
+                SilenceAudio();
+            }
+            else if ((_audioTick++ % 120) == 0)
+            {
+                SilenceAudio();
             }
         }
 
@@ -53,13 +63,41 @@ namespace GOIRLPlugin
         {
             Log = Logger;
             Log.LogInfo("GOI RL Plugin initialising");
+
+            // harness.py records human play, so that instance keeps its mouse
+            try
+            {
+                MouseLockout = !System.IO.File.Exists(
+                    System.IO.Path.Combine(Paths.BepInExRootPath, "human.txt"));
+            }
+            catch { }
+            Log.LogInfo("mouse lockout: " + (MouseLockout ? "on" : "off (human.txt present)"));
+
             Application.runInBackground = true;
             Screen.SetResolution(640, 400, false);
-            AudioListener.volume = 0f;  // silence all Unity audio for this instance
+            SilenceAudio();  // silence all Unity audio for this instance
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(GOIRLPlugin).Assembly);
             _serverThread = new Thread(ServerLoop) { IsBackground = true, Name = "GOIRLPlugin-Server" };
             _serverThread.Start();
+        }
+
+        private static void SilenceAudio()
+        {
+            // volume 0 can leave AudioSources playing, so stop them as scenes load
+            AudioListener.volume = 0f;
+            AudioListener.pause = true;
+
+            foreach (var listener in UnityEngine.Object.FindObjectsOfType<AudioListener>())
+                listener.enabled = false;
+
+            foreach (var source in UnityEngine.Object.FindObjectsOfType<AudioSource>())
+            {
+                source.Stop();
+                source.mute = true;
+                source.volume = 0f;
+                source.enabled = false;
+            }
         }
 
         private void OnDestroy()
@@ -81,6 +119,9 @@ namespace GOIRLPlugin
             return 9999;
         }
 
+        // long enough for a slow PPO update, short enough to free the port before a relaunch
+        private const int CLIENT_READ_TIMEOUT_MS = 300000;
+
         private static void ServerLoop()
         {
             int port = ReadPort();
@@ -91,9 +132,17 @@ namespace GOIRLPlugin
             while (true)
             {
                 TcpClient client = listener.AcceptTcpClient();
+                // time the read out, or a trainer that died uncleanly parks HandleClient in ReadLine for good
+                client.ReceiveTimeout = CLIENT_READ_TIMEOUT_MS;
                 try   { HandleClient(client); }
                 catch (Exception e) { Debug.LogError("[GOIRLPlugin] client error: " + e.Message); }
-                finally { client.Close(); }
+                finally
+                {
+                    client.Close();
+                    ClientConnected = false;
+                    Passthrough     = false;
+                    ActionReady     = true;   // never leave FixedUpdate blocked
+                }
             }
         }
 
@@ -145,38 +194,76 @@ namespace GOIRLPlugin
                 ParseCommand(line);
             }
             ClientConnected = false;
+            Passthrough = false;
+            ActionReady = true;
         }
+
+        public static float SpawnPX      = -44.292595f;
+        public static float SpawnPY      = -2.4218144f;
+        public static float SpawnAngle   = 0f;
+        public static float SpawnAngVel  = 0f;
+        public static float SpawnExt     = -0.352f;
+        public static float SpawnExtVel  = 0f;
+        public static bool  SpawnOverride = false;
 
         private static void ParseCommand(string json)
         {
             if (json.IndexOf("\"reset\"", StringComparison.Ordinal) >= 0)
             {
+                // optional full spawn: {"cmd":"reset","px":...,"py":...,"angle":...,"angvel":...,"ext":...,"ext_vel":...}
+                if (json.IndexOf("\"px\"", StringComparison.Ordinal) >= 0)
+                {
+                    SpawnPX      = ParseFloat(json, "px");
+                    SpawnPY      = ParseFloat(json, "py");
+                    SpawnAngle   = ParseFloat(json, "angle");
+                    SpawnAngVel  = ParseFloat(json, "angvel");
+                    SpawnExt     = ParseFloat(json, "ext");
+                    SpawnExtVel  = ParseFloat(json, "ext_vel");
+                    SpawnOverride = true;
+                }
+                else
+                {
+                    SpawnOverride = false;
+                }
                 ResetRequested = true;
+                Passthrough    = false;
                 ActionDX       = 0f;
                 ActionDY       = 0f;
                 ActionReady    = true;
             }
+            else if (json.IndexOf("\"passthrough\"", StringComparison.Ordinal) >= 0)
+            {
+                Passthrough = true;
+                ActionReady = true;  // unblock FixedUpdate so obs keeps flowing
+            }
             else
             {
+                Passthrough = false;
                 ActionDX    = ParseFloat(json, "mouse_dx");
                 ActionDY    = ParseFloat(json, "mouse_dy");
                 ActionReady = true;
             }
         }
 
+        private static string F(float value) =>
+            value.ToString("F4", CultureInfo.InvariantCulture);
+
         private static string Serialise(ObsData o) =>
             "{" +
-            "\"px\":"             + o.px.ToString("F4")            + "," +
-            "\"py\":"             + o.py.ToString("F4")            + "," +
-            "\"vx\":"             + o.vx.ToString("F4")            + "," +
-            "\"vy\":"             + o.vy.ToString("F4")            + "," +
-            "\"hammer_angle\":"   + o.hammer_angle.ToString("F4")  + "," +
-            "\"hammer_angvel\":"  + o.hammer_angvel.ToString("F4") + "," +
-            "\"hammer_ext\":"     + o.hammer_ext.ToString("F4")    + "," +
-            "\"hammer_ext_vel\":" + o.hammer_ext_vel.ToString("F4")+ "," +
-            "\"game_time\":"      + o.game_time.ToString("F4")     + "," +
-            "\"max_height\":"     + o.max_height.ToString("F4")    + "," +
-            "\"done\":"           + (o.done ? "true" : "false")    +
+            "\"px\":"             + F(o.px)             + "," +
+            "\"py\":"             + F(o.py)             + "," +
+            "\"vx\":"             + F(o.vx)             + "," +
+            "\"vy\":"             + F(o.vy)             + "," +
+            "\"tip_x\":"          + F(o.tip_x)          + "," +
+            "\"tip_y\":"          + F(o.tip_y)          + "," +
+            "\"hammer_angle\":"   + F(o.hammer_angle)   + "," +
+            "\"hammer_angvel\":"  + F(o.hammer_angvel)  + "," +
+            "\"hammer_ext\":"     + F(o.hammer_ext)     + "," +
+            "\"hammer_ext_vel\":" + F(o.hammer_ext_vel) + "," +
+            "\"game_time\":"      + F(o.game_time)      + "," +
+            "\"max_height\":"     + F(o.max_height)     + "," +
+            "\"done\":"           + (o.done ? "true" : "false")    + "," +
+            "\"hammer_stuck\":"   + (o.hammer_stuck ? "true" : "false") +
             "}";
 
         private static float ParseFloat(string json, string key)
@@ -186,7 +273,7 @@ namespace GOIRLPlugin
             i = json.IndexOf(':', i) + 1;
             int end = json.IndexOfAny(new[] { ',', '}' }, i);
             return float.Parse(json.Substring(i, end - i).Trim(),
-                               System.Globalization.CultureInfo.InvariantCulture);
+                               CultureInfo.InvariantCulture);
         }
     }
 
@@ -194,9 +281,11 @@ namespace GOIRLPlugin
     {
         public float px, py;
         public float vx, vy;
+        public float tip_x, tip_y;
         public float hammer_angle, hammer_angvel;
         public float hammer_ext,   hammer_ext_vel;
         public float game_time,    max_height;
         public bool  done;
+        public bool  hammer_stuck;
     }
 }

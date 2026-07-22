@@ -1,58 +1,387 @@
 #!/usr/bin/env python3
+import argparse
+from pathlib import Path
+
+import numpy as np
 import torch
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import SubprocVecEnv
+from stable_baselines3.common.utils import LinearSchedule
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
 
 from environment import GettingOverItEnv
 
-PORTS = [9999, 10000, 10001, 10002, 10003]
+DEFAULT_PORTS = [9999, 10000]
+DEFAULT_TIMESTEPS = 50_000_000
+DEFAULT_CHECKPOINT_STEPS = 300_000
+DEFAULT_BC_PATH = "bc_policy.pth"
+DEFAULT_BC_STATS_PATH = "bc_obs_stats.npz"
+MIN_BC_OBS_STD = np.array([1.0, 1.0, 3.0, 3.0, 0.05, 0.05, 50.0, 0.05, 25.0], dtype=np.float64)
+
+
+class MetricsCallback(BaseCallback):
+    def __init__(self, log_freq=1000):
+        super().__init__()
+        self.log_freq = log_freq
+        self._last_log = 0
+        self._episode_heights = []
+        self._episode_progress = []
+        self._episode_route_potential = []
+        self._episode_landmarks = []
+        self._episode_stages = []
+        self._completed = 0
+
+    def _on_step(self):
+        infos = self.locals.get("infos", [])
+        current_heights = []
+        current_progress = []
+        current_route_potential = []
+        current_landmarks = []
+        current_stages = []
+
+        for info in infos:
+            if "max_height" in info:
+                current_heights.append(float(info["max_height"]))
+            if "max_progress" in info:
+                current_progress.append(float(info["max_progress"]))
+            if "max_route_potential" in info:
+                current_route_potential.append(float(info["max_route_potential"]))
+            if "landmark_count" in info:
+                current_landmarks.append(float(info["landmark_count"]))
+            if "curriculum_stage" in info:
+                current_stages.append(float(info["curriculum_stage"]))
+
+            ep = info.get("episode")
+            if not ep:
+                continue
+            if "max_height" in ep:
+                self._episode_heights.append(float(ep["max_height"]))
+            if "max_progress" in ep:
+                self._episode_progress.append(float(ep["max_progress"]))
+            if "max_route_potential" in ep:
+                self._episode_route_potential.append(float(ep["max_route_potential"]))
+            if "landmark_count" in ep:
+                self._episode_landmarks.append(float(ep["landmark_count"]))
+            if "curriculum_stage" in ep:
+                self._episode_stages.append(float(ep["curriculum_stage"]))
+            if ep.get("completed"):
+                self._completed += 1
+
+        if self.n_calls - self._last_log < self.log_freq:
+            return True
+
+        self._last_log = self.n_calls
+        self._record_current("env/current_max_height", current_heights)
+        self._record_current("env/current_max_progress", current_progress)
+        self._record_current("env/current_route", current_route_potential)
+        self._record_current("env/current_landmarks", current_landmarks)
+        self._record_current("env/current_curriculum_stage", current_stages)
+        self._record_episode("env/episode_max_height", self._episode_heights)
+        self._record_episode("env/episode_max_progress", self._episode_progress)
+        self._record_episode("env/episode_route", self._episode_route_potential)
+        self._record_episode("env/episode_landmarks", self._episode_landmarks)
+        self._record_episode("env/episode_curriculum_stage", self._episode_stages)
+        self.logger.record("env/completions", self._completed)
+        return True
+
+    def _record_current(self, prefix, values):
+        if not values:
+            return
+        arr = np.asarray(values, dtype=np.float64)
+        self.logger.record(f"{prefix}_mean", float(np.mean(arr)))
+        self.logger.record(f"{prefix}_max", float(np.max(arr)))
+
+    def _record_episode(self, prefix, values):
+        if not values:
+            return
+        window = values[-100:]
+        arr = np.asarray(window, dtype=np.float64)
+        self.logger.record(f"{prefix}_mean100", float(np.mean(arr)))
+        self.logger.record(f"{prefix}_max100", float(np.max(arr)))
+
+
+class BestEpisodeCallback(BaseCallback):
+    def __init__(self, save_dir, model_name="goi_ppo_best_episode.zip", vecnorm_name="goi_ppo_best_episode_vecnormalize.pkl"):
+        super().__init__()
+        self.save_dir = Path(save_dir)
+        self.model_path = self.save_dir / model_name
+        self.vecnorm_path = self.save_dir / vecnorm_name
+        self.best_score = float("-inf")
+
+    def _on_step(self):
+        for info in self.locals.get("infos", []):
+            ep = info.get("episode")
+            if not ep:
+                continue
+
+            score = self._score(ep)
+            if score <= self.best_score:
+                continue
+
+            self.best_score = score
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            self.model.save(str(self.model_path))
+            vecnorm = self.model.get_vec_normalize_env()
+            if vecnorm is not None:
+                vecnorm.save(str(self.vecnorm_path))
+            self.logger.record("env/best_episode_score", self.best_score)
+            print(
+                "Saved best episode checkpoint "
+                f"score={score:.3f} route={float(ep.get('max_route_potential', 0)):.3f} "
+                f"landmarks={float(ep.get('landmark_count', 0)):.0f} "
+                f"height={float(ep.get('max_height', 0)):.3f}",
+                flush=True,
+            )
+        return True
+
+    @staticmethod
+    def _score(ep):
+        completed = 1.0 if ep.get("completed") else 0.0
+        landmarks = float(ep.get("landmark_count", 0.0))
+        route = float(ep.get("max_route_potential", 0.0))
+        height = float(ep.get("max_height", -10.0))
+        progress = float(ep.get("max_progress", -100.0))
+        reward = float(ep.get("r", 0.0))
+        return (
+            completed * 1_000_000.0
+            + landmarks * 10_000.0
+            + route * 1_000.0
+            + height * 10.0
+            + progress
+            + reward * 0.01
+        )
+
+
+def parse_ports(value):
+    return [int(p.strip()) for p in value.split(",") if p.strip()]
 
 
 def make_env(port):
     def _init():
         return Monitor(
             GettingOverItEnv(port=port),
-            info_keywords=("height", "max_height", "game_time", "completed"),
+            info_keywords=(
+                "height",
+                "max_height",
+                "max_px",
+                "max_progress",
+                "route_potential",
+                "max_route_potential",
+                "landmark_count",
+                "curriculum_stage",
+                "game_time",
+                "completed",
+            ),
         )
     return _init
 
 
-if __name__ == "__main__":
-    vec_env = SubprocVecEnv([make_env(p) for p in PORTS])
+def build_vec_env(ports, vecnorm_path=None):
+    env = SubprocVecEnv([make_env(p) for p in ports])
+    if vecnorm_path:
+        path = Path(vecnorm_path)
+        if path.exists():
+            vec_env = VecNormalize.load(str(path), env)
+            vec_env.training = True
+            vec_env.norm_reward = False
+            print(f"Loaded VecNormalize stats from {path}")
+            return vec_env
+        print(f"[warn] VecNormalize stats not found: {path}; starting fresh stats")
 
-    model = PPO(
+    return VecNormalize(
+        env,
+        norm_obs=True,
+        norm_reward=False,
+        clip_obs=10.0,
+        gamma=0.99,
+    )
+
+
+def load_bc_obs_stats(vec_env, path):
+    path = Path(path)
+    if not path.exists():
+        print(f"[warn] BC observation stats not found: {path}")
+        return False
+
+    stats = np.load(path)
+    mean = stats["mean"].astype(np.float64)
+    var = stats["var"].astype(np.float64)
+    var = np.maximum(var, MIN_BC_OBS_STD * MIN_BC_OBS_STD)
+    count = float(stats["count"][0]) if "count" in stats.files else 1.0
+    if mean.shape != vec_env.observation_space.shape:
+        print(f"[warn] BC obs stats shape {mean.shape} does not match env {vec_env.observation_space.shape}")
+        return False
+
+    vec_env.obs_rms.mean = mean
+    vec_env.obs_rms.var = var
+    vec_env.obs_rms.count = count
+    print(f"Loaded BC observation stats from {path}")
+    return True
+
+
+def make_model(vec_env, args):
+    return PPO(
         policy="MlpPolicy",
         env=vec_env,
-        learning_rate=3e-4,
-        n_steps=2048,
-        batch_size=64,
-        n_epochs=10,
+        # linear LR decay from 3e-4 to 1e-5 over the run
+        learning_rate=LinearSchedule(args.learning_rate_start, args.learning_rate_end, 1.0),
+        n_steps=args.n_steps,
+        batch_size=args.batch_size,
+        n_epochs=args.n_epochs,
         gamma=0.99,
-        gae_lambda=0.95,
+        gae_lambda=0.90,
         clip_range=0.2,
-        ent_coef=0.01,
+        ent_coef=args.ent_coef,
         vf_coef=0.5,
         max_grad_norm=0.5,
+        # gSDE explores in smooth sweeps instead of per-step jitter
+        use_sde=True,
+        sde_sample_freq=4,
         policy_kwargs=dict(
             net_arch=dict(pi=[256, 256], vf=[256, 256]),
             activation_fn=torch.nn.Tanh,
         ),
-        device="cpu",
+        device=args.device,
         tensorboard_log="./logs/",
         verbose=1,
     )
 
+
+def load_bc_policy(model, path):
+    path = Path(path)
+    if not path.exists():
+        print(f"[warn] BC policy not found: {path}; starting PPO from scratch")
+        return
+
+    bc_params = torch.load(path, map_location="cpu")
+    ppo_params = dict(model.policy.named_parameters())
+    mapping = {
+        "0.weight": "mlp_extractor.policy_net.0.weight",
+        "0.bias":   "mlp_extractor.policy_net.0.bias",
+        "2.weight": "mlp_extractor.policy_net.2.weight",
+        "2.bias":   "mlp_extractor.policy_net.2.bias",
+        "4.weight": "action_net.weight",
+        "4.bias":   "action_net.bias",
+    }
+
+    copied = 0
+    with torch.no_grad():
+        for bc_key, ppo_key in mapping.items():
+            bc_tensor = bc_params.get(bc_key)
+            ppo_tensor = ppo_params.get(ppo_key)
+            if bc_tensor is None or ppo_tensor is None:
+                print(f"  [skip] missing BC mapping {bc_key} -> {ppo_key}")
+                continue
+            if bc_tensor.shape != ppo_tensor.shape:
+                print(f"  [skip] shape mismatch {bc_key}: {bc_tensor.shape} vs {ppo_tensor.shape}")
+                continue
+            # the BC net was trained on tanh-normalised actions in [-1, 1], while SB3's Gaussian mean is in the env's action scale
+            scale = 30.0 if bc_key.startswith("4.") else 1.0
+            ppo_tensor.copy_(bc_tensor.to(ppo_tensor.device) * scale)
+            copied += 1
+            print(f"  copied {bc_key} -> {ppo_key}")
+
+    print(f"Loaded {copied}/{len(mapping)} BC tensors from {path}")
+
+
+def perturb_policy(model, std):
+    if std <= 0:
+        return
+
+    with torch.no_grad():
+        for name, param in model.policy.named_parameters():
+            if "value_net" in name or ".vf_" in name or "vf_net" in name:
+                continue
+            param.add_(torch.randn_like(param) * std)
+    print(f"Applied offspring policy noise std={std:g}")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train the Getting Over It PPO agent.")
+    parser.add_argument("--ports", default=",".join(map(str, DEFAULT_PORTS)))
+    parser.add_argument("--timesteps", type=int, default=DEFAULT_TIMESTEPS)
+    parser.add_argument("--resume", default=None, help="Path to a PPO .zip checkpoint")
+    parser.add_argument("--vecnorm", default=None, help="Path to VecNormalize stats when resuming")
+    parser.add_argument("--bc", default=DEFAULT_BC_PATH, help="Behavioural cloning weights for a fresh run")
+    parser.add_argument("--bc-stats", default=DEFAULT_BC_STATS_PATH,
+                        help="Observation normalisation stats saved by pretrain.py")
+    parser.add_argument("--no-bc", action="store_true", help="Disable BC warm-start for fresh runs")
+    parser.add_argument("--force-bc", action="store_true",
+                        help="Load BC weights even when matching observation stats are missing")
+    parser.add_argument("--checkpoint-dir", default="./checkpoints/")
+    parser.add_argument("--checkpoint-freq", type=int, default=DEFAULT_CHECKPOINT_STEPS,
+                        help="Approximate environment timesteps between checkpoints")
+    parser.add_argument("--log-name", default="ppo_run")
+    parser.add_argument("--output-model", default="goi_ppo_final")
+    parser.add_argument("--output-vecnorm", default="goi_vecnorm.pkl")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--learning-rate-start", type=float, default=3e-4)
+    parser.add_argument("--learning-rate-end", type=float, default=1e-5)
+    parser.add_argument("--ent-coef", type=float, default=0.01)
+    parser.add_argument("--n-steps", type=int, default=512)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--n-epochs", type=int, default=3)
+    parser.add_argument("--policy-noise-std", type=float, default=0.0,
+                        help="Add small Gaussian noise to policy weights after loading/resume.")
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    ports = parse_ports(args.ports)
+    vec_env = build_vec_env(ports, args.vecnorm)
+
+    if args.resume:
+        if not args.vecnorm:
+            print("[warn] Resuming without VecNormalize stats; observations will use fresh normalisation.")
+        print(f"Loading PPO checkpoint from {args.resume}")
+        resume_lr = LinearSchedule(args.learning_rate_start, args.learning_rate_end, 1.0)
+        model = PPO.load(
+            args.resume,
+            env=vec_env,
+            device=args.device,
+            tensorboard_log="./logs/",
+            learning_rate=resume_lr,
+            ent_coef=args.ent_coef,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            n_epochs=args.n_epochs,
+        )
+        print(
+            "Resume overrides: "
+            f"learning_rate={args.learning_rate_start:g}->{args.learning_rate_end:g}, "
+            f"ent_coef={args.ent_coef:g}, "
+            f"n_steps={args.n_steps}, batch_size={args.batch_size}, n_epochs={args.n_epochs}"
+        )
+        perturb_policy(model, args.policy_noise_std)
+        reset_num_timesteps = False
+    else:
+        bc_stats_loaded = False
+        if not args.no_bc:
+            bc_stats_loaded = load_bc_obs_stats(vec_env, args.bc_stats)
+        model = make_model(vec_env, args)
+        if not args.no_bc and (bc_stats_loaded or args.force_bc):
+            load_bc_policy(model, args.bc)
+        elif not args.no_bc:
+            print("[warn] Skipping BC warm-start. Run pretrain.py to create matching bc_obs_stats.npz.")
+        perturb_policy(model, args.policy_noise_std)
+        reset_num_timesteps = True
+
     checkpoint_cb = CheckpointCallback(
-        save_freq=100_000,
-        save_path="./checkpoints/",
+        save_freq=max(args.checkpoint_freq // len(ports), 1),
+        save_path=args.checkpoint_dir,
         name_prefix="goi_ppo",
+        save_vecnormalize=True,
     )
+    metrics_cb = MetricsCallback(log_freq=max(1000 // len(ports), 1))
+    best_episode_cb = BestEpisodeCallback(args.checkpoint_dir)
 
     model.learn(
-        total_timesteps=50_000_000,
-        callback=checkpoint_cb,
-        tb_log_name="ppo_run_1",
+        total_timesteps=args.timesteps,
+        callback=CallbackList([checkpoint_cb, best_episode_cb, metrics_cb]),
+        tb_log_name=args.log_name,
+        reset_num_timesteps=reset_num_timesteps,
     )
-    model.save("goi_ppo_final")
+    model.save(args.output_model)
+    vec_env.save(args.output_vecnorm)

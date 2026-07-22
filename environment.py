@@ -2,29 +2,100 @@
 import json
 import socket
 import time
+import os
 
 import gymnasium as gym
 import numpy as np
 
+_DIAG = os.environ.get("GOI_DIAG") == "1"
+
+def _ts():
+    return time.monotonic()
+
+
+def _float_env(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _int_env(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return int(default)
+
 HOST = "127.0.0.1"
 PORT = 9999
 
-EPISODE_TIMEOUT    = 120.0  # hard cap per episode, in seconds of game time
-STALL_STEPS        = 600  # restart if max_height hasn't improved in this many steps (~5 s at 120 fps)
-ACTION_SMOOTHING   = 0.3  # EMA alpha: lower is smoother but slower (0 frozen, 1 raw)
-COMPLETION_HEIGHT  = 85.0
-CHECKPOINT_HEIGHTS = [
-    3.3,   # dead tree top
-    8.8,   # rock top
-    16.0,  # house top
-    22.0,  # pipe
-    32.5,  # barrels
-    47.2,  # zig zag
-    54.3,  # trash can
-    62.3,  # red bar
-    66.7,  # tunnel base
-    75.4,  # second light top
+ACTION_SMOOTHING  = _float_env("GOI_ACTION_SMOOTHING", 0.15)  # low = more committed sweeps
+ACTION_REPEAT     = _int_env("GOI_ACTION_REPEAT", 3)           # physics steps per agent decision
+COMPLETION_HEIGHT = 85.0
+PX_WEIGHT         = _float_env("GOI_PX_WEIGHT", 0.3)  # map is mostly vertical; px matters less than py
+RECORD_REWARD_SCALE = _float_env("GOI_RECORD_REWARD_SCALE", 4.0)
+DELTA_REWARD_SCALE  = _float_env("GOI_DELTA_REWARD_SCALE", 0.08)
+DELTA_REWARD_CLIP   = _float_env("GOI_DELTA_REWARD_CLIP", 2.0)
+STEP_COST           = _float_env("GOI_STEP_COST", 0.005)
+ACTION_COST         = _float_env("GOI_ACTION_COST", 0.001)
+FALL_TRUNCATE_MARGIN = _float_env("GOI_FALL_TRUNCATE_MARGIN", 5.0)
+VY_REWARD_SCALE     = _float_env("GOI_VY_REWARD_SCALE", 0.006)
+VX_REWARD_SCALE     = _float_env("GOI_VX_REWARD_SCALE", 0.002)
+VELOCITY_REWARD_CLIP = _float_env("GOI_VELOCITY_REWARD_CLIP", 0.12)
+HAMMER_MOVEMENT_REWARD_SCALE = _float_env("GOI_HAMMER_MOVEMENT_REWARD_SCALE", 0.0001)
+HAMMER_MOVEMENT_REWARD_CLIP  = _float_env("GOI_HAMMER_MOVEMENT_REWARD_CLIP", 0.03)
+EARLY_LANDMARK_BONUS_SCALE = _float_env("GOI_EARLY_LANDMARK_BONUS_SCALE", 1.0)
+ROUTE_LANDMARK_BONUS_SCALE = _float_env("GOI_ROUTE_LANDMARK_BONUS_SCALE", 1.0)
+ROUTE_POTENTIAL_SCALE      = _float_env("GOI_ROUTE_POTENTIAL_SCALE", 0.0)
+ROUTE_DELTA_REWARD_SCALE   = _float_env("GOI_ROUTE_DELTA_SCALE", 0.0)
+ROUTE_DELTA_REWARD_CLIP    = _float_env("GOI_ROUTE_DELTA_CLIP", 0.25)
+ROUTE_PROGRESS_THRESHOLD   = _float_env("GOI_ROUTE_PROGRESS_THRESHOLD", 0.005)
+
+EPISODE_BASE_S   = _float_env("GOI_EPISODE_BASE_S", 300.0)  # 5 min base per episode
+EPISODE_PER_UNIT = _float_env("GOI_EPISODE_PER_UNIT", 10.0)  # +10 s per unit of max height reached
+STALL_BASE       = _int_env("GOI_STALL_BASE", 500)           # physics steps without progress
+STALL_PER_UNIT   = _int_env("GOI_STALL_PER_UNIT", 20)
+PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
+STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
+RESET_TIP_MIN_DELTA = 0.2  # tip must start above the player and terrain
+RESET_REPAIR_STEPS  = 50
+RESET_DAMP_STEPS    = 80
+RESET_REPAIR_ACTION = (0.0, 30.0)
+SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
+
+# spawn points (py, px, angle, angvel, ext, ext_vel) from a human run; the plugin applies only px and py
+CURRICULUM_SPAWNS = [
+    (-2.42, -44.28,      0.00,   0.00, -0.357,   0.00),  # start
+    ( 0.07, -20.78,  -3472.00, -76.75,  0.622, -41.10),  # dead tree hook
+    ( 7.81, -15.21,  -4260.00, -28.70, -0.891, -20.41),  # top of first rock
+    ( 1.86,  -0.90,  -4569.00,  16.47,  0.705,   0.06),  # hanging on oar
+    (17.99,   8.85,  -5674.00,   0.43,  0.686,  64.64),  # past the house
+    (21.52,  15.25,  -8538.00,  -3.92,  0.705,   0.04),  # hooked on pipe
+    (32.95,  20.92,  -9242.00,  26.65,  0.705,   0.12),  # hooked at cup
+    (47.43,  24.78, -18445.00,  -5.80, -0.599,  -0.25),  # in the zig zag
+    (65.28,  26.88, -18773.00,   0.04, -0.764,  13.37),  # base of tunnel
 ]
+CURRICULUM_ADVANCE_EPISODES = 5
+CURRICULUM_HEIGHT_TOLERANCE = 0.5
+CURRICULUM_X_TOLERANCE      = 1.0
+
+# progression gates from the human run, x/y gated so bobbing near spawn earns nothing
+LANDMARKS = [
+    ("leave_start",    -2.00, -39.50,  10.0 * EARLY_LANDMARK_BONUS_SCALE),
+    ("approach_tree",  -1.50, -34.00,  15.0 * EARLY_LANDMARK_BONUS_SCALE),
+    ("tree_base",      -1.00, -28.00,  25.0 * EARLY_LANDMARK_BONUS_SCALE),
+    ("dead_tree",      0.07, -20.78,  40.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("top_first_rock", 7.81, -15.21,  60.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("oar_traverse",   1.86,  -0.90,  60.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("past_house",    17.99,   8.85,  80.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("pipe_hook",     21.52,  15.25, 100.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("cup",           32.95,  20.92, 120.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("zig_zag",       47.43,  24.78, 160.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("tunnel_base",   65.28,  26.88, 220.0 * ROUTE_LANDMARK_BONUS_SCALE),
+]
+LANDMARK_HEIGHT_TOLERANCE = _float_env("GOI_LANDMARK_HEIGHT_TOLERANCE", 0.5)
+LANDMARK_X_TOLERANCE      = _float_env("GOI_LANDMARK_X_TOLERANCE", 1.0)
+
 
 class GettingOverItEnv(gym.Env):
     metadata = {"render_modes": ["human"]}
@@ -35,24 +106,31 @@ class GettingOverItEnv(gym.Env):
         self.port = port
         self.sock = None
         self.file = None
+        self._initial_raw = None
 
-        # bounds from recorded play; angle accumulates without bound, so leave headroom
+        # obs: px, py, vx, vy, sin and cos of angle, hammer angvel, ext and ext_vel; bounds from the human run
         self.observation_space = gym.spaces.Box(
-            low=np.array( [ -60,  -10, -20000, -800, -1.2,    0,  -10, 0], dtype=np.float32),
-            high=np.array([  30,  100,   1000,  800,  0.8, 7200,  100, 1], dtype=np.float32),
+            low=np.array( [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0], dtype=np.float32),
+            high=np.array([ 30,  90,   30,   30,  1.0,  1.0,  900,  0.8,  100.0], dtype=np.float32),
         )
-        # obs: px, py, hammer_angle, hammer_angvel, hammer_ext, game_time, max_height, done
         self.action_space = gym.spaces.Box(
             low=np.array( [-30.0, -30.0], dtype=np.float32),
             high=np.array([ 30.0,  30.0], dtype=np.float32),
         )
 
-        self._prev_height   = 0.0
+        self._max_progress  = 0.0
+        self._prev_progress = 0.0
+        self._max_route_potential  = 0.0
+        self._prev_route_potential = 0.0
         self._max_height    = 0.0
-        self._checkpoints   = set()
+        self._max_px        = -44.28  # rightmost x reached this episode
+        self._landmarks_reached = set()
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = 0.0
+        self._spawn_py      = -2.4  # updated each reset; lake = below this
+        self._curriculum_stage = 0
+        self._advance_count    = 0
 
         self._connect()
 
@@ -61,7 +139,7 @@ class GettingOverItEnv(gym.Env):
             try:
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 s.connect((self.host, self.port))
-                s.settimeout(30.0)
+                s.settimeout(SOCKET_TIMEOUT)
                 self.sock = s
                 self.file = s.makefile("r", encoding="utf-8-sig")
                 print(f"Connected to game on {self.host}:{self.port}")
@@ -73,16 +151,69 @@ class GettingOverItEnv(gym.Env):
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
-        # a reset sets ActionReady in the plugin, which releases one obs through DoReset
+
+        # advance on reaching the next stage's height and region, not on a combined score
+        next_stage = min(self._curriculum_stage + 1, len(CURRICULUM_SPAWNS) - 1)
+        if (self._reached_stage(next_stage)
+                and self._curriculum_stage < len(CURRICULUM_SPAWNS) - 1):
+            self._advance_count += 1
+            if self._advance_count >= CURRICULUM_ADVANCE_EPISODES:
+                self._curriculum_stage += 1
+                self._advance_count     = 0
+                adv_py, adv_px = CURRICULUM_SPAWNS[self._curriculum_stage][:2]
+                print(f"[curriculum] stage {self._curriculum_stage} "
+                      f"— spawn py={adv_py}, px={adv_px}")
+
+        spawn_py, spawn_px = CURRICULUM_SPAWNS[self._curriculum_stage][:2]
+
+        # send the full hammer pose, or the joints keep the last episode's state and the hammer sinks into the ground
+        spawn_angle, spawn_angvel, spawn_ext, spawn_ext_vel = \
+            CURRICULUM_SPAWNS[self._curriculum_stage][2:6]
+
+        raw = {}
+        reset_ok = False
         for attempt in range(5):
-            self._send({"cmd": "reset"})
+            t0 = _ts()
+            self._send({
+                "cmd": "reset",
+                "px": spawn_px, "py": spawn_py,
+                "angle": spawn_angle, "angvel": spawn_angvel,
+                "ext": spawn_ext, "ext_vel": spawn_ext_vel,
+            })
             raw = self._recv()
-            if raw.get("py", 0.0) > -5.0:
+            if raw.get("py", 0.0) > spawn_py - 5.0 and self._bad_reset_hammer(raw):
+                raw = self._repair_reset_hammer(raw)
+            t1 = _ts()
+            if _DIAG:
+                print(f"[diag port={self.port}] reset took {t1-t0:.3f}s py={raw.get('py',0):.2f}", flush=True)
+            if raw.get("py", 0.0) > spawn_py - 5.0 and not self._bad_reset_hammer(raw):
+                reset_ok = True
                 break
-            print(f"[warn] bad reset (py={raw.get('py', 0):.2f}), retrying ({attempt+1}/5)")
-        self._prev_height   = raw.get("py", 0.0)
-        self._max_height    = self._prev_height
-        self._checkpoints   = set()
+            print(f"[warn] bad reset py={raw.get('py', 0):.2f} "
+                  f"tip_y={raw.get('tip_y', 0):.2f}, retrying ({attempt+1}/5)")
+        if not reset_ok:
+            raise RuntimeError(
+                f"bad reset on port {self.port}: py={raw.get('py', 0):.2f}, "
+                f"tip_y={raw.get('tip_y', 0):.2f}, "
+                f"expected above {spawn_py - 5.0:.2f}"
+            )
+
+        self._spawn_py      = raw.get("py", spawn_py)
+        self._max_height    = self._spawn_py
+        self._max_progress  = self._max_height + raw.get("px", spawn_px) * PX_WEIGHT
+        self._prev_progress = self._max_progress
+        route_potential = self._route_potential(raw.get("px", spawn_px), self._spawn_py)
+        self._max_route_potential  = route_potential
+        self._prev_route_potential = route_potential
+        self._max_px        = raw.get("px", spawn_px)
+        # pre-seed landmarks the spawn already satisfies, so teleports earn no free bonuses
+        self._landmarks_reached = {
+            i for i, (_name, target_py, target_px, _bonus) in enumerate(LANDMARKS)
+            if (
+                self._spawn_py >= target_py - LANDMARK_HEIGHT_TOLERANCE
+                and raw.get("px", spawn_px) >= target_px - LANDMARK_X_TOLERANCE
+            )
+        }
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = raw.get("game_time", 0.0)
@@ -92,21 +223,51 @@ class GettingOverItEnv(gym.Env):
         action = np.clip(action, self.action_space.low, self.action_space.high)
         self._smooth_action = (ACTION_SMOOTHING * action
                                + (1.0 - ACTION_SMOOTHING) * self._smooth_action)
-        self._send({"cmd": "step", "mouse_dx": float(self._smooth_action[0]),
-                                   "mouse_dy": float(self._smooth_action[1])})
-        raw = self._recv()
-        stalled   = self._stall_steps > STALL_STEPS
-        terminated = bool(raw.get("done", False))
-        elapsed   = float(raw.get("game_time", 0)) - self._episode_start
-        truncated  = elapsed > EPISODE_TIMEOUT or stalled
+
+        reward     = 0.0
+        terminated = False
+        truncated  = False
+        raw        = {}
+
+        for _ in range(ACTION_REPEAT):
+            t0 = _ts()
+            self._send({"cmd": "step",
+                        "mouse_dx": float(self._smooth_action[0]),
+                        "mouse_dy": float(self._smooth_action[1])})
+            t1 = _ts()
+            raw        = self._recv()
+            t2 = _ts()
+            if _DIAG and (t1-t0 > 0.1 or t2-t1 > 0.1):
+                print(f"[diag port={self.port}] send={t1-t0:.3f}s recv={t2-t1:.3f}s", flush=True)
+            elapsed    = float(raw.get("game_time", 0)) - self._episode_start
+            timeout    = EPISODE_BASE_S + self._max_height * EPISODE_PER_UNIT
+            stall_cap  = STALL_BASE + int(self._max_height * STALL_PER_UNIT)
+            terminated = bool(raw.get("done", False))
+            truncated  = (
+                elapsed > timeout
+                or self._stall_steps > stall_cap
+                or raw.get("py", 0.0) < self._spawn_py - FALL_TRUNCATE_MARGIN
+                or (elapsed < 2.0 and self._bad_reset_hammer(raw))
+            )
+            reward    += self._reward(raw)
+            action_mag = float(np.mean((self._smooth_action / 30.0) ** 2))
+            reward    -= ACTION_COST * action_mag
+            if terminated or truncated:
+                break
+
         info = {
             "height":     raw.get("py", 0),
             "max_height": self._max_height,
+            "max_px":     self._max_px,
+            "progress":   raw.get("py", 0.0) + raw.get("px", 0.0) * PX_WEIGHT,
+            "max_progress": self._max_progress,
+            "route_potential": self._route_potential(raw.get("px", 0.0), raw.get("py", 0.0)),
+            "max_route_potential": self._max_route_potential,
+            "landmark_count": len(self._landmarks_reached),
+            "curriculum_stage": self._curriculum_stage,
             "game_time":  raw.get("game_time", 0),
-            "completed":  raw.get("py", 0) > COMPLETION_HEIGHT,
+            "completed":  bool(raw.get("done", False)) and raw.get("py", 0) > COMPLETION_HEIGHT,
         }
-        reward = self._reward(raw)
-        self._prev_height = raw.get("py", 0.0)
         return self._obs(raw), reward, terminated, truncated, info
 
     def close(self):
@@ -116,45 +277,186 @@ class GettingOverItEnv(gym.Env):
             self.file = None
 
     def _reward(self, raw):
-        h     = raw.get("py", 0.0)
-        delta = h - self._prev_height
-        r     = delta * 10.0
-        if delta < 0:
-            r += delta * 10.0  # falling penalised 20x in total
+        py       = raw.get("py", 0.0)
+        px       = raw.get("px", 0.0)
+        progress = py + px * PX_WEIGHT
+        route_potential = self._route_potential(px, py)
+        self._max_height = max(self._max_height, py)
+        self._max_px     = max(self._max_px, px)
 
-        if h > self._max_height:
-            r += (h - self._max_height) * 5.0
-            self._max_height  = h
-            self._stall_steps = 0
+        # a small signed delta tells the critic the direction without making falls too costly
+        record_gain = max(0.0, progress - self._max_progress)
+        delta_gain  = progress - self._prev_progress
+        self._prev_progress = progress
+        route_gain = max(0.0, route_potential - self._max_route_potential)
+        route_delta = route_potential - self._prev_route_potential
+        self._prev_route_potential = route_potential
+
+        r = 0.0
+        r += ROUTE_POTENTIAL_SCALE * route_gain
+        r += ROUTE_DELTA_REWARD_SCALE * float(np.clip(
+            route_delta,
+            -ROUTE_DELTA_REWARD_CLIP,
+            ROUTE_DELTA_REWARD_CLIP,
+        ))
+        r += RECORD_REWARD_SCALE * record_gain
+        r += DELTA_REWARD_SCALE * float(np.clip(
+            delta_gain,
+            -DELTA_REWARD_CLIP,
+            DELTA_REWARD_CLIP,
+        ))
+
+        progress_made = route_gain > ROUTE_PROGRESS_THRESHOLD
+        if not STALL_ON_ROUTE_ONLY:
+            progress_made = progress_made or record_gain > PROGRESS_THRESHOLD
+
+        if progress_made:
+            self._max_progress = progress
+            self._max_route_potential = max(self._max_route_potential, route_potential)
+            self._stall_steps  = 0
         else:
             self._stall_steps += 1
+            self._max_progress = max(self._max_progress, progress)
+            self._max_route_potential = max(self._max_route_potential, route_potential)
 
-        for cp in CHECKPOINT_HEIGHTS:
-            if cp not in self._checkpoints and h > cp:
-                r += 50.0
-                self._checkpoints.add(cp)
+        # landmarks are x/y gated so hops near the start don't pay
+        for idx, (_name, target_py, target_px, bonus) in enumerate(LANDMARKS):
+            if idx in self._landmarks_reached:
+                continue
+            reached_y = py >= target_py - LANDMARK_HEIGHT_TOLERANCE
+            reached_x = px >= target_px - LANDMARK_X_TOLERANCE
+            if reached_y and reached_x:
+                r += bonus
+                self._landmarks_reached.add(idx)
 
-        if self._stall_steps > 500:
-            r -= 0.5
+        # clipped hard so it can't explode
+        vy = raw.get("vy", 0.0)
+        vx = raw.get("vx", 0.0)
+        r += float(np.clip(
+            VY_REWARD_SCALE * vy + VX_REWARD_SCALE * vx,
+            -VELOCITY_REWARD_CLIP,
+            VELOCITY_REWARD_CLIP,
+        ))
 
-        r -= 0.005
+        # a tiny movement bonus, kept below the step cost so flailing still loses
+        angvel = abs(raw.get("hammer_angvel", 0.0))
+        r += float(np.clip(
+            HAMMER_MOVEMENT_REWARD_SCALE * angvel,
+            0.0,
+            HAMMER_MOVEMENT_REWARD_CLIP,
+        ))
 
-        if raw.get("done", False) and h > COMPLETION_HEIGHT:
-            elapsed = raw.get("game_time", self._episode_start + EPISODE_TIMEOUT) - self._episode_start
+        r -= STEP_COST
+
+        # truncate big falls from the spawn quickly, rather than wasting minutes below
+        if py < self._spawn_py - FALL_TRUNCATE_MARGIN:
+            r -= 30.0
+
+        # completion bonus
+        if raw.get("done", False) and py > COMPLETION_HEIGHT:
+            elapsed = raw.get("game_time", 0) - self._episode_start
             r += 1000.0 + max(0.0, 300.0 - elapsed) * 5.0
 
         return float(r)
 
+    def _route_potential(self, px, py):
+        # a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
+        points = [("start", CURRICULUM_SPAWNS[0][0], CURRICULUM_SPAWNS[0][1])]
+        points.extend((name, target_py, target_px) for name, target_py, target_px, _bonus in LANDMARKS)
+
+        potential = 0.0
+        eps = 1e-6
+        for idx in range(1, len(points)):
+            _prev_name, prev_py, prev_px = points[idx - 1]
+            _name, target_py, target_px = points[idx]
+
+            if px >= target_px - LANDMARK_X_TOLERANCE and py >= target_py - LANDMARK_HEIGHT_TOLERANCE:
+                potential = max(potential, float(idx))
+                continue
+
+            x_span = target_px - prev_px
+            if abs(x_span) < eps:
+                x_frac = 1.0
+            else:
+                x_frac = (px - prev_px) / x_span
+
+            y_span = target_py - prev_py
+            if y_span <= eps:
+                y_frac = 1.0 if py >= target_py - LANDMARK_HEIGHT_TOLERANCE else 0.0
+            else:
+                y_frac = (py - prev_py) / y_span
+
+            frac = float(np.clip(min(x_frac, y_frac), 0.0, 1.0))
+            if frac > 0.0:
+                potential = max(potential, float(idx - 1) + frac)
+
+        return float(potential)
+
+    def _reached_stage(self, stage):
+        target_py, target_px = CURRICULUM_SPAWNS[stage][:2]
+        return (
+            self._max_height >= target_py - CURRICULUM_HEIGHT_TOLERANCE
+            and self._max_px >= target_px - CURRICULUM_X_TOLERANCE
+        )
+
+    def _bad_reset_hammer(self, raw):
+        # the plugin's overlap query is ground truth; tip_y below the pot still catches a visibly wrong pose
+        if raw.get("hammer_stuck"):
+            return True
+        tip_y = raw.get("tip_y")
+        if tip_y is None:
+            return False
+        return tip_y < raw.get("py", 0.0) + RESET_TIP_MIN_DELTA
+
+    def _repair_reset_hammer(self, raw):
+        best = raw
+        for _ in range(RESET_REPAIR_STEPS):
+            self._send({
+                "cmd": "step",
+                "mouse_dx": RESET_REPAIR_ACTION[0],
+                "mouse_dy": RESET_REPAIR_ACTION[1],
+            })
+            raw = self._recv()
+            if raw.get("tip_y", -999.0) > best.get("tip_y", -999.0):
+                best = raw
+            if not self._bad_reset_hammer(raw):
+                return self._damp_reset_hammer(raw)
+        return best
+
+    def _damp_reset_hammer(self, raw):
+        best = raw
+        best_score = self._reset_stability_score(raw)
+        for _ in range(RESET_DAMP_STEPS):
+            self._send({"cmd": "step", "mouse_dx": 0.0, "mouse_dy": 0.0})
+            raw = self._recv()
+            score = self._reset_stability_score(raw)
+            if not self._bad_reset_hammer(raw) and score < best_score:
+                best = raw
+                best_score = score
+            if score < 25.0 and not self._bad_reset_hammer(raw):
+                return raw
+        return best
+
+    def _reset_stability_score(self, raw):
+        return (
+            abs(raw.get("hammer_ext_vel", 0.0))
+            + 0.1 * abs(raw.get("hammer_angvel", 0.0))
+            + 0.1 * abs(raw.get("vy", 0.0))
+            + 0.05 * abs(raw.get("vx", 0.0))
+        )
+
     def _obs(self, raw):
+        angle_rad = np.deg2rad(raw.get("hammer_angle", 0.0))
         return np.array([
-            raw.get("px",            0.0),
-            raw.get("py",            0.0),
-            raw.get("hammer_angle",  0.0),
-            raw.get("hammer_angvel", 0.0),
-            raw.get("hammer_ext",    0.0),
-            raw.get("game_time",     0.0),
-            raw.get("max_height",    self._max_height),
-            float(raw.get("done",    False)),
+            raw.get("px",             0.0),
+            raw.get("py",             0.0),
+            raw.get("vx",             0.0),
+            raw.get("vy",             0.0),
+            np.sin(angle_rad),
+            np.cos(angle_rad),
+            raw.get("hammer_angvel",  0.0),
+            raw.get("hammer_ext",     0.0),
+            raw.get("hammer_ext_vel", 0.0),
         ], dtype=np.float32)
 
     def _send(self, msg):
