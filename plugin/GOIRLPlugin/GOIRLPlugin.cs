@@ -270,7 +270,8 @@ namespace GOIRLPlugin
             "\"game_time\":"      + F(o.game_time)      + "," +
             "\"max_height\":"     + F(o.max_height)     + "," +
             "\"done\":"           + (o.done ? "true" : "false")    + "," +
-            "\"hammer_stuck\":"   + (o.hammer_stuck ? "true" : "false") +
+            "\"hammer_stuck\":"   + (o.hammer_stuck ? "true" : "false") + "," +
+            "\"wedge_depth\":"    + F(o.wedge_depth) +
             "}";
 
         private static float ParseFloat(string json, string key)
@@ -294,5 +295,6 @@ namespace GOIRLPlugin
         public float game_time,    max_height;
         public bool  done;
         public bool  hammer_stuck;
+        public float wedge_depth;
     }
 }

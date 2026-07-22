@@ -155,6 +155,20 @@ namespace GOIRLPlugin
 
             // an overlap query on the live collider, since tip_y misses a snap through the platform a frame later
             obs.hammer_stuck = IsHammerWedged();
+            obs.wedge_depth  = LastWedgeDepth;
+
+            // keep lifting the hammer clear for a while after release; the zig-zag stage sinks it 0.25 units otherwise
+            if (obs.hammer_stuck && _postResetLifts > 0)
+            {
+                _postResetLifts--;
+                var rb = GetHammerRb();
+                if (rb != null)
+                {
+                    LiftHammerClear(rb);
+                    obs.hammer_stuck = IsHammerWedged();
+                    obs.wedge_depth  = LastWedgeDepth;
+                }
+            }
 
             // no obs during settle, and LatestObs keeps DoReset's value, or the trainer can read a bogus pose
             if (_settleFrames > 0) return;
@@ -174,6 +188,10 @@ namespace GOIRLPlugin
         static float             _resetPX = -44.292595f;
         static float             _resetPY = -2.4218144f;
         static Vector3           _prePinPlayerPos;
+
+        // lifts per reset, bounded so a hammer resting on terrain later is never nudged
+        static int _postResetLifts = 0;
+        const int  POST_RESET_LIFTS = 60;
 
         // the game's own fresh-start hammer pose, measured once and reused for every reset
         static Vector2 _canonicalHammerOffset;
@@ -249,10 +267,14 @@ namespace GOIRLPlugin
             var hammerRb = GetHammerRb();
             if (hammerRb != null && _canonicalCaptured)
             {
-                hammerRb.position = new Vector2(_resetPX, _resetPY) + _canonicalHammerOffset;
+                // lift the hammer out after placing it: on slopes the flat-start offset buries it 0.23-0.38 deep
+                var target = new Vector2(_resetPX, _resetPY) + _canonicalHammerOffset;
+                hammerRb.position = target;
                 hammerRb.rotation = _canonicalHammerRotation;
                 hammerRb.velocity = Vector2.zero;
                 hammerRb.angularVelocity = 0f;
+                Physics2D.SyncTransforms();
+                LiftHammerClear(hammerRb);
             }
             else if (hammerRb != null)
             {
@@ -283,8 +305,44 @@ namespace GOIRLPlugin
         // true only when the hammer penetrates static geometry; resting contacts have separation >= 0
         const float WEDGE_DEPTH = -0.05f;
 
+        // push the hammer out along the contact normal by the reported overlap, so any terrain shape works
+        static void LiftHammerClear(Rigidbody2D hammerRb, int passes = 12)
+        {
+            if (_hammerCollider == null) return;
+            var filter = new ContactFilter2D { useTriggers = false };
+            filter.SetLayerMask(Physics2D.GetLayerCollisionMask(_hammerCollider.gameObject.layer));
+            var results = new Collider2D[8];
+
+            for (int pass = 0; pass < passes; pass++)
+            {
+                var push = Vector2.zero;
+                int count = _hammerCollider.OverlapCollider(filter, results);
+                for (int i = 0; i < count; i++)
+                {
+                    var other = results[i];
+                    if (other == null) continue;
+                    if (other.transform.IsChildOf(_hammerCollider.transform.root)) continue;
+
+                    var dist = _hammerCollider.Distance(other);
+                    if (!dist.isValid || dist.distance >= 0f) continue;
+                    // normal points from the hammer toward the other collider
+                    push += -dist.normal * (-dist.distance + 0.01f);
+                }
+
+                if (push == Vector2.zero) return;
+                hammerRb.position += push;
+                hammerRb.velocity = Vector2.zero;
+                hammerRb.angularVelocity = 0f;
+                Physics2D.SyncTransforms();
+            }
+        }
+
+        // deepest penetration on the last query, 0 when clear
+        internal static float LastWedgeDepth = 0f;
+
         static bool IsHammerWedged()
         {
+            LastWedgeDepth = 0f;
             if (_hammerCollider == null || !_hammerCollider.enabled) return false;
             try
             {
@@ -300,7 +358,9 @@ namespace GOIRLPlugin
                     if (other.transform.IsChildOf(_hammerCollider.transform.root)) continue;
 
                     var dist = _hammerCollider.Distance(other);
-                    if (dist.isValid && dist.distance < WEDGE_DEPTH) return true;
+                    if (!dist.isValid) continue;
+                    if (dist.distance < LastWedgeDepth) LastWedgeDepth = dist.distance;
+                    if (dist.distance < WEDGE_DEPTH) return true;
                 }
             }
             catch { }
@@ -369,7 +429,8 @@ namespace GOIRLPlugin
             CacheHammerCollider(instance);
             if (_hammerCollider != null) _hammerCollider.enabled = true;
 
-            _settleFrames = SETTLE_FRAMES;
+            _settleFrames   = SETTLE_FRAMES;
+            _postResetLifts = POST_RESET_LIFTS;
 
             GOIRLPlugin.ObsReady    = false;
             GOIRLPlugin.ActionReady = false;
