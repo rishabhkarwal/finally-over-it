@@ -283,8 +283,14 @@ class StageZeroEval(BaseCallback):
             return True
         self._next = self.num_timesteps + self.every
         try:
-            if self._env is None:
-                self._env = self._build()
+            # rebuild the env for every eval: a kept SubprocVecEnv holds a socket to an instance the watchdog may have replaced, so its worker dies and every later eval fails with a bare EOFError; a fresh build costs a few seconds per --eval-freq steps
+            if self._env is not None:
+                try:
+                    self._env.close()
+                except Exception:
+                    pass
+                self._env = None
+            self._env = self._build()
             # carry the live normalisation statistics over to the eval env
             src = self.model.get_vec_normalize_env()
             dst = self._env.venv if hasattr(self._env, "venv") else self._env
@@ -307,6 +313,11 @@ class StageZeroEval(BaseCallback):
                 print(f"[eval @ {self.num_timesteps}] from start: "
                       f"landmarks_earned={np.mean(earned):.2f} "
                       f"height_gained={np.mean(gained):.2f}", flush=True)
+            try:
+                self._env.close()
+            except Exception:
+                pass
+            self._env = None
         except Exception as exc:                     # never let eval kill a run
             print(f"[warn] stage-0 eval skipped: {type(exc).__name__}: {exc}",
                   flush=True)
