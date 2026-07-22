@@ -43,6 +43,18 @@ def note(line):
     print(line, flush=True)
 
 
+def stray_instances(ports):
+    """game instances not serving one of our training ports; a leftover probe is about 1.4 GB, and enough of them push macOS into swap until it kills training instances with nothing in the BepInEx logs"""
+    res = subprocess.run(["pgrep", "-f", "GettingOverIt"], capture_output=True, text=True)
+    running = {int(p) for p in res.stdout.split()}
+    ours = set()
+    for port in ports:
+        r = subprocess.run(["lsof", "-tiTCP:" + str(port), "-sTCP:LISTEN"],
+                           capture_output=True, text=True)
+        ours |= {int(p) for p in r.stdout.split()}
+    return running - ours
+
+
 def relaunch(ports, resume, vecnorm):
     note(f"| {time.strftime('%H:%M:%S')} | RELAUNCHING training |")
     # kill the old trainer first; the plugin serves one client at a time, so two trainers would fight over the ports
@@ -153,7 +165,13 @@ def main():
             stall_count = 0
             continue
 
-        note(row + " ok |")
+        stray = stray_instances(ports)
+        if stray:
+            for pid in stray:
+                subprocess.run(["kill", str(pid)], capture_output=True)
+            note(row + f" killed {len(stray)} stray instance(s) {sorted(stray)} |")
+        else:
+            note(row + " ok |")
         last_steps = steps
 
 
