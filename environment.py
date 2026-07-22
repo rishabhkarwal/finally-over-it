@@ -94,10 +94,14 @@ TIP_RAYS = 8
 # only spawns where the human rested on terrain; a teleport can't reproduce hammer contact, so hanging poses fall or wedge
 CURRICULUM_SPAWNS = [
     (-2.42, -44.28,      0.00,   0.00, -0.357,   0.00),  # start
+    # spawns through the first climb, from rest frames only: stage 0 and 1 were 23 units apart and nothing practised the wall
+    ( -2.16, -38.43,   -709.82,  -20.76,  0.704,   0.05),  # approaching the tree
+    ( -2.46, -33.06,   -978.50,  -39.99,  0.705,   0.16),  # below the first rock
+    # no spawn on the first rock: every candidate drops over 3 units, as the human was hanging there
     ( 0.07, -20.78,  -3472.00, -76.75,  0.622, -41.10),  # dead tree hook
     ( 7.81, -15.21,  -4260.00, -28.70, -0.891, -20.41),  # top of first rock
     (17.99,   8.85,  -5674.00,   0.43,  0.686,  64.64),  # past the house
-    (47.43,  24.78, -18445.00,  -5.80, -0.599,  -0.25),  # in the zig zag
+    # the zig-zag spawn wedges the hammer and lies past the recording, so it is left out
 ]
 # set GOI_MAX_CURRICULUM_STAGE=0 to evaluate from the real start, since higher stages hand out free height and landmarks
 MAX_CURRICULUM_STAGE = _int_env("GOI_MAX_CURRICULUM_STAGE", len(CURRICULUM_SPAWNS) - 1)
