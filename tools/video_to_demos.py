@@ -15,6 +15,10 @@ import sys
 
 import numpy as np
 
+# human 95th-percentile hammer velocities, so recovered actions fill [-1, 1] instead of clipping to the corners
+ANGVEL_P95 = 432.0
+EXTVEL_P95 = 435.0
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from environment import TERRAIN_RAYS, TIP_RAYS  # noqa: E402
 
@@ -54,8 +58,8 @@ def build(rows, action_clip=30.0):
         obs[i, 6] = float(r["hammer_angvel"])
         obs[i, 7] = float(r["hammer_ext"])
         obs[i, 8] = float(r["hammer_ext_vel"])
-        act[i, 0] = np.clip(float(r["hammer_angvel"]) * 0.5, -action_clip, action_clip)
-        act[i, 1] = np.clip(float(r["hammer_ext_vel"]) * 30.0, -action_clip, action_clip)
+        act[i, 0] = np.clip(float(r["hammer_angvel"]) / ANGVEL_P95, -1.0, 1.0)
+        act[i, 1] = np.clip(float(r["hammer_ext_vel"]) / EXTVEL_P95, -1.0, 1.0)
 
     mask = np.zeros(OBS_DIM, dtype=np.float32)
     mask[KNOWN_SLOTS] = 1.0

@@ -67,8 +67,8 @@ def load_demos(path):
         ], dtype=np.float32)
 
         # hammer_angvel follows mouse_dx and hammer_ext_vel follows mouse_dy; scale to [-30, 30]
-        dx = float(r_next["hammer_angvel"]) * 0.5
-        dy = float(r_next["hammer_ext_vel"]) * 30.0
+        dx = float(r_next["hammer_angvel"]) / 432.0
+        dy = float(r_next["hammer_ext_vel"]) / 435.0
         action = np.clip([dx, dy], -30.0, 30.0).astype(np.float32)
 
         obs_list.append(obs)

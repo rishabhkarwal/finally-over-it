@@ -15,6 +15,10 @@ import sys
 
 import numpy as np
 
+# human 95th-percentile hammer velocities, so recovered actions fill [-1, 1] instead of clipping to the corners
+ANGVEL_P95 = 432.0
+EXTVEL_P95 = 435.0
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from environment import (TERRAIN_RAYS, TIP_RAYS, LANDMARKS, COMPLETION_HEIGHT,  # noqa: E402
                          GOAL_DISTANCE_SCALE)
@@ -48,7 +52,8 @@ def main():
     ap.add_argument("--region", default=None,
                     help="px_lo,px_hi to keep only a section, e.g. the climb -40,-20")
     ap.add_argument("--out", default="demos/climb_technique.npz")
-    ap.add_argument("--min-speed", type=float, default=1.0)
+    ap.add_argument("--min-speed", type=float, default=0.02,
+                    help="Drop near-still frames. On the [-1,1] action scale.")
     args = ap.parse_args()
 
     lo = hi = None
@@ -77,8 +82,8 @@ def main():
             if j not in reached and py >= ty - 0.5 and px >= tx - 1.0:
                 reached.add(j)
         obs[i, 13:17] = goal_vector(px, py, reached)
-        act[i, 0] = np.clip(float(r["hammer_angvel"]) * 0.5, -30, 30)
-        act[i, 1] = np.clip(float(r["hammer_ext_vel"]) * 30.0, -30, 30)
+        act[i, 0] = np.clip(float(r["hammer_angvel"]) / ANGVEL_P95, -1.0, 1.0)
+        act[i, 1] = np.clip(float(r["hammer_ext_vel"]) / EXTVEL_P95, -1.0, 1.0)
         if lo is not None and not (lo <= px <= hi):
             continue
         keep.append(i)

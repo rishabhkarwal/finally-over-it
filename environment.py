@@ -31,8 +31,8 @@ PORT = 9999
 
 ACTION_SMOOTHING  = _float_env("GOI_ACTION_SMOOTHING", 0.15)  # low = more committed sweeps
 ACTION_REPEAT     = _int_env("GOI_ACTION_REPEAT", 3)           # physics steps per agent decision
-# the hammer response saturates near 5, so this uses the whole useful range
-ACTION_DELTA_SCALE = _float_env("GOI_ACTION_DELTA_SCALE", 5.0)
+# the hammer responds linearly only for dx in [0, 0.2] and is flat beyond, so +-30 wasted 99% of the range
+ACTION_DELTA_SCALE = _float_env("GOI_ACTION_DELTA_SCALE", 1.0)
 COMPLETION_HEIGHT = 85.0
 PX_WEIGHT         = _float_env("GOI_PX_WEIGHT", 0.3)  # map is mostly vertical; px matters less than py
 RECORD_REWARD_SCALE = _float_env("GOI_RECORD_REWARD_SCALE", 4.0)
