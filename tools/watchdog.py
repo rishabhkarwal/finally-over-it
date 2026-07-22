@@ -45,18 +45,31 @@ def note(line):
 
 
 def free_mb():
-    """free physical memory in MB, from vm_stat"""
+    """reclaimable memory in MB, free plus inactive; macOS keeps free pages near zero for cache, so free alone warns constantly, while inactive pages can be reclaimed at once"""
     try:
         out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
         page = 16384
+        free = inactive = 0
         for line in out.splitlines():
             if "page size of" in line:
                 page = int(re.search(r"page size of (\d+)", line).group(1))
-            if line.startswith("Pages free"):
-                return int(re.search(r"(\d+)", line).group(1)) * page / 1048576
+            elif line.startswith("Pages free"):
+                free = int(re.search(r"(\d+)", line).group(1))
+            elif line.startswith("Pages inactive"):
+                inactive = int(re.search(r"(\d+)", line).group(1))
+        return (free + inactive) * page / 1048576
     except Exception:
-        pass
-    return -1.0
+        return -1.0
+
+
+def swap_mb():
+    """swap in use; growth here, unlike low free pages, is a real warning"""
+    try:
+        out = subprocess.run(["sysctl", "-n", "vm.swapusage"],
+                             capture_output=True, text=True).stdout
+        return float(re.search(r"used\s*=\s*([0-9.]+)M", out).group(1))
+    except Exception:
+        return -1.0
 
 
 def capture_train_cmd():
@@ -158,9 +171,9 @@ def main():
                     help="Kill game processes not serving a training port. Off by "
                          "default: it cannot tell a stray probe from a game you "
                          "launched yourself.")
-    ap.add_argument("--min-free-mb", type=int, default=800,
-                    help="Warn when free memory drops below this. Running out is what "
-                         "silently kills game instances.")
+    ap.add_argument("--min-free-mb", type=int, default=1500,
+                    help="Warn when reclaimable memory (free+inactive) drops below "
+                         "this. Running out is what silently kills game instances.")
     ap.add_argument("--target", type=int, default=8000000,
                     help="Stop relaunching once checkpoints reach this step count.")
     args = ap.parse_args()
@@ -176,6 +189,7 @@ def main():
 
     last_steps = None
     stall_count = 0
+    swap_baseline = [-1.0]
     while True:
         time.sleep(args.interval)
         try:
@@ -223,8 +237,12 @@ def main():
 
         # out of memory, macOS kills the game instances with no crash report and nothing in the BepInEx log, just every port down after a burst of rejected resets; log it so that is diagnosable
         mb = free_mb()
-        if 0 <= mb < args.min_free_mb:
-            note(row + f" LOW MEMORY {mb:.0f}MB free (< {args.min_free_mb}) — "
+        sw = swap_mb()
+        if swap_baseline[0] < 0 and sw >= 0:
+            swap_baseline[0] = sw
+        swap_growth = (sw - swap_baseline[0]) if sw >= 0 and swap_baseline[0] >= 0 else 0.0
+        if (0 <= mb < args.min_free_mb) or swap_growth > 512:
+            note(row + f" LOW MEMORY {mb:.0f}MB reclaimable, swap +{swap_growth:.0f}MB — "
                        f"instances are at risk of being killed; reduce --ports |")
 
         stray = stray_instances(ports) if args.reap_strays else set()
