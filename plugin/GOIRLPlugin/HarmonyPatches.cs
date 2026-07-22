@@ -370,13 +370,20 @@ namespace GOIRLPlugin
 
         // fan of rays from the pot reporting normalised distance to terrain (1.0 open, toward 0.0 near)
         internal const int   TERRAIN_RAYS   = 16;
-        internal const float TERRAIN_RANGE  = 6.0f;  // world units, ~2 pot widths ahead
+        // 12 units, about four pot widths; at 6 most rays read a saturated 1.0 on the start platform
+        internal const float TERRAIN_RANGE  = 12.0f;
         static readonly float[] _terrain    = new float[TERRAIN_RAYS];
+        // debug overlay: one LineRenderer per ray, built only when BepInEx/show_rays.txt exists
+        static LineRenderer[] _rayViz;
+        static bool _vizChecked = false;
+        static bool _vizEnabled = false;
+        static Material _vizMat;
         static int _terrainMask = 0;
         static bool _terrainMaskReady = false;
 
         static void SampleTerrain(PlayerControl instance)
         {
+            EnsureRayViz();
             if (!_terrainMaskReady)
             {
                 // the hammer's collision mask is exactly the terrain the pot must negotiate
@@ -407,7 +414,50 @@ namespace GOIRLPlugin
                     if (hits[h].distance < best) best = hits[h].distance;
                 }
                 _terrain[i] = best / TERRAIN_RANGE;
+
+                if (_vizEnabled && _rayViz != null && _rayViz[i] != null)
+                {
+                    var lr = _rayViz[i];
+                    Vector3 a = origin;
+                    Vector3 b = origin + dir * best;
+                    a.z = -1f; b.z = -1f;              // in front of the sprites
+                    lr.SetPosition(0, a);
+                    lr.SetPosition(1, b);
+                    // green when nothing is in range, red as a surface closes in
+                    float t = _terrain[i];
+                    var col = Color.Lerp(Color.red, Color.green, t);
+                    lr.startColor = col; lr.endColor = col;
+                }
             }
+        }
+
+        static void EnsureRayViz()
+        {
+            if (_vizChecked) return;
+            _vizChecked = true;
+            try
+            {
+                _vizEnabled = System.IO.File.Exists(
+                    System.IO.Path.Combine(Paths.BepInExRootPath, "show_rays.txt"));
+                if (!_vizEnabled) return;
+
+                _vizMat = new Material(Shader.Find("Sprites/Default"));
+                _rayViz = new LineRenderer[TERRAIN_RAYS];
+                for (int i = 0; i < TERRAIN_RAYS; i++)
+                {
+                    var go = new GameObject("GOIRLRay" + i);
+                    UnityEngine.Object.DontDestroyOnLoad(go);
+                    var lr = go.AddComponent<LineRenderer>();
+                    lr.material      = _vizMat;
+                    lr.useWorldSpace = true;
+                    lr.positionCount = 2;
+                    lr.startWidth    = 0.06f;
+                    lr.endWidth      = 0.06f;
+                    _rayViz[i] = lr;
+                }
+                GOIRLPlugin.Log.LogInfo("terrain ray overlay enabled");
+            }
+            catch (Exception e) { GOIRLPlugin.Log.LogWarning("ray viz: " + e.Message); }
         }
 
         internal static string TerrainJson()
