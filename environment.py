@@ -67,7 +67,7 @@ CURRICULUM_SPAWNS = [
     (-2.42, -44.28,      0.00,   0.00, -0.357,   0.00),  # start
     ( 0.07, -20.78,  -3472.00, -76.75,  0.622, -41.10),  # dead tree hook
     ( 7.81, -15.21,  -4260.00, -28.70, -0.891, -20.41),  # top of first rock
-    ( 1.86,  -0.90,  -4569.00,  16.47,  0.705,   0.06),  # hanging on oar
+    # the oar spawn is left out: the human hung there by the hammer, and the teleported player keeps falling
     (17.99,   8.85,  -5674.00,   0.43,  0.686,  64.64),  # past the house
     (21.52,  15.25,  -8538.00,  -3.92,  0.705,   0.04),  # hooked on pipe
     (32.95,  20.92,  -9242.00,  26.65,  0.705,   0.12),  # hooked at cup
