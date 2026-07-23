@@ -98,10 +98,19 @@ namespace GOIRLPlugin
 
         private void Update()
         {
-            ApplyLowQuality();
-            UpdateCameraGating();
+            // leave a human's window and camera alone: playable size, still rendering
+            if (MouseLockout)
+            {
+                ApplyLowQuality();
+                UpdateCameraGating();
+            }
+
             // Unity 2017 on macOS can restore the window size, so keep nudging it back
-            if ((_resolutionTick++ % 30) == 0)
+            if (!MouseLockout)
+            {
+                // human recording: nothing to enforce, keep audio for feedback
+            }
+            else if ((_resolutionTick++ % 30) == 0)
             {
                 Screen.SetResolution(640, 400, false);
                 SilenceAudio();
@@ -131,8 +140,13 @@ namespace GOIRLPlugin
             // cap rendering: an uncapped hidden instance used ~283% CPU and starved physics
             QualitySettings.vSyncCount  = 0;   // vSync would override targetFrameRate
             Application.targetFrameRate = TARGET_FRAME_RATE;
-            Screen.SetResolution(640, 400, false);
-            SilenceAudio();  // silence all Unity audio for this instance
+            // a human needs a playable window; training wants the small one
+            if (MouseLockout)
+                Screen.SetResolution(640, 400, false);
+            else
+                Screen.SetResolution(1280, 800, false);
+            if (MouseLockout)
+                SilenceAudio();  // silence Unity audio for training instances
             _harmony = new Harmony(PluginGuid);
             _harmony.PatchAll(typeof(GOIRLPlugin).Assembly);
             _serverThread = new Thread(ServerLoop) { IsBackground = true, Name = "GOIRLPlugin-Server" };
