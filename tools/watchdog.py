@@ -95,7 +95,9 @@ def stray_instances(ports):
     res = subprocess.run(["pgrep", "-f", "GettingOverIt"], capture_output=True, text=True)
     running = {int(p) for p in res.stdout.split()}
     ours = set()
-    for port in ports:
+    # eval port counts as ours too; it is not in --ports, so it was reaped every cycle in an endless kill and relaunch loop
+    guard_ports = list(ports) + ([EVAL_PORT] if EVAL_PORT else [])
+    for port in guard_ports:
         r = subprocess.run(["lsof", "-tiTCP:" + str(port), "-sTCP:LISTEN"],
                            capture_output=True, text=True)
         ours |= {int(p) for p in r.stdout.split()}
