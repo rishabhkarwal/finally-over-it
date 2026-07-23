@@ -207,6 +207,9 @@ def main():
                     help="Kill game processes not serving a training port. Off by "
                          "default: it cannot tell a stray probe from a game you "
                          "launched yourself.")
+    ap.add_argument("--train-script", default=None,
+                    help="Shell script to relaunch training through, so the reward "
+                         "environment it exports is preserved. Overrides GOI_TRAIN_SCRIPT.")
     ap.add_argument("--eval-port", type=int, default=None,
                     help="Evaluation instance port, so relaunches recreate it too and "
                          "its health is reported.")
@@ -218,9 +221,12 @@ def main():
     args = ap.parse_args()
     ports = [int(p) for p in args.ports.split(",")]
 
-    global BASE_TRAIN_CMD, EVAL_PORT
+    global BASE_TRAIN_CMD, EVAL_PORT, TRAIN_SCRIPT
     BASE_TRAIN_CMD = capture_train_cmd()
     EVAL_PORT = args.eval_port
+    if args.train_script:
+        TRAIN_SCRIPT = args.train_script
+    note(f"| relaunch script: {TRAIN_SCRIPT} |")
     note(f"\n## watchdog started {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
     if BASE_TRAIN_CMD:
         note(f"| tracking: {' '.join(BASE_TRAIN_CMD[1:])[:150]} |")
