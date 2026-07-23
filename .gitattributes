@@ -1,2 +1,6 @@
 # detect text files and store them with LF line endings
 * text=auto
+
+# .rec files are game data whose bytes must not change
+*.rec -text
+recs/** -text
