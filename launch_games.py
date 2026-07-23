@@ -321,6 +321,10 @@ def parse_args():
                              "Same throughput; harder to peek at.")
     parser.add_argument("--headless", action="store_true",
                         help="Experimental: pass Unity -batchmode -nographics to the standalone player.")
+    parser.add_argument("--visible-worker", action="store_true",
+                        help="Run all instances headless EXCEPT worker 0, which stays a real "
+                             "on-screen window so you can watch it play. Best throughput/visibility "
+                             "trade: 4 headless workers + 1 you can eyeball for sane behaviour.")
     parser.add_argument("--peek", type=int, metavar="IDX",
                         help="Bring an already-running hidden instance on screen, then exit. "
                              "Does not disturb training.")
@@ -350,7 +354,9 @@ def main():
         return
 
     ports = PORTS[:n]
-    if args.headless:
+    if args.visible_worker:
+        mode = "visible-worker (worker 0 on screen, rest headless)"
+    elif args.headless:
         mode = "true headless"
     elif args.visible:
         mode = "visible"
@@ -367,14 +373,17 @@ def main():
             print(f"\n[{idx}] port {port}")
             sh, _ = setup_instance(idx, port)
             last_error = None
+            # in visible-worker mode only worker 0 keeps a window
+            inst_headless = args.headless or (args.visible_worker and idx != 0)
+            inst_visible = not inst_headless
             for attempt in range(1, INSTANCE_START_RETRIES + 1):
                 if attempt > 1:
                     print(f"  [{port}] retrying instance launch ({attempt}/{INSTANCE_START_RETRIES})")
-                p = launch_instance(sh, headless=args.headless)
+                p = launch_instance(sh, headless=inst_headless)
                 try:
                     send_start_and_wait(port)
                     procs.append(p)
-                    if not args.headless:
+                    if inst_visible:
                         arrange_windows(idx + 1)
                     break
                 except Exception as exc:
@@ -392,7 +401,11 @@ def main():
         raise
 
     print(f"\nAll {n} ready. PIDs: {[p.pid for p in procs]}")
-    if not args.headless:
+    if args.visible_worker:
+        # only worker 0 has a window, so leave it on screen
+        arrange_windows(1)
+        print("Worker 0 left visible on screen; workers 1+ are headless. Watch worker 0 to sanity-check behaviour.")
+    elif not args.headless:
         arrange_windows(n)
         if args.visible:
             print("Windows left visible.")
