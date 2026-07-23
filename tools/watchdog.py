@@ -102,6 +102,22 @@ def stray_instances(ports):
     return running - ours
 
 
+def relaunch_eval(port, train_count):
+    """relaunch only the eval instance, in a subprocess so a failure cannot take the watchdog down"""
+    subprocess.run(["pkill", "-f", f"instance_{train_count}/GettingOverIt"],
+                   capture_output=True)
+    time.sleep(3)
+    helper = (
+        "import sys; sys.path.insert(0, %r);"
+        "import launch_games as L;"
+        "sh,_=L.setup_instance(%d,%d);"
+        "L.launch_instance(sh, headless=False);"
+        "L.send_start_and_wait(%d)"
+        % (ROOT, train_count, port, port)
+    )
+    subprocess.run([PY, "-c", helper], cwd=ROOT, capture_output=True, timeout=300)
+
+
 def relaunch(ports, resume, vecnorm):
     note(f"| {time.strftime('%H:%M:%S')} | RELAUNCHING training |")
     # kill the old trainer first; the plugin serves one client at a time, so two trainers would fight over the ports
@@ -229,7 +245,14 @@ def main():
                f"| {tail_metric(text, 'episode_landmarks_max100')} |")
 
         dead = ports_alive(ports)
-        # the eval port is not probed, since a health connection would take the plugin's one client slot and cause the very failure it looks for; the log already shows "eval @" lines and "stage-0 eval skipped" warnings
+        # the eval port is not probed, since a health connection would take the plugin's one client slot from the eval callback; repeated skip warnings in the log mean eval died, and as training carries on, it is relaunched on its own here
+        if EVAL_PORT:
+            recent = text[-8000:]
+            skips = recent.count("stage-0 eval skipped")
+            if skips >= 2 and ports_alive([EVAL_PORT]):
+                note(f"| {time.strftime('%H:%M:%S')} | eval instance {EVAL_PORT} "
+                     f"down ({skips} skips) — relaunching it alone |")
+                relaunch_eval(EVAL_PORT, len(ports))
         if steps == last_steps and steps != "-":
             stall_count += 1
         else:
