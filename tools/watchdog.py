@@ -17,6 +17,8 @@ PY = os.path.join(ROOT, "venv", "bin", "python")
 BASE_TRAIN_CMD = None
 # relaunch through this wrapper so the reward environment variables survive
 TRAIN_SCRIPT = os.environ.get("GOI_TRAIN_SCRIPT", "train_route.sh")
+# relaunched game and eval instances run -batchmode -nographics, measured at about 1.4x steps per second each; off by default so a windowed run is never switched mid-flight
+HEADLESS = os.environ.get("GOI_HEADLESS", "0") == "1"
 EVAL_PORT = None
 
 
@@ -120,9 +122,9 @@ def relaunch_eval(port, train_count):
         "import sys; sys.path.insert(0, %r);"
         "import launch_games as L;"
         "sh,_=L.setup_instance(%d,%d);"
-        "L.launch_instance(sh, headless=False);"
+        "L.launch_instance(sh, headless=%r);"
         "L.send_start_and_wait(%d)"
-        % (ROOT, train_count, port, port)
+        % (ROOT, train_count, port, HEADLESS, port)
     )
     subprocess.run([PY, "-c", helper], cwd=ROOT, capture_output=True, timeout=300)
 
@@ -136,8 +138,10 @@ def relaunch(ports, resume, vecnorm):
     time.sleep(5)
     # launch one extra instance when an eval port is in use; relaunching only len(ports) games killed eval, and its callback fails safe, so the run silently lost its only real progress measure
     n_games = len(ports) + (1 if EVAL_PORT else 0)
-    subprocess.run([PY, os.path.join(ROOT, "launch_games.py"), str(n_games)],
-                   cwd=ROOT, capture_output=True, timeout=900)
+    launch_cmd = [PY, os.path.join(ROOT, "launch_games.py"), str(n_games)]
+    if HEADLESS:
+        launch_cmd.append("--headless")
+    subprocess.run(launch_cmd, cwd=ROOT, capture_output=True, timeout=900)
 
     ts = time.strftime("%Y%m%d_%H%M%S")
     log = os.path.join(ROOT, "run_logs", f"train_overnight_{ts}.log")
