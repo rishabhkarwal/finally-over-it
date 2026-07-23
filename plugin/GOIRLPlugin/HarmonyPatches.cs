@@ -279,6 +279,12 @@ namespace GOIRLPlugin
                 limits.max = 0.70f;
                 instance.sj.limits = limits;
                 instance.sj.useLimits = true;
+
+                // disable the joint motors and zero their speeds, or stale targets fling the pot on ~75% of resets
+                var sm = instance.sj.motor; sm.motorSpeed = 0f; instance.sj.motor = sm;
+                instance.sj.useMotor = false;
+                var hm = instance.hj.motor; hm.motorSpeed = 0f; instance.hj.motor = hm;
+                instance.hj.useMotor = false;
             }
             catch { }
 
