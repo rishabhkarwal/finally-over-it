@@ -102,6 +102,13 @@ def stray_instances(ports):
     return running - ours
 
 
+def port_has_listener(port):
+    """true if something listens on the port, checked without connecting"""
+    r = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN"],
+                       capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
 def relaunch_eval(port, train_count):
     """relaunch only the eval instance, in a subprocess so a failure cannot take the watchdog down"""
     subprocess.run(["pkill", "-f", f"instance_{train_count}/GettingOverIt"],
@@ -245,14 +252,13 @@ def main():
                f"| {tail_metric(text, 'episode_landmarks_max100')} |")
 
         dead = ports_alive(ports)
-        # the eval port is not probed, since a health connection would take the plugin's one client slot from the eval callback; repeated skip warnings in the log mean eval died, and as training carries on, it is relaunched on its own here
-        if EVAL_PORT:
-            recent = text[-8000:]
-            skips = recent.count("stage-0 eval skipped")
-            if skips >= 2 and ports_alive([EVAL_PORT]):
-                note(f"| {time.strftime('%H:%M:%S')} | eval instance {EVAL_PORT} "
-                     f"down ({skips} skips) — relaunching it alone |")
-                relaunch_eval(EVAL_PORT, len(ports))
+        # check the eval port for a listener with lsof, never by connecting, which would take the plugin's one client slot from the eval callback
+        # an instance can be alive at 0% CPU with its server thread dead, so a process check is not enough; log scanning missed it too, since skip warnings only appear every eval-freq steps
+        # training does not notice a dead eval instance, so no full relaunch recreates it and it is relaunched on its own here
+        if EVAL_PORT and not port_has_listener(EVAL_PORT):
+            note(f"| {time.strftime('%H:%M:%S')} | eval instance {EVAL_PORT} not "
+                 f"listening — relaunching it alone |")
+            relaunch_eval(EVAL_PORT, len(ports))
         if steps == last_steps and steps != "-":
             stall_count += 1
         else:
