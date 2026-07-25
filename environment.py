@@ -120,7 +120,7 @@ CURRICULUM_ADVANCE_EPISODES = 5
 CURRICULUM_HEIGHT_TOLERANCE = 0.5
 CURRICULUM_X_TOLERANCE      = 1.0
 
-# progression gates from the human run, x/y gated so bobbing near spawn earns nothing
+# 35 landmarks: the 11 early ones plus 24 arc-uniform samples from py=65 to the summit (tools/regen_landmarks.py)
 LANDMARKS = [
     ("leave_start",    -2.00, -39.50,  10.0 * EARLY_LANDMARK_BONUS_SCALE),
     ("approach_tree",  -1.50, -34.00,  15.0 * EARLY_LANDMARK_BONUS_SCALE),
@@ -133,6 +133,30 @@ LANDMARKS = [
     ("cup",           32.95,  20.92, 120.0 * ROUTE_LANDMARK_BONUS_SCALE),
     ("zig_zag",       47.43,  24.78, 160.0 * ROUTE_LANDMARK_BONUS_SCALE),
     ("tunnel_base",   65.28,  26.88, 220.0 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_00",      83.32,  33.39,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_01",     104.89,  42.15,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_02",     111.51,  17.18,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_03",     126.52,   8.88,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_04",     147.69,   4.71,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_05",     164.30,  -1.56,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_06",     189.03,   4.22,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_07",     214.23,  14.20,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_08",     229.03,  36.92,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_09",     241.33,  58.26,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_10",     255.42,  75.32,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_11",     261.93,  58.56,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_12",     263.54,  31.52,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_13",     280.44,  16.68,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_14",     301.78,  33.70,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_15",     323.25,  50.13,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_16",     346.92,  60.13,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_17",     374.37,  63.18,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_18",     401.90,  67.95,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_19",     429.09,  73.51,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_20",     456.23,  79.32,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_21",     483.92,  83.11,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_22",     511.59,  86.20,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
+    ("climb_23",     539.40,  88.51,  37.1 * ROUTE_LANDMARK_BONUS_SCALE),
 ]
 LANDMARK_HEIGHT_TOLERANCE = _float_env("GOI_LANDMARK_HEIGHT_TOLERANCE", 0.5)
 LANDMARK_X_TOLERANCE      = _float_env("GOI_LANDMARK_X_TOLERANCE", 1.0)
@@ -156,10 +180,25 @@ class GettingOverItEnv(gym.Env):
             # a wrong-map reference is an error, but it must not crash training
             print(f"[env] reference path rejected: {e}", flush=True)
             self._reference_path = None
+        # pin landmark k to potential k so the early constants stay calibrated; snap first so np.interp gets increasing x
+        self._lm_fracs_xp = None
+        self._lm_fp = None
         if self._reference_path is not None:
+            ref = self._reference_path
+            fr = np.array([ref.arc_fraction(px, py) for (_n, py, px, _b) in LANDMARKS])
+            if not np.all(np.diff(fr) > 0):
+                # sort by arc fraction so the potential stays monotone
+                order = np.argsort(fr)
+                fr = fr[order]
+                print("[env] WARNING: landmark arc-fractions non-monotonic, sorted",
+                      flush=True)
+            self._lm_fracs_xp = np.concatenate([[0.0], fr])
+            self._lm_fp = np.arange(len(LANDMARKS) + 1, dtype=np.float64)
             print(f"[env] path-following reference loaded "
-                  f"({self._reference_path.n} vertices, "
-                  f"arclen={self._reference_path.total:.0f})", flush=True)
+                  f"({ref.n} vertices, arclen={ref.total:.0f}); "
+                  f"pinned {len(LANDMARKS)} landmarks, py=65->pot "
+                  f"{float(np.interp(ref.arc_fraction(26.88,65.28), self._lm_fracs_xp, self._lm_fp)):.1f}",
+                  flush=True)
         # episode clock for the pace bonus
         self._pace_t0 = 0.0
 
@@ -573,7 +612,9 @@ class GettingOverItEnv(gym.Env):
     def _route_potential(self, px, py):
         # with a TAS reference, progress is the projection onto the expert's polyline, scaled to [0, len(LANDMARKS)]
         if self._reference_path is not None:
-            return self._reference_path.potential(px, py)
+            # landmark k maps to k, linear between, to keep the early density the constants assume
+            frac = self._reference_path.arc_fraction(px, py)
+            return float(np.interp(frac, self._lm_fracs_xp, self._lm_fp))
 
         # fallback: a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
         points = [("start", CURRICULUM_SPAWNS[0][0], CURRICULUM_SPAWNS[0][1])]
