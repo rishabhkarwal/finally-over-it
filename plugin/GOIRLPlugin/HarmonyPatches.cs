@@ -31,6 +31,18 @@ namespace GOIRLPlugin
 
         static int _logStep = 0;
 
+        // restart the recording: truncate record.log, rewrite the header and reset the counters; human play only
+        static void RestartLog()
+        {
+            if (_log != null) { _log.Flush(); _log.Close(); _log = null; }
+            _logStep      = 0;
+            _logStartTime = -1f;
+            _logMaxHeight = float.MinValue;
+            _lastPy = _lastPx = _lastAngle = _lastExt = float.MaxValue;
+            OpenLog();  // append:false truncates and writes the header
+            GOIRLPlugin.Log.LogInfo("record.log CLEARED — new run recording from step 0");
+        }
+
         static void OpenLog()
         {
             if (_log != null) return;
@@ -128,6 +140,8 @@ namespace GOIRLPlugin
         {
             if (!GOIRLPlugin.ClientConnected)
             {
+                // R clears record.log and starts a fresh run; human play only
+                if (Input.GetKeyDown(KeyCode.R)) RestartLog();
                 MaybeRecord(__instance);
                 return;
             }
@@ -187,6 +201,13 @@ namespace GOIRLPlugin
                     obs.hammer_stuck = IsHammerWedged();
                     obs.wedge_depth  = LastWedgeDepth;
                 }
+            }
+
+            // re-enable once an overlap query reports clear; if settle ends still wedged, force it on and keep lifting
+            if (_hammerCollider != null && !_hammerCollider.enabled)
+            {
+                if (!obs.hammer_stuck || _settleFrames <= 1)
+                    _hammerCollider.enabled = true;
             }
 
             // no obs during settle, and LatestObs keeps DoReset's value, or the trainer can read a bogus pose
@@ -368,7 +389,8 @@ namespace GOIRLPlugin
         static bool IsHammerWedged()
         {
             LastWedgeDepth = 0f;
-            if (_hammerCollider == null || !_hammerCollider.enabled) return false;
+            // OverlapCollider works on a disabled collider, which the settle flow needs, so no early-out on !enabled
+            if (_hammerCollider == null) return false;
             try
             {
                 var filter = new ContactFilter2D { useTriggers = false };
@@ -706,9 +728,9 @@ namespace GOIRLPlugin
             typeof(PlayerControl).GetField("oldMouse",             f)?.SetValue(instance, Vector2.zero);
             typeof(PlayerControl).GetField("mouseVelocityAverage", f)?.SetValue(instance, 0f);
 
-            // keep the collider on through settle; moving it with collisions off left it resting inside terrain
+            // collider off during placement and lift, so the solver never flings an overlap; re-enable only once clear
             CacheHammerCollider(instance);
-            if (_hammerCollider != null) _hammerCollider.enabled = true;
+            if (_hammerCollider != null) _hammerCollider.enabled = false;
 
             _settleFrames   = SETTLE_FRAMES;
             _postResetLifts = POST_RESET_LIFTS;
