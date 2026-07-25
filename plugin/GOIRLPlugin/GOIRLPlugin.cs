@@ -104,6 +104,9 @@ namespace GOIRLPlugin
             // unattended TAS playback when autoplay.txt exists (see AutoPlay.cs)
             AutoPlay.Tick();
 
+            // world dump when BepInEx/dump_world.txt exists (see WorldDump.cs)
+            WorldDump.Tick();
+
             // leave a human's window and camera alone: playable size, still rendering
             if (MouseLockout)
             {
