@@ -165,13 +165,15 @@ LANDMARK_X_TOLERANCE      = _float_env("GOI_LANDMARK_X_TOLERANCE", 1.0)
 class GettingOverItEnv(gym.Env):
     metadata = {"render_modes": ["human"]}
 
-    def __init__(self, host=HOST, port=PORT):
+    def __init__(self, host=HOST, port=PORT, backend=None):
         super().__init__()
         self.host = host
         self.port = port
         self.sock = None
         self.file = None
         self._initial_raw = None
+        # with a backend, I/O goes to the in-process sim instead of the game socket
+        self._backend = backend
 
         # scaled to len(LANDMARKS) so the stall gate, delta clip and scale keep their calibration; None falls back to landmarks
         try:
@@ -273,6 +275,8 @@ class GettingOverItEnv(gym.Env):
             pass
 
     def _connect(self, retries=40, delay=2.0):
+        if self._backend is not None:
+            return
         for i in range(1, retries + 1):
             try:
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -739,9 +743,14 @@ class GettingOverItEnv(gym.Env):
         ], dtype=np.float32)
 
     def _send(self, msg):
+        if self._backend is not None:
+            self._backend.send(msg)
+            return
         self.sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
 
     def _recv(self):
+        if self._backend is not None:
+            return self._backend.recv()
         line = self.file.readline()
         if not line:
             raise RuntimeError("Game closed the connection")
