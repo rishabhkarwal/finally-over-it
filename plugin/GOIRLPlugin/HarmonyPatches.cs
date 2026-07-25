@@ -203,12 +203,9 @@ namespace GOIRLPlugin
                 }
             }
 
-            // re-enable once an overlap query reports clear; if settle ends still wedged, force it on and keep lifting
-            if (_hammerCollider != null && !_hammerCollider.enabled)
-            {
-                if (!obs.hammer_stuck || _settleFrames <= 1)
-                    _hammerCollider.enabled = true;
-            }
+            // re-enable the collider only once clear; a still-wedged slope spawn goes back to the env to retry or fall back
+            if (_hammerCollider != null && !_hammerCollider.enabled && !obs.hammer_stuck)
+                _hammerCollider.enabled = true;
 
             // no obs during settle, and LatestObs keeps DoReset's value, or the trainer can read a bogus pose
             if (_settleFrames > 0) return;

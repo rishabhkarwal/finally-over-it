@@ -37,6 +37,9 @@ namespace GOIRLPlugin
         // set by PatchPlayerControlStart once the gameplay scene is loaded
         public static volatile bool InGame = false;
 
+        // Time.time at episode start, for the splits HUD
+        public static float EpisodeStartTime = 0f;
+
         public static BepInEx.Logging.ManualLogSource Log;
 
         private Harmony _harmony;
@@ -98,6 +101,9 @@ namespace GOIRLPlugin
 
         private void Update()
         {
+            // unattended TAS playback when autoplay.txt exists (see AutoPlay.cs)
+            AutoPlay.Tick();
+
             // leave a human's window and camera alone: playable size, still rendering
             if (MouseLockout)
             {
@@ -119,6 +125,12 @@ namespace GOIRLPlugin
             {
                 SilenceAudio();
             }
+        }
+
+        private void OnGUI()
+        {
+            // the splits overlay gates itself on BepInEx/show_rays.txt
+            SplitsHud.Draw();
         }
 
         private void Awake()
