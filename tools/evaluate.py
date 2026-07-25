@@ -13,7 +13,8 @@ os.environ.setdefault("GOI_MAX_CURRICULUM_STAGE", "0")
 
 import numpy as np
 from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import SubprocVecEnv, VecFrameStack, VecNormalize
+from stable_baselines3.common.vec_env import (
+    DummyVecEnv, SubprocVecEnv, VecFrameStack, VecNormalize)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from environment import GettingOverItEnv, CURRICULUM_SPAWNS  # noqa: E402
@@ -35,6 +36,14 @@ def _wrap(vec, training):
 def make_env(port):
     def _init():
         return GettingOverItEnv(port=port)
+    return _init
+
+
+def make_sim_env():
+    """transfer test: the same env on the Box2D SimBackend instead of a live game, with the same wrappers, policy and VecNormalize stats"""
+    def _init():
+        from sim.backend import SimBackend
+        return GettingOverItEnv(backend=SimBackend())
     return _init
 
 
@@ -92,10 +101,18 @@ def main():
     ap.add_argument("--random", action="store_true",
                     help="Ignore the model and act randomly, as a floor baseline.")
     ap.add_argument("--label", default=None)
+    ap.add_argument("--sim", action="store_true",
+                    help="Phase 5: drive the env with the Box2D SimBackend "
+                         "(in-process) instead of live game sockets.")
     args = ap.parse_args()
 
-    ports = [int(p) for p in args.ports.split(",")]
-    env = SubprocVecEnv([make_env(p) for p in ports])
+    if args.sim:
+        # in-process Box2D worlds; --ports sets how many
+        n = len(args.ports.split(","))
+        env = DummyVecEnv([make_sim_env() for _ in range(n)])
+    else:
+        ports = [int(p) for p in args.ports.split(",")]
+        env = SubprocVecEnv([make_env(p) for p in ports])
 
     model = None
     if args.random:
