@@ -740,9 +740,9 @@ namespace GOIRLPlugin
             _settleFrames   = SETTLE_FRAMES;
             _postResetLifts = POST_RESET_LIFTS;
 
-            // reset the splits HUD with the spawn py, so mid-map spawns skip the sections below
+            // reset the HUD timer and anchor the expert clock at the spawn, or mid-map spawns read as ahead
             GOIRLPlugin.EpisodeStartTime = Time.time;
-            SplitsHud.OnEpisodeReset(_resetPY);
+            SplitsHud.OnEpisodeReset(_resetPX, _resetPY);
 
             GOIRLPlugin.ObsReady    = false;
             GOIRLPlugin.ActionReady = false;
