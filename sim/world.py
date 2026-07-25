@@ -458,8 +458,11 @@ class GOIWorld:
             if bodyA is None or bodyB is None:
                 continue
 
-            # skip "_other" joints: 64924 double-locks Handle<->PoleMiddle on top of hinge 64918, which Box2D fights (~54000 N) until hj stalls at ~10 deg
-            if j.is_other:
+            # skip only instanceId 64924, the FixedJoint2D double-locking Handle<->PoleMiddle on top of hinge 64918
+            #
+            # building both made Box2D fight itself (~54000 N reaction against 100-1000 elsewhere) and pinned hj at its 10000 cap
+            # 64926 is also flagged _other but is the only joint holding Tip, so skipping by flag orphaned Tip and broke the servo's feedback
+            if j.instance_id == 64924:
                 continue
 
             if j.type == "HingeJoint2D":
