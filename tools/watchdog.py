@@ -194,18 +194,21 @@ def relaunch(ports, resume, vecnorm):
 
 
 def latest_checkpoint(directory):
-    """newest checkpoint and its VecNormalize stats, if any"""
+    """
+    newest step-numbered checkpoint and its VecNormalize stats
+    goi_ppo_best_episode.zip is often the newest file, but its stats name does not match the (\\d+)_steps regex, so resuming from it drops VecNormalize and rescales the obs on every relaunch
+    step checkpoints always ship vecnormalize_<steps>_steps.pkl, so the pair cannot race; a crash is a continuation, so resuming the latest state rather than the best is right
+    """
     if not os.path.isdir(directory):
         return None, None
-    zips = [f for f in os.listdir(directory) if f.endswith(".zip")]
-    if not zips:
+    step_zips = [f for f in os.listdir(directory)
+                 if f.endswith(".zip") and re.search(r"(\d+)_steps", f)]
+    if not step_zips:
         return None, None
-    newest = max(zips, key=lambda f: os.path.getmtime(os.path.join(directory, f)))
+    newest = max(step_zips, key=lambda f: os.path.getmtime(os.path.join(directory, f)))
     steps = re.search(r"(\d+)_steps", newest)
-    vec = None
-    if steps:
-        cand = os.path.join(directory, f"goi_ppo_vecnormalize_{steps.group(1)}_steps.pkl")
-        vec = cand if os.path.exists(cand) else None
+    cand = os.path.join(directory, f"goi_ppo_vecnormalize_{steps.group(1)}_steps.pkl")
+    vec = cand if os.path.exists(cand) else None
     return os.path.join(directory, newest), vec
 
 
