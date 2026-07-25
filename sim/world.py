@@ -98,6 +98,7 @@ class JointDef:
     joint_angle: float = 0.0  # hinge, degrees, dump snapshot only
     joint_translation: float = 0.0  # slider, dump snapshot only
     slider_angle: float = 0.0  # slider's local axis angle in degrees
+    is_other: bool = False  # dumper's "_other" flag for a second joint component on the same pair
 
 
 @dataclass
@@ -194,6 +195,7 @@ def load_world_dump(path: str = None) -> WorldDump:
             enable_collision=j["enableCollision"],
             anchor=(j["anchor"]["x"], j["anchor"]["y"]),
             connected_anchor=(j["connectedAnchor"]["x"], j["connectedAnchor"]["y"]),
+            is_other=j.get("_other", False),
         )
         if j["type"] == "HingeJoint2D":
             jd.use_limits = j["useLimits"]
@@ -305,6 +307,7 @@ class GOIWorld:
         self.rig_bodies = {}  # name to b2Body for the 7 rig bodies
         self.static_bodies = []  # one static body per terrain collider
         self.joints = {}  # dump joint name to b2Joint
+        self.joints_by_role = {}  # "hj" and "sj" to b2Joint, found by body-name pair
         self._cursor_target = None
 
         self._build_bodies()
@@ -348,7 +351,12 @@ class GOIWorld:
             md.mass = rbd.mass
             md.center = rbd.center_of_mass
             # Box2D's I is about the body origin and Unity's about the centre of mass, so apply the parallel axis theorem
-            md.I = rbd.inertia + rbd.mass * (rbd.center_of_mass[0] ** 2 + rbd.center_of_mass[1] ** 2)
+            inertia = rbd.inertia
+            # Hub, Cursor and other collider-less links dump inertia 0; Box2D treats I <= 0 as rotation locked, the opposite of Unity, which stalled the hj motor, so use a small positive value
+            if inertia <= 0.0:
+                inertia = 0.01
+            # the integer inertia 1 on Slider, Handle and PoleMiddle is real: shrinking it to 0.01 broke the null settle (angle RMSE 0.026 to 7.227)
+            md.I = inertia + rbd.mass * (rbd.center_of_mass[0] ** 2 + rbd.center_of_mass[1] ** 2)
             body.massData = md
 
 
@@ -450,6 +458,10 @@ class GOIWorld:
             if bodyA is None or bodyB is None:
                 continue
 
+            # skip "_other" joints: 64924 double-locks Handle<->PoleMiddle on top of hinge 64918, which Box2D fights (~54000 N) until hj stalls at ~10 deg
+            if j.is_other:
+                continue
+
             if j.type == "HingeJoint2D":
                 jd = b2RevoluteJointDef()
                 jd.bodyA = bodyA
@@ -459,6 +471,10 @@ class GOIWorld:
                 jd.collideConnected = j.enable_collision
                 # referenceAngle makes this joint's zero match the dumped rest poses, since pybox2d can't set jointAngle and Saviour.Load sets body poses too
                 jd.referenceAngle = (bodyB.angle - bodyA.angle)
+                # hj is the Hub<->Slider hinge, so Player<->Hub keeps its dumped +-15 deg limits
+                #
+                # hj resets to -1109.8 deg and sweeps 100-140 deg, impossible under +-15 deg limits
+                # only Hub<->Slider has the 10000 torque needed to swing the 52-mass pot
                 jd.enableLimit = j.use_limits
                 jd.lowerAngle = j.limits_min * DEG2RAD
                 jd.upperAngle = j.limits_max * DEG2RAD
@@ -498,6 +514,13 @@ class GOIWorld:
                 continue
 
             self.joints[j.name + f"_{j.instance_id}"] = joint
+            # hj is the Hub<->Slider hinge the servo drives and sj the Slider<->Handle extension; Player<->Hub is a passive wobble brake left as dumped
+            owner_name = self.body_defs.get(j.owner_body_id) and self.body_defs[j.owner_body_id].name
+            conn_name = self.body_defs.get(j.connected_body_id) and self.body_defs[j.connected_body_id].name
+            if j.type == "HingeJoint2D" and {owner_name, conn_name} == {"Hub", "Slider"}:
+                self.joints_by_role["hj"] = joint
+            elif j.type == "SliderJoint2D" and {owner_name, conn_name} == {"Slider", "Handle"}:
+                self.joints_by_role["sj"] = joint
 
 
     def step(self):
@@ -552,7 +575,8 @@ class GOIWorld:
         Box2D can't set the -1109.8 deg multi-turn hinge reading, so the middle bodies use the dump's offsets from the pot instead
         """
         pot_pos = (-44.292595, -2.4218144)
-        pot_rot_deg = 359.9106
+        # use -0.0894 deg, not 359.9106: Box2D doesn't wrap body angles, and the extra turn made hj read ~-359.6 deg and slam the motor at zero input
+        pot_rot_deg = 359.9106 - 360.0
         hammer_offset = (1.5641, -0.7729)
         hammer_rot_deg = 143.691
 
