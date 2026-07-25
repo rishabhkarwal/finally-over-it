@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""
+dense TAS reference path for the path-following reward
+
+arc-length progress s(px, py) in [0, 1] is a potential, so rewarding its increase can't be farmed by parking
+pace s_ref(t) is how far along the expert was at time t, for the capped ahead-of-pace bonus
+the reference must be the same map; load_reference_path checks the spawn and refuses anything else
+"""
+import os
+from pathlib import Path
+
+import numpy as np
+
+# base GOI spawn in game world space; a reference with another frame 0 is a different map
+BASE_SPAWN = (-44.28, -2.42)
+SPAWN_TOL = 3.0
+
+_REPO = Path(__file__).resolve().parent
+DEFAULT_REFERENCE = _REPO / "tas" / "demos_raw" / "mainmap52.log"
+
+
+def _read_log_pxpy(path):
+    """read the px and py columns of a demos_raw .log capture"""
+    path = Path(path)
+    with open(path, "r") as fh:
+        header = fh.readline().strip().split(",")
+    try:
+        ix = header.index("px")
+        iy = header.index("py")
+    except ValueError as e:
+        raise ValueError(f"{path}: no px/py columns in header") from e
+    rows = np.genfromtxt(path, delimiter=",", skip_header=1, usecols=(ix, iy))
+    if rows.ndim != 2 or rows.shape[0] < 2:
+        raise ValueError(f"{path}: too few rows ({rows.shape})")
+    return rows[:, 0].astype(np.float64), rows[:, 1].astype(np.float64)
+
+
+class ReferencePath:
+    """dense expert polyline with arc-length projection and a pace clock; potential_scale=len(LANDMARKS) keeps the reward's calibrated range"""
+
+    def __init__(self, px, py, potential_scale=1.0, frame_dt=0.02):
+        px = np.asarray(px, np.float64)
+        py = np.asarray(py, np.float64)
+        # drop consecutive duplicates, which make projection divide by zero
+        keep = np.ones(len(px), dtype=bool)
+        keep[1:] = (np.abs(np.diff(px)) > 1e-9) | (np.abs(np.diff(py)) > 1e-9)
+        self.px = px[keep]
+        self.py = py[keep]
+        # frame index per kept vertex, so the pace clock uses real elapsed frames
+        self.frame_idx = np.nonzero(keep)[0]
+        self.n = len(self.px)
+
+        seg = np.hypot(np.diff(self.px), np.diff(self.py))
+        self.cum = np.concatenate([[0.0], np.cumsum(seg)])  # arc length at each vertex
+        self.total = float(self.cum[-1])
+        self.potential_scale = float(potential_scale)
+        self.frame_dt = float(frame_dt)
+        # pace clock: the expert's arc fraction as a function of elapsed time
+        self._ref_t = self.frame_idx.astype(np.float64) * self.frame_dt
+        self._ref_frac = self.cum / self.total if self.total > 0 else np.zeros(self.n)
+
+    def arc_fraction(self, px, py):
+        """route fraction in [0, 1] of the nearest point on the polyline"""
+        if self.total <= 0.0:
+            return 0.0
+        ax, ay = self.px[:-1], self.py[:-1]
+        bx, by = self.px[1:], self.py[1:]
+        ex, ey = bx - ax, by - ay
+        seg2 = ex * ex + ey * ey
+        seg2 = np.where(seg2 < 1e-12, 1e-12, seg2)
+        t = ((px - ax) * ex + (py - ay) * ey) / seg2
+        t = np.clip(t, 0.0, 1.0)
+        projx = ax + t * ex
+        projy = ay + t * ey
+        d2 = (projx - px) ** 2 + (projy - py) ** 2
+        k = int(np.argmin(d2))
+        along = self.cum[k] + t[k] * (self.cum[k + 1] - self.cum[k])
+        return float(np.clip(along / self.total, 0.0, 1.0))
+
+    def potential(self, px, py):
+        """arc-length progress in the reward's numeric range"""
+        return self.arc_fraction(px, py) * self.potential_scale
+
+    def pace_fraction(self, elapsed_s):
+        """arc fraction the expert had reached elapsed_s after its start"""
+        if self.total <= 0.0:
+            return 0.0
+        return float(np.interp(elapsed_s, self._ref_t, self._ref_frac,
+                               left=0.0, right=1.0))
+
+    def time_at_fraction(self, frac):
+        """elapsed time when the expert first reached `frac`, to offset the pace clock for mid-route spawns"""
+        frac = float(np.clip(frac, 0.0, 1.0))
+        return float(np.interp(frac, self._ref_frac, self._ref_t,
+                               left=0.0, right=self._ref_t[-1]))
+
+
+def load_reference_path(path=None, potential_scale=1.0, frame_dt=0.02,
+                        require_base_spawn=True):
+    """load and check a reference path, from $GOI_REFERENCE_PATH or the bundled mainmap52 climb; None if missing or another map"""
+    if path is None:
+        path = os.environ.get("GOI_REFERENCE_PATH", str(DEFAULT_REFERENCE))
+    p = Path(path)
+    if not p.exists():
+        return None
+    px, py = _read_log_pxpy(p)
+    if require_base_spawn:
+        if abs(px[0] - BASE_SPAWN[0]) > SPAWN_TOL or abs(py[0] - BASE_SPAWN[1]) > SPAWN_TOL:
+            raise ValueError(
+                f"{p}: frame-0 spawn ({px[0]:.2f},{py[0]:.2f}) is not base-GOI "
+                f"{BASE_SPAWN} — refusing a wrong-map reference path")
+    return ReferencePath(px, py, potential_scale=potential_scale, frame_dt=frame_dt)
+
+
+if __name__ == "__main__":
+    # self-check: replaying the reference through itself should raise the potential almost monotonically to scale
+    import sys
+    ref_file = sys.argv[1] if len(sys.argv) > 1 else str(DEFAULT_REFERENCE)
+    ref = load_reference_path(ref_file, potential_scale=11.0)
+    if ref is None:
+        print(f"reference not loadable: {ref_file}")
+        sys.exit(1)
+    px, py = _read_log_pxpy(ref_file)
+    pots = np.array([ref.potential(x, y) for x, y in zip(px, py)])
+    dips = int(np.sum(np.diff(pots) < -0.05))
+    print(f"reference: {ref_file}")
+    print(f"  vertices={ref.n} total_arclen={ref.total:.1f} scale={ref.potential_scale}")
+    print(f"  potential start={pots[0]:.3f} end={pots[-1]:.3f} "
+          f"min={pots.min():.3f} max={pots.max():.3f}")
+    print(f"  backward dips (>0.05): {dips} / {len(pots)-1} steps")
+    # the running max, which route_gain integrates, should reach ~scale
+    rmax = np.maximum.accumulate(pots)
+    print(f"  running-max end={rmax[-1]:.3f} (want ~{ref.potential_scale})")
+    print("  VERDICT:", "CLEAN" if dips < len(pots) * 0.02 else "*** PROJECTION DIPS — investigate ***")

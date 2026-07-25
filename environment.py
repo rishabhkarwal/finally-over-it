@@ -7,6 +7,8 @@ import os
 import gymnasium as gym
 import numpy as np
 
+from reference_path import load_reference_path
+
 _DIAG = os.environ.get("GOI_DIAG") == "1"
 
 def _ts():
@@ -53,6 +55,10 @@ ROUTE_POTENTIAL_SCALE      = _float_env("GOI_ROUTE_POTENTIAL_SCALE", 0.0)
 ROUTE_DELTA_REWARD_SCALE   = _float_env("GOI_ROUTE_DELTA_SCALE", 0.0)
 ROUTE_DELTA_REWARD_CLIP    = _float_env("GOI_ROUTE_DELTA_CLIP", 0.25)
 ROUTE_PROGRESS_THRESHOLD   = _float_env("GOI_ROUTE_PROGRESS_THRESHOLD", 0.005)
+
+# off by default; GOI_ROUTE_POTENTIAL_SCALE enables path following, and the pace bonus stays a capped extra
+PACE_BONUS_SCALE = _float_env("GOI_PACE_BONUS_SCALE", 0.0)
+PACE_BONUS_CLIP  = _float_env("GOI_PACE_BONUS_CLIP", 0.05)
 
 EPISODE_BASE_S   = _float_env("GOI_EPISODE_BASE_S", 300.0)  # 5 min base per episode
 EPISODE_PER_UNIT = _float_env("GOI_EPISODE_PER_UNIT", 10.0)  # +10 s per unit of max height reached
@@ -142,6 +148,20 @@ class GettingOverItEnv(gym.Env):
         self.sock = None
         self.file = None
         self._initial_raw = None
+
+        # scaled to len(LANDMARKS) so the stall gate, delta clip and scale keep their calibration; None falls back to landmarks
+        try:
+            self._reference_path = load_reference_path(potential_scale=float(len(LANDMARKS)))
+        except ValueError as e:
+            # a wrong-map reference is an error, but it must not crash training
+            print(f"[env] reference path rejected: {e}", flush=True)
+            self._reference_path = None
+        if self._reference_path is not None:
+            print(f"[env] path-following reference loaded "
+                  f"({self._reference_path.n} vertices, "
+                  f"arclen={self._reference_path.total:.0f})", flush=True)
+        # episode clock for the pace bonus
+        self._pace_t0 = 0.0
 
         # obs: body (9), terrain rays, tip position (2), contact flags (2), goal vector (4); angle as sin/cos so it never wraps
         body_low  = [-50,  -5,  -30,  -30, -1.0, -1.0, -900, -1.0, -100.0, -50,  -5, 0.0, 0.0,
@@ -322,6 +342,13 @@ class GettingOverItEnv(gym.Env):
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
         self._episode_start = raw.get("game_time", 0.0)
+        # start the pace clock at the expert's time for this spawn, or mid-route spawns read as behind
+        if self._reference_path is not None:
+            spawn_frac = self._reference_path.arc_fraction(
+                raw.get("px", spawn_px), self._spawn_py)
+            self._pace_t0 = self._reference_path.time_at_fraction(spawn_frac)
+        else:
+            self._pace_t0 = 0.0
         return self._obs(raw), {}
 
     def step(self, action):
@@ -411,6 +438,16 @@ class GettingOverItEnv(gym.Env):
             -ROUTE_DELTA_REWARD_CLIP,
             ROUTE_DELTA_REWARD_CLIP,
         ))
+
+        # capped so arc progress stays the main term; a lead pays, being behind costs nothing
+        if self._reference_path is not None and PACE_BONUS_SCALE > 0.0:
+            elapsed = float(raw.get("game_time", 0.0)) - self._episode_start
+            agent_frac = self._reference_path.arc_fraction(px, py)
+            expert_frac = self._reference_path.pace_fraction(self._pace_t0 + elapsed)
+            lead = agent_frac - expert_frac
+            if lead > 0.0:
+                r += float(np.clip(PACE_BONUS_SCALE * lead,
+                                   0.0, PACE_BONUS_CLIP))
         # pay height only while holding route ground, or flinging up and left scored as well as climbing
         if px >= self._max_px - BACKTRACK_TOLERANCE:
             r += RECORD_REWARD_SCALE * record_gain
@@ -534,7 +571,11 @@ class GettingOverItEnv(gym.Env):
         return float(np.sqrt(d2.min()))
 
     def _route_potential(self, px, py):
-        # a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
+        # with a TAS reference, progress is the projection onto the expert's polyline, scaled to [0, len(LANDMARKS)]
+        if self._reference_path is not None:
+            return self._reference_path.potential(px, py)
+
+        # fallback: a segment advances only on moving toward the next waypoint, so height alone far left scores nothing
         points = [("start", CURRICULUM_SPAWNS[0][0], CURRICULUM_SPAWNS[0][1])]
         points.extend((name, target_py, target_px) for name, target_py, target_px, _bonus in LANDMARKS)
 
