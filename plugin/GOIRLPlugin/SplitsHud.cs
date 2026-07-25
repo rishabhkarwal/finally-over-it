@@ -27,21 +27,36 @@ namespace GOIRLPlugin
         static int  _recheck;
         static GUIStyle _style, _head;
 
-        internal static void OnEpisodeReset()
+        static float _spawnPy;   // where this episode started, for the delta caveat
+
+        // from DoReset: sections below the spawn are marked skipped (AgentT -2), so tracking starts where the agent is
+        internal static void OnEpisodeReset(float spawnPy)
         {
-            for (int i = 0; i < _splits.Length; i++) _splits[i].AgentT = -1f;
+            _spawnPy = spawnPy;
             _nextSplit = 0;
+            for (int i = 0; i < _splits.Length; i++)
+            {
+                // the section's top is below the spawn, so it is never climbed
+                if (_splits[i].T <= spawnPy) { _splits[i].AgentT = -2f; _nextSplit = i + 1; }
+                else                          _splits[i].AgentT = -1f;
+            }
         }
 
-        // called each published obs with the live position and time
+        // advance past every section the agent is already above, since narrow boxes can be skipped in one frame
         internal static void Sample(float px, float py, float elapsed)
         {
-            if (_nextSplit >= _splits.Length) return;
-            var s = _splits[_nextSplit];
-            if (px >= s.L && px <= s.R && py >= s.B && py <= s.T)
+            while (_nextSplit < _splits.Length)
             {
-                _splits[_nextSplit].AgentT = elapsed;
-                _nextSplit++;
+                var s = _splits[_nextSplit];
+                bool inBox   = px >= s.L && px <= s.R && py >= s.B && py <= s.T;
+                bool climbedPast = py > s.T;   // already above this section
+                if (inBox || climbedPast)
+                {
+                    _splits[_nextSplit].AgentT = elapsed;
+                    _nextSplit++;
+                    continue;  // several narrow boxes may clear in one jump
+                }
+                break;
             }
         }
 
@@ -75,21 +90,36 @@ namespace GOIRLPlugin
                 $"SPLITS   t={elapsed,6:0.0}s  vs mainmap52", _head);
             y += rowH + 4f;
 
+            // the delta only means something for a run from the bottom, so mid-map spawns show times alone
+            bool fromStart = _splits.Length == 0 || _splits[0].AgentT != -2f;
+
             for (int i = 0; i < _splits.Length; i++)
             {
                 var s = _splits[i];
                 string cell;
-                if (s.AgentT >= 0f)
+                if (s.AgentT == -2f)
+                {
+                    cell = "<color=#555555>— skipped (spawned above)</color>";
+                }
+                else if (s.AgentT >= 0f && fromStart)
                 {
                     float d = s.AgentT - s.ExpertT;
                     string col = d <= 0f ? "#5cff5c" : "#ff6b6b";  // ahead green, behind red
                     cell = $"<color={col}>{(d>=0?"+":"")}{d,5:0.0}s</color>  ({s.AgentT,5:0.0})";
                 }
-                else if (i == _nextSplit)
+                else if (s.AgentT >= 0f)
+                {
+                    cell = $"<color=#9cd0ff>reached {s.AgentT,5:0.0}s</color>";  // no delta (mid-map)
+                }
+                else if (i == _nextSplit && fromStart)
                 {
                     float behind = elapsed - s.ExpertT;
                     string col = behind <= 0f ? "#aaaaaa" : "#ff6b6b";
                     cell = $"<color={col}>-- live ({(behind>=0?"+":"")}{behind,4:0.0}s)</color>";
+                }
+                else if (i == _nextSplit)
+                {
+                    cell = "<color=#aaaaaa>-- live (target)</color>";   // mid-map: no comparable delta
                 }
                 else
                 {

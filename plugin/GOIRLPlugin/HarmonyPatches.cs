@@ -203,12 +203,20 @@ namespace GOIRLPlugin
                 }
             }
 
-            // re-enable the collider only once clear; a still-wedged slope spawn goes back to the env to retry or fall back
-            if (_hammerCollider != null && !_hammerCollider.enabled && !obs.hammer_stuck)
-                _hammerCollider.enabled = true;
-
-            // no obs during settle, and LatestObs keeps DoReset's value, or the trainer can read a bogus pose
+            // no obs during settle, and LatestObs keeps DoReset's value; the collider stays off until settle ends, or the snapping hammer flings
             if (_settleFrames > 0) return;
+
+            // re-enable the collider only when the hammer is clear and at rest; a still-wedged spawn goes back to the env, which retries
+            if (_hammerCollider != null && !_hammerCollider.enabled && !obs.hammer_stuck)
+            {
+                bool atRest = _hammerRb == null
+                    || (_hammerRb.velocity.sqrMagnitude < 0.04f
+                        && _hammerRb.angularVelocity * _hammerRb.angularVelocity < 4f);
+                if (atRest)
+                    _hammerCollider.enabled = true;
+            }
+
+            SplitsHud.Sample(obs.px, obs.py, Time.time - GOIRLPlugin.EpisodeStartTime);
 
             GOIRLPlugin.LatestObs = obs;
             GOIRLPlugin.ObsReady  = true;
@@ -731,6 +739,10 @@ namespace GOIRLPlugin
 
             _settleFrames   = SETTLE_FRAMES;
             _postResetLifts = POST_RESET_LIFTS;
+
+            // reset the splits HUD with the spawn py, so mid-map spawns skip the sections below
+            GOIRLPlugin.EpisodeStartTime = Time.time;
+            SplitsHud.OnEpisodeReset(_resetPY);
 
             GOIRLPlugin.ObsReady    = false;
             GOIRLPlugin.ActionReady = false;
