@@ -200,6 +200,27 @@ def make_env(port):
 FRAME_STACK = _int_env("GOI_FRAME_STACK", 4)
 
 
+def make_sim_env():
+    """GettingOverItEnv on the in-process Box2D SimBackend (sim/backend.py) instead of a game socket, with the same reward, obs and curriculum; used by `train.py --sim` for the lower-mountain run (validated below py=300)"""
+    def _init():
+        from sim.backend import SimBackend
+        return GettingOverItEnv(backend=SimBackend())
+    return _init
+
+
+def build_sim_vec_env(n_envs, vecnorm_path=None):
+    from stable_baselines3.common.vec_env import DummyVecEnv
+    env = DummyVecEnv([make_sim_env() for _ in range(n_envs)])
+    if vecnorm_path and Path(vecnorm_path).exists():
+        vec_env = VecNormalize.load(str(vecnorm_path), env)
+        vec_env.training = True
+        vec_env.norm_reward = False
+        print(f"Loaded VecNormalize stats from {vecnorm_path}")
+        return _stack(vec_env)
+    return _stack(VecNormalize(env, norm_obs=True, norm_reward=False,
+                               clip_obs=10.0, gamma=0.99))
+
+
 def build_vec_env(ports, vecnorm_path=None):
     env = SubprocVecEnv([make_env(p) for p in ports])
     if vecnorm_path:
@@ -420,6 +441,11 @@ def perturb_policy(model, std):
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Train the Getting Over It PPO agent.")
+    parser.add_argument("--sim", action="store_true",
+                        help="Train in the in-process Box2D sim (headless, no "
+                             "game sockets). Lower-mountain validated band.")
+    parser.add_argument("--sim-envs", type=int, default=8,
+                        help="Number of parallel in-process sim envs when --sim.")
     parser.add_argument("--ports", default=",".join(map(str, DEFAULT_PORTS)))
     parser.add_argument("--eval-port", type=int, default=None,
                         help="Dedicated game instance for stage-0 evaluation. Must not "
@@ -455,8 +481,15 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
-    ports = parse_ports(args.ports)
-    vec_env = build_vec_env(ports, args.vecnorm)
+    if args.sim:
+        # headless Box2D sim: n_envs stands in for len(ports) in the callback denominators
+        ports = list(range(args.sim_envs))
+        vec_env = build_sim_vec_env(args.sim_envs, args.vecnorm)
+        print(f"[sim] training in {args.sim_envs} in-process Box2D envs "
+              f"(lower-mountain validated band)")
+    else:
+        ports = parse_ports(args.ports)
+        vec_env = build_vec_env(ports, args.vecnorm)
 
     if args.resume:
         if not args.vecnorm:
@@ -504,6 +537,10 @@ if __name__ == "__main__":
     best_episode_cb = BestEpisodeCallback(args.checkpoint_dir)
 
     cbs = [checkpoint_cb, best_episode_cb, metrics_cb]
+    if args.sim:
+        from sim.progress_plot import SimProgressCallback
+        cbs.append(SimProgressCallback())
+        print("[sim] logging progress to run_logs/sim_progress.csv + .png")
     if args.eval_port:
         cbs.append(StageZeroEval(args.eval_port, every_steps=args.eval_freq))
         print(f"Stage-0 evaluation every {args.eval_freq} steps on port {args.eval_port}")
