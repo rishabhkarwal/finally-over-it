@@ -133,11 +133,50 @@ class SimBackend:
             cursor.linearVelocity = (0, 0)
         w.set_all_motors_off()
 
+    def _place_rig_with_tip(self, target_px: float, target_py: float,
+                            tip_x: float, tip_y: float):
+        """
+        place the pot at (px, py) and the tip at (tip_x, tip_y) with the pole straight between them
+
+        a px/py-only reset can't hold a hammer braced on rock, so hooked rest states above py~300 dropped on arrival
+        """
+        w = self._world
+        bearing_deg = math.degrees(math.atan2(tip_y - target_py, tip_x - target_px))
+        pose = {
+            "Player": (target_px, target_py, bearing_deg),
+            "Tip": (tip_x, tip_y, bearing_deg),
+        }
+        for k, name in enumerate(("Hub", "Slider", "Handle", "PoleMiddle")):
+            t = (k + 1) / 5.0
+            pose[name] = (target_px + (tip_x - target_px) * t,
+                          target_py + (tip_y - target_py) * t, bearing_deg)
+        w.set_rig_state(pose)
+        cursor = w.rig_bodies.get("Cursor")
+        if cursor is not None:
+            # park the cursor on the tip so the servo holds the braced pose
+            cursor.position = (tip_x, tip_y)
+            cursor.linearVelocity = (0, 0)
+        w.set_all_motors_off()
+
     def _do_reset(self, msg: dict) -> dict:
         target_px = float(msg.get("px", -44.292595))
         target_py = float(msg.get("py", -2.4218144))
-        # place px and py only, like the game's DoReset; pybox2d has no direct joint setter, so angle and ext are ignored
-        self._place_rig(target_px, target_py)
+        tip_x = msg.get("tip_x")
+        tip_y = msg.get("tip_y")
+        seed_tip = (tip_x is not None and tip_y is not None
+                    and math.isfinite(float(tip_x)) and math.isfinite(float(tip_y)))
+        # with tip_x and tip_y, seed the braced pose; without them, place px and py only, like the game's DoReset
+        press_dir = None
+        if seed_tip:
+            self._place_rig_with_tip(target_px, target_py,
+                                     float(tip_x), float(tip_y))
+            # press along the pole during settle: it holds py~302 within ~0.6 units against ~3.8 passive (sim/test_hammer_seed.py)
+            ddx, ddy = float(tip_x) - target_px, float(tip_y) - target_py
+            dn = math.hypot(ddx, ddy)
+            if dn > 1e-6:
+                press_dir = (ddx / dn, ddy / dn)
+        else:
+            self._place_rig(target_px, target_py)
 
         # fresh HammerControl each reset, like the game's reset, so stale state doesn't cross teleports
         self._control = control_mod.HammerControl(
@@ -145,11 +184,16 @@ class SimBackend:
             deadzone=self._control.deadzone,
             mouse_sensitivity=self._control.mouse_sensitivity,
             dump_path=self._dump_path)
+        # snap the control's cursor to the parked tip so the servo's first target is the held pose
         self._control.snap_cursor_to_hammer(reset_state=True)
 
-        # SETTLE_FRAMES zero-input settle, as in the plugin
+        # SETTLE_FRAMES settle: zero input for a plain reset, pressing into the brace for a seeded one
+        PRESS_MAG = 3.0
         for _ in range(SETTLE_FRAMES):
-            self._control.tick(0.0, 0.0)
+            if press_dir is not None:
+                self._control.tick(press_dir[0] * PRESS_MAG, press_dir[1] * PRESS_MAG)
+            else:
+                self._control.tick(0.0, 0.0)
             self._world.step()
             self._control.after_step()
             self._game_time += self._world.dt
