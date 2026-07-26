@@ -37,6 +37,7 @@ while true; do
     fi
   fi
 
+  # 6 SubprocVecEnv workers: 12 saturate this box at ~2100 steps/s, but the game stack already loads it, so 6 (~1700 steps/s) leaves it room; use 12 when the game is idle
   python train.py \
     --sim --sim-envs 6 \
     --no-bc \

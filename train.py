@@ -209,8 +209,14 @@ def make_sim_env():
 
 
 def build_sim_vec_env(n_envs, vecnorm_path=None):
+    # SubprocVecEnv so each sim env steps its own Box2D world in parallel; DummyVecEnv ran them in one process at about 400 fps total
+    # make_sim_env's _init imports sim.backend lazily and captures no args, so cloudpickle can ship it and the unpicklable world is built in the child; workers inherit GOI_MAX_CURRICULUM_STAGE and other env vars
     from stable_baselines3.common.vec_env import DummyVecEnv
-    env = DummyVecEnv([make_sim_env() for _ in range(n_envs)])
+    if n_envs == 1:
+        # one env gains nothing from a subprocess and pays a pickle and IPC hop, so keep it in-process
+        env = DummyVecEnv([make_sim_env()])
+    else:
+        env = SubprocVecEnv([make_sim_env() for _ in range(n_envs)])
     if vecnorm_path and Path(vecnorm_path).exists():
         vec_env = VecNormalize.load(str(vecnorm_path), env)
         vec_env.training = True
