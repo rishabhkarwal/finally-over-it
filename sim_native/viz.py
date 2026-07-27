@@ -170,6 +170,9 @@ def main():
     max_h = np.full(args.n, START_PY, np.float64)  # best py this episode
     stall = np.zeros(args.n, np.int32)  # physics steps without progress
     respawned_total = 0
+    # low-pass the camera targets before easing toward them, since respawns make the raw median jump; one filter alone still jerked
+    tgt_x, tgt_y, tgt_scale = START_PX, START_PY, scale
+    _cam_init = False
     live = Live(status_panel(args.n, START_PY, 0.0, 0, scale, 0.0, mode),
                 console=console, refresh_per_second=8, transient=False)
     live.start()
@@ -210,7 +213,7 @@ def main():
             rs = pool.render_state().reshape(args.n, 11)  # refresh after respawn
 
         leader_i = int(np.argmax(rs[:, 1]))
-        # track the median and the 10-90 percentile spread, so one agent far below cannot drag the mean or blow up the zoom
+        # frame on the median and the 10-90 percentile band, so a fallen or respawned agent cannot drag the centre or blow up the zoom
         xs, ys = rs[:, 0], rs[:, 1]
         com_x = float(np.median(xs))
         com_y = float(np.median(ys))
@@ -221,12 +224,29 @@ def main():
         want_scale = min(args.height / (spread_y * 1.7 + 1e-3),
                          args.width / (spread_x * 1.7 + 1e-3))
         want_scale = float(np.clip(want_scale, 3.0, 30.0))
-        # critically damped and gentle so the camera glides; position eases faster than zoom, which is the most distracting to jitter, and scale eases in log space so zoom feels even
-        cx += (com_x - cx) * 0.04
-        cy += (com_y - cy) * 0.04
-        log_s = math.log(scale)
-        log_s += (math.log(want_scale) - log_s) * 0.02
-        scale = math.exp(log_s)
+
+        # frame-rate-independent smoothing, so the glide feels the same at any fps; clamp dt so the first frame does not jump
+        cam_now = _time.time()
+        cam_dt = min(0.1, max(1e-3, cam_now - getattr(main, "_cam_t", cam_now)))
+        main._cam_t = cam_now
+        if not _cam_init:
+            cx, cy, scale = com_x, com_y, want_scale
+            tgt_x, tgt_y, tgt_scale = com_x, com_y, want_scale
+            _cam_init = True
+
+        # low-pass the target first (time constant about 0.5 s) to drop jitter from respawns and leader changes
+        aT = 1.0 - math.exp(-cam_dt / 0.5)
+        tgt_x += (com_x - tgt_x) * aT
+        tgt_y += (com_y - tgt_y) * aT
+        tgt_scale = math.exp(math.log(tgt_scale) +
+                             (math.log(want_scale) - math.log(tgt_scale)) * aT)
+        # then ease the camera towards it; zoom is slower (about 1.2 s) than pan (about 0.7 s) because zoom jitter reads worst
+        aP = 1.0 - math.exp(-cam_dt / 0.7)
+        aZ = 1.0 - math.exp(-cam_dt / 1.2)
+        cx += (tgt_x - cx) * aP
+        cy += (tgt_y - cy) * aP
+        scale = math.exp(math.log(scale) +
+                         (math.log(tgt_scale) - math.log(scale)) * aZ)
 
         begin_drawing()
         clear_background(BG)
