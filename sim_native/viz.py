@@ -105,6 +105,17 @@ def main():
                 vecnorm = pickle.load(f)
         print(f"[viz] loaded policy {args.model}")
 
+    # lead by arc fraction along the reward's reference path, not by py, since the route goes sideways and back
+    from reference_path import load_reference_path
+    try:
+        REF = load_reference_path()
+    except Exception as e:
+        print(f"[viz] reference path unavailable ({e}); leader = height")
+        REF = None
+
+    def route_frac(px, py):
+        return REF.arc_fraction(px, py) if REF is not None else py
+
     terrain = load_terrain(SPEC)
     # flatten all segments into endpoint arrays so numpy transforms 4400+ of them per frame; a Python loop dragged fps down
     seg_a, seg_b = [], []
@@ -123,14 +134,15 @@ def main():
     from rich.text import Text
     console = Console()
 
-    def status_panel(n, leader_py, spread_y, grounded, sc, fps, mode, respawns=0):
+    def status_panel(n, leader_py, spread_y, grounded, sc, fps, mode, respawns=0,
+                     lfrac=0.0):
         t = Table.grid(padding=(0, 2))
         t.add_column(justify="right", style="dim")
         t.add_column(style="bold")
         t.add_row("agents", str(n))
         t.add_row("mode", mode)
-        t.add_row("leader height", f"[green]{leader_py - START_PY:+.1f}[/] u")
-        t.add_row("leader py", f"{leader_py:.1f}")
+        t.add_row("leader route", f"[green]{lfrac * 100:.1f}%[/] of run")
+        t.add_row("leader height", f"{leader_py - START_PY:+.1f} u")
         t.add_row("vertical spread", f"{spread_y:.1f} u")
         t.add_row("grounded", f"{grounded}/{n}")
         t.add_row("respawns", str(respawns))
@@ -237,17 +249,19 @@ def main():
         if len(dead):
             rs = pool.render_state().reshape(args.n, 11)  # refresh after respawn
 
-        # keep the current leader unless another agent is higher by a clear margin, so the highlight does not flicker between near-equal agents; reset when the leader respawns and drops back near spawn
-        top_i = int(np.argmax(rs[:, 1]))
+        # leader is the agent furthest along the route (arc fraction of the mainmap52 reference), as the reward measures it, not the highest; it only changes when another agent leads by a clear margin, so the highlight does not flicker, and resets when the leader respawns
+        fracs = np.array([route_frac(float(rs[k, 0]), float(rs[k, 1]))
+                          for k in range(args.n)])
+        top_i = int(np.argmax(fracs))
         if not hasattr(main, "_leader"):
             main._leader = top_i
         cur = main._leader
-        cur_py = float(rs[cur, 1])
-        top_py = float(rs[top_i, 1])
-        LEAD_MARGIN = 1.5  # world units another agent must exceed to steal it
-        if cur in dead or top_py > cur_py + LEAD_MARGIN:
+        # route fraction spans [0, 1], so 0.01 is about 1% of the whole run
+        LEAD_MARGIN = 0.01 if REF is not None else 1.5
+        if cur in dead or fracs[top_i] > fracs[cur] + LEAD_MARGIN:
             main._leader = top_i
         leader_i = main._leader
+        leader_frac = float(fracs[leader_i])
         # frame on the median and the 10-90 percentile band, so a fallen or respawned agent cannot drag the centre or blow up the zoom
         xs, ys = rs[:, 0], rs[:, 1]
         com_x = float(np.median(xs))
@@ -363,7 +377,9 @@ def main():
         # minimal on-window HUD, since the terminal panel carries the detail
         draw_rectangle(0, 0, 300, 52, Color(0, 0, 0, 140))
         draw_text(f"agents: {args.n}".encode(), 12, 10, 18, Color(220, 220, 220, 255))
-        draw_text(f"leader +{rs[leader_i,1]-START_PY:.1f}u".encode(), 12, 30, 18, LEADER)
+        _lt = (f"leader route {leader_frac*100:.1f}%" if REF is not None
+               else f"leader +{rs[leader_i,1]-START_PY:.1f}u")
+        draw_text(_lt.encode(), 12, 30, 18, LEADER)
         end_drawing()
         frame += 1
 
@@ -375,7 +391,8 @@ def main():
         _t0 = now
         grounded = int(np.sum(rs[:, 10] > 0.5))
         live.update(status_panel(args.n, float(rs[leader_i, 1]), spread_y - 10.0,
-                                 grounded, scale, _fps, mode, respawned_total))
+                                 grounded, scale, _fps, mode, respawned_total,
+                                 leader_frac))
 
     live.stop()
     close_window()
