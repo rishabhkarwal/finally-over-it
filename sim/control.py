@@ -269,6 +269,14 @@ class HammerControl:
 
         st.old_angle = num4
 
+        _tr = getattr(self, "_trace_fh", None)
+        if _tr is not None:
+            _tr.write("%d %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n" % (
+                self._trace_t, mag, v5_mag, vector7_mag, dist, lhs_mag, current_deg,
+                num, num2, num4,
+                hinge_motor_speed_deg * DEG2RAD, slider_motor_speed))
+            self._trace_t += 1
+
     def after_step(self):
         """call after world.step(); stash the slider reaction torque so the next tick reads it as previous-step data, like Unity"""
         sj = self.world.joints_by_role["sj"]

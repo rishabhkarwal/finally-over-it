@@ -13,8 +13,12 @@ struct GOIWorld {
     std::vector<b2Body*> bodies;   // index-aligned with spec "bodies"
     b2RevoluteJoint* hj = nullptr;  // hinge Hub<->Slider, the wrist motor
     b2PrismaticJoint* sj = nullptr;  // slider Slider<->Handle, the telescoping pole
-    int pot_index = -1;  // pot body index
-    int cursor_index = -1;         // kinematic cursor body index
+
+    // rig bodies the control law reads by name, from spec "rig_roles"
+    b2Body* pot = nullptr;  // Player, the pot (PlayerControl.transform)
+    b2Body* hub = nullptr;  // Hub, owns hj and is the bearing reference
+    b2Body* tip = nullptr;  // Tip, the hammer head
+    b2Body* cursor = nullptr;  // Cursor, kinematic MovePosition target
 
     float dt = 1.0f / 120.0f;
     int velIters = 300, posIters = 30;

@@ -141,6 +141,14 @@ def main():
         ordered_bodies.append(b)
         seen.append(b)
 
+    # canonical rig name to body index, so the C++ control port reads the same bodies as w.rig_bodies without guessing names
+    rig_roles = {}
+    for name, b in w.rig_bodies.items():
+        for i, wb in enumerate(ordered_bodies):
+            if wb == b:
+                rig_roles[name] = i
+                break
+
     joints = []
     roles = {}
     for nm, j in w.joints.items():
@@ -151,11 +159,27 @@ def main():
                 roles[role] = nm
                 break
 
+    # curve tables and control params from world_dump.json, so the native core needs no Python at step time
+    control = {}
+    try:
+        dump = json.load(open(os.path.join(os.path.dirname(__file__), "..", "sim", "world_dump.json")))
+        pc = dump["playerControl"]
+        control["curves"] = {n: list(pc["curves"][n]["samples"])
+                             for n in ("mouseCurve", "trackpadCurve", "stickCurve")}
+        pf = pc.get("primitiveFields", {})
+        control["deadzone"] = float(pf.get("deadzone", 0.02))
+        control["mouseSensitivity"] = float(pf.get("mouseSensitivity", 2.4))
+        control["trackpad"] = bool(pf.get("trackpad", True))
+    except Exception as e:
+        print(f"WARN: could not embed control curves/params: {e}")
+
     spec = {
         "globals": globs,
+        "control": control,
         "bodies": bodies,
         "joints": joints,
         "roles": roles,
+        "rig_roles": rig_roles,
         "iid_to_index": iid_to_index,
     }
     with open(OUT, "w") as f:

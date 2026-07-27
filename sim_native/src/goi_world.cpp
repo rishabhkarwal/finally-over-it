@@ -138,7 +138,12 @@ GOIWorld::GOIWorld(const std::string& spec_path) {
         }
     }
 
-    // pot and cursor can't be found reliably by instanceId or kind; the diff harness uses indices anyway
+    // rig bodies by canonical name from spec "rig_roles", the same ones the oracle's control law reads
+    const auto& rr = spec["rig_roles"];
+    if (rr.contains("Player")) pot = bodies[(int)rr["Player"]];
+    if (rr.contains("Hub"))    hub = bodies[(int)rr["Hub"]];
+    if (rr.contains("Tip"))    tip = bodies[(int)rr["Tip"]];
+    if (rr.contains("Cursor")) cursor = bodies[(int)rr["Cursor"]];
 }
 
 GOIWorld::~GOIWorld() { delete world; }
