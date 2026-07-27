@@ -31,3 +31,5 @@ plots/
 *.pth
 *.npz
 play_log.csv
+sim_native/box2d_src/
+sim_native/build/

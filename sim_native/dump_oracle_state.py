@@ -38,9 +38,13 @@ def fixture_record(fx):
         rec["center"] = [sh.pos.x, sh.pos.y] if hasattr(sh, "pos") else [0.0, 0.0]
     else:  # polygon, edge or chain: vertices
         rec["radius"] = getattr(sh, "radius", 0.0)
-        rec["vertices"] = [[v[0], v[1]] for v in sh.vertices]
-        # mark closed loops, as world.py uses CreateLoopFixture
-        rec["is_loop"] = int(sh.type) == 3
+        verts = [[v[0], v[1]] for v in sh.vertices]
+        is_loop = int(sh.type) == 3
+        # pybox2d's b2Loop repeats vertex[0] at the end, but b2ChainShape::CreateLoop closes the ring itself, so store the open ring or it asserts on a zero-length edge
+        if is_loop and len(verts) >= 2 and verts[0] == verts[-1]:
+            verts = verts[:-1]
+        rec["vertices"] = verts
+        rec["is_loop"] = is_loop
     return rec
 
 
