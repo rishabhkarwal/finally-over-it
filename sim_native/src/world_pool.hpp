@@ -111,6 +111,23 @@ public:
         pool_->parallel_for(n_, [&](int i) { ctls_[i]->snap_cursor_to_hammer(false); });
     }
 
+    // reset only world i with the full cadence, for per-env auto-reset
+    void reset_place_one(int i, float px, float py) {
+        place(i, px, py);
+        ctls_[i]->snap_cursor_to_hammer(true);
+        for (int t = 0; t < 30; ++t) {
+            ctls_[i]->tick(0.0, 0.0);
+            worlds_[i]->step();
+            ctls_[i]->after_step();
+        }
+        ctls_[i]->snap_cursor_to_hammer(false);
+        for (int t = 0; t < 30; ++t) {  // outer settle to the first-obs state
+            ctls_[i]->tick(0.0, 0.0);
+            worlds_[i]->step();
+            ctls_[i]->after_step();
+        }
+    }
+
     int n() const { return n_; }
     int obs_dim() const { return OBS_PHYS; }
     GOIWorld& world(int i) { return *worlds_[i]; }

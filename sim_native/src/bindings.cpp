@@ -48,6 +48,13 @@ PYBIND11_MODULE(goi_native, m) {
             { py::gil_scoped_release rel; self.reset_place(px.data(), py_.data()); }
         }, py::arg("px"), py::arg("py"))
 
+        // reset_place_one(i, px, py): reset only world i, for independent auto-reset
+        .def("reset_place_one", [](WorldPool& self, int i, float px, float py) {
+            if (i < 0 || i >= self.n()) throw std::runtime_error("world index out of range");
+            py::gil_scoped_release rel;
+            self.reset_place_one(i, px, py);
+        }, py::arg("i"), py::arg("px"), py::arg("py"))
+
         // calibrate(game_angle_deg, game_ext): set the reporting offsets once
         .def("calibrate", &WorldPool::calibrate,
              py::arg("game_angle_deg"), py::arg("game_ext"));

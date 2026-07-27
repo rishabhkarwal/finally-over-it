@@ -1,0 +1,226 @@
+"""
+SB3 VecEnv backed by one in-process goi_native.WorldPool, replacing SubprocVecEnv: N worlds step in one call without the GIL
+
+each sub-env is a GettingOverItEnv used only for its per-env logic (_obs, _goal_vector, _reward, truncation, curriculum)
+the `raw` dict is rebuilt from the pool's 85-dim physics vector, so every reward and obs path runs unchanged
+reset places px and py only
+"""
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+
+import goi_native  # noqa: E402
+from stable_baselines3.common.vec_env import VecEnv  # noqa: E402
+import environment as E  # noqa: E402
+
+SPEC = os.path.join(HERE, "world_spec.json")
+# canonical calibration constants from backend.py
+CANON_ANGLE_DEG = -1109.8397
+CANON_EXT = -0.7706918
+# stage-0 start spawn, CURRICULUM_SPAWNS[0]
+START_PY, START_PX = E.CURRICULUM_SPAWNS[0][:2]
+
+RAD2DEG = 180.0 / np.pi
+
+
+def _raw_from_obs(o):
+    """rebuild environment.py's `raw` dict from one world's 85-dim pool obs; indices follow sensors.hpp fill_obs"""
+    ang_deg = float(np.degrees(np.arctan2(o[4], o[5])))
+    return {
+        "px": float(o[0]), "py": float(o[1]),
+        "vx": float(o[2]), "vy": float(o[3]),
+        "hammer_angle": ang_deg,
+        "hammer_angvel": float(o[6]),
+        "hammer_ext": float(o[7]),
+        "hammer_ext_vel": float(o[8]),
+        "tip_x": float(o[9]), "tip_y": float(o[10]),
+        "hammer_touching": bool(o[11] > 0.5),
+        "pot_grounded": bool(o[12] > 0.5),
+        "hammer_stuck": False,  # always False on this build
+        "terrain": list(map(float, o[13:45])),
+        "terrain_normal": list(map(float, o[45:77])),
+        "tip_rays": list(map(float, o[77:85])),
+        "done": False,  # the OpenGift trigger isn't modelled
+        "game_time": 0.0,  # filled by the vec env's per-world clock
+    }
+
+
+class NativeVecEnv(VecEnv):
+    def __init__(self, n_envs, threads=-1):
+        self.pool = goi_native.WorldPool(SPEC, n_envs, threads)
+        # per-env logic holders with no socket; their _send and _recv are never called
+        self.envs = [E.GettingOverItEnv(backend=_InertBackend()) for _ in range(n_envs)]
+        e0 = self.envs[0]
+        super().__init__(n_envs, e0.observation_space, e0.action_space)
+        self._game_time = np.zeros(n_envs, np.float64)
+        self._actions = np.zeros((n_envs, 2), np.float32)
+        self._calibrated = False
+
+    def _obs_batch(self, pool_obs):
+        """pool_obs[N, 85] to (obs[N, 89] through each env's _obs, raws)"""
+        out = np.empty((self.num_envs, self.envs[0].observation_space.shape[0]),
+                       dtype=np.float32)
+        raws = []
+        for i, env in enumerate(self.envs):
+            raw = _raw_from_obs(pool_obs[i])
+            raw["game_time"] = float(self._game_time[i])
+            out[i] = env._obs(raw)
+            raws.append(raw)
+        return out, raws
+
+    def _reset_world(self, i):
+        """stage-0 reset bookkeeping for env i, as at the end of GOIEnv.reset"""
+        env = self.envs[i]
+        env._curriculum_stage = getattr(env, "_curriculum_stage", 0)
+
+    def reset(self):
+        n = self.num_envs
+        px = np.full(n, START_PX, np.float32)
+        py = np.full(n, START_PY, np.float32)
+        self.pool.reset_place(px, py)
+        # outer 30-tick zero-input settle, as SimBackend does before the first obs
+        z = np.zeros((n, 2), np.float32)
+        for _ in range(30):
+            self.pool.step(z)
+        if not self._calibrated:
+            self.pool.calibrate(CANON_ANGLE_DEG, CANON_EXT)
+            self._calibrated = True
+        self._game_time[:] = 0.0
+        pool_obs = self.pool.observe()
+        obs, raws = self._obs_batch(pool_obs)
+        # start each env's episode from its first raw
+        for i, env in enumerate(self.envs):
+            _init_episode_state(env, raws[i])
+        return obs
+
+    def step_async(self, actions):
+        self._actions = np.asarray(actions, dtype=np.float32).reshape(self.num_envs, 2)
+
+    def step_wait(self):
+        n = self.num_envs
+        # action smoothing and mouse mapping per env, as environment.step
+        mouse = np.empty((n, 2), np.float32)
+        for i, env in enumerate(self.envs):
+            env._smooth_action = (E.ACTION_SMOOTHING * self._actions[i]
+                                  + (1.0 - E.ACTION_SMOOTHING) * env._smooth_action)
+            mouse[i] = env._smooth_action * E.ACTION_DELTA_SCALE
+
+        rewards = np.zeros(n, np.float32)
+        dones = np.zeros(n, bool)
+        infos = [{} for _ in range(n)]
+        pool_obs = None
+        for _rep in range(E.ACTION_REPEAT):
+            pool_obs = self.pool.step(mouse)
+            self._game_time += self.envs[0]._world_dt if hasattr(self.envs[0], "_world_dt") else (1.0 / 120.0)
+            _, raws = self._obs_batch(pool_obs)
+            for i, env in enumerate(self.envs):
+                r = env._reward(raws[i])
+                r -= E.ACTION_COST * float(np.mean(env._smooth_action ** 2))
+                rewards[i] += r
+                term, trunc = _episode_end(env, raws[i], self._game_time[i])
+                if term or trunc:
+                    dones[i] = True
+            if dones.any():
+                break
+
+        obs, raws = self._obs_batch(pool_obs)
+        # auto-reset done envs to the start, as the VecEnv contract needs
+        reset_idx = np.nonzero(dones)[0]
+        if len(reset_idx):
+            for i in reset_idx:
+                infos[i]["terminal_observation"] = obs[i].copy()
+                infos[i].update(_episode_info(self.envs[i], raws[i]))
+            self._reset_dones(reset_idx)
+            pool_obs = self.pool.observe()
+            obs2, raws2 = self._obs_batch(pool_obs)
+            for i in reset_idx:
+                obs[i] = obs2[i]
+        return obs, rewards, dones, infos
+
+    def _reset_dones(self, idx):
+        for i in idx:
+            self.pool.reset_place_one(int(i), float(START_PX), float(START_PY))
+            self._game_time[i] = 0.0
+        pool_obs = self.pool.observe()
+        for i in idx:
+            _init_episode_state(self.envs[i], _raw_from_obs(pool_obs[i]))
+
+    def close(self):
+        pass
+
+    def env_is_wrapped(self, wrapper_class, indices=None):
+        return [False] * self.num_envs
+
+    def get_attr(self, attr_name, indices=None):
+        idx = range(self.num_envs) if indices is None else indices
+        return [getattr(self.envs[i], attr_name) for i in idx]
+
+    def set_attr(self, attr_name, value, indices=None):
+        idx = range(self.num_envs) if indices is None else indices
+        for i in idx:
+            setattr(self.envs[i], attr_name, value)
+
+    def env_method(self, method_name, *args, indices=None, **kwargs):
+        idx = range(self.num_envs) if indices is None else indices
+        return [getattr(self.envs[i], method_name)(*args, **kwargs) for i in idx]
+
+    def seed(self, seed=None):
+        return [None] * self.num_envs
+
+
+class _InertBackend:
+    """placeholder so GettingOverItEnv.__init__ takes the backend path; physics goes through the pool"""
+    def send(self, msg):
+        raise RuntimeError("NativeVecEnv drives physics via the pool, not send()")
+
+    def recv(self):
+        raise RuntimeError("NativeVecEnv drives physics via the pool, not recv()")
+
+
+def _init_episode_state(env, raw):
+    """set the per-episode state GOIEnv.reset sets, without a socket"""
+    spawn_py = raw.get("py", START_PY)
+    env._spawn_py = spawn_py
+    env._max_height = spawn_py
+    env._max_px = raw.get("px", START_PX)
+    env._prev_progress = raw.get("py", 0.0) + raw.get("px", 0.0) * E.PX_WEIGHT
+    env._max_progress = env._prev_progress
+    env._episode_start = raw.get("game_time", 0.0)
+    env._stall_steps = 0
+    env._worst_backtrack = 0.0
+    env._landmarks_reached = set()
+    env._seeded_landmarks = 0
+    env._smooth_action = np.zeros(2, np.float32)
+    rp = env._route_potential(raw.get("px", 0.0), raw.get("py", 0.0)) \
+        if hasattr(env, "_route_potential") else 0.0
+    env._prev_route_potential = rp
+    env._max_route_potential = rp
+    env._episode_stage = 0
+    env._pace_t0 = 0.0
+
+
+def _episode_end(env, raw, game_time):
+    elapsed = game_time - env._episode_start
+    climbed = max(0.0, env._max_height - env._spawn_py)
+    timeout = E.EPISODE_BASE_S + climbed * E.EPISODE_PER_UNIT
+    stall_cap = E.STALL_BASE + int(climbed * E.STALL_PER_UNIT)
+    terminated = bool(raw.get("done", False))
+    truncated = (elapsed > timeout or env._stall_steps > stall_cap
+                 or raw.get("py", 0.0) < env._spawn_py - E.FALL_TRUNCATE_MARGIN)
+    return terminated, truncated
+
+
+def _episode_info(env, raw):
+    return {
+        "height": raw.get("py", 0),
+        "max_height": env._max_height,
+        "height_gained": env._max_height - env._spawn_py,
+        "landmark_count": len(env._landmarks_reached),
+        "curriculum_stage": env._episode_stage,
+    }
