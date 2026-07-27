@@ -70,6 +70,10 @@ def main():
     ap.add_argument("--explore", type=float, default=0.35,
                     help="Per-agent action-noise std so the swarm fans out into "
                          "visibly distinct climbs (0 = all agents identical).")
+    ap.add_argument("--speed", type=float, default=1.0,
+                    help="Physics speed multiplier (like the TAS tool's timeScale): "
+                         "0.25 = quarter-speed slow-mo, 1 = normal, 4 = fast. "
+                         "Press [ and ] in the window to slow/speed live.")
     args = ap.parse_args()
 
     from pyray import (init_window, close_window, window_should_close,
@@ -201,6 +205,10 @@ def main():
     rng = np.random.default_rng(0)
     smooth = np.zeros((args.n, 2), np.float32)
     frame = 0
+    # physics speed: 1 runs ACTION_REPEAT (3) steps a frame; a fractional accumulator allows slow motion below 1
+    speed = max(0.05, float(args.speed))
+    step_budget = 0.0
+    from pyray import is_key_pressed, KeyboardKey
     # respawn fallen or stalled agents like the vec env: fell is py < spawn - 3, stalled is ~500 steps with no new max height
     FALL_MARGIN = 3.0
     STALL_STEPS = 500
@@ -214,6 +222,13 @@ def main():
                 console=console, refresh_per_second=8, transient=False)
     live.start()
     while not window_should_close():
+        # live speed: [ halves, ] doubles, \ resets to 1
+        if is_key_pressed(KeyboardKey.KEY_LEFT_BRACKET):
+            speed = max(0.05, speed * 0.5)
+        if is_key_pressed(KeyboardKey.KEY_RIGHT_BRACKET):
+            speed = min(16.0, speed * 2.0)
+        if is_key_pressed(KeyboardKey.KEY_BACKSLASH):
+            speed = 1.0
         # actions
         if policy is not None:
             obs = _assemble_obs(pool, vecnorm)
@@ -225,7 +240,11 @@ def main():
             act = np.random.uniform(-1, 1, (args.n, 2)).astype(np.float32)
         smooth = 0.5 * act + 0.5 * smooth
         mouse = (smooth * 30.0).astype(np.float32)
-        for _ in range(3):  # ACTION_REPEAT
+        # fractional steps: speed 1 gives 3 a frame, 0.25 one every ~1.3 frames, 4 gives 12
+        step_budget += speed * 3.0
+        nsteps = int(step_budget)
+        step_budget -= nsteps
+        for _ in range(nsteps):
             pool.step(mouse)
 
         # cols: 0 potx 1 poty 2 potang 3 tipx 4 tipy 5 handx 6 handy
@@ -380,6 +399,8 @@ def main():
         _lt = (f"leader route {leader_frac*100:.1f}%" if REF is not None
                else f"leader +{rs[leader_i,1]-START_PY:.1f}u")
         draw_text(_lt.encode(), 12, 30, 18, LEADER)
+        draw_text(f"speed x{speed:.2f}  ([ ] to change)".encode(), 310, 10, 16,
+                  Color(160, 160, 160, 255))
         end_drawing()
         frame += 1
 
