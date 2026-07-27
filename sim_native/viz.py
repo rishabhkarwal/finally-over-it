@@ -73,7 +73,9 @@ def main():
     from pyray import (init_window, close_window, window_should_close,
                        begin_drawing, end_drawing, clear_background, draw_line,
                        draw_line_ex, draw_circle, draw_circle_lines, draw_text,
-                       draw_rectangle, draw_poly, Color, Vector2)
+                       draw_rectangle, draw_poly, draw_line_strip,
+                       draw_triangle_fan, Color, Vector2)
+    import goi_art as ART
 
     gnv = _load_viz_module()
     pool = gnv.WorldPool(SPEC, args.n, -1)
@@ -156,6 +158,27 @@ def main():
     # leader: warm yellow accent
     LEADER = Color(255, 209, 102, 255)
     LEADER_SHAFT = Color(230, 190, 120, 235)
+    # fills for the leader's pot and hammer, from the game art
+    POT_FILL = Color(196, 158, 60, 235)  # gold cauldron
+    POT_EDGE = Color(240, 210, 120, 255)
+    WOOD = Color(214, 150, 70, 245)         # orange wooden shaft
+    GRIP = Color(206, 200, 150, 245)  # lighter grip
+    STEEL = Color(200, 202, 205, 245)       # steel head
+    STEEL_EDGE = Color(150, 152, 158, 255)
+
+    # build local silhouettes once, preferring the traced hammer in hammer_outline.json over the parametric one
+    POT_LOCAL = ART.pot_outline()
+    _traced = ART.hammer_traced_outline()
+    if _traced is not None:
+        HAM_OUTLINE, HAM_SPLIT = _traced
+        print(f"[viz] using traced hammer ({len(HAM_OUTLINE)} pts, "
+              f"head_split={HAM_SPLIT:.2f})")
+    else:
+        HAM_OUTLINE, HAM_SPLIT = None, None
+        HAM_SHAFT = ART.hammer_shaft_quad()
+        HAM_GRIP = ART.hammer_grip_quad()
+        HAM_HEAD = ART.hammer_head_outline()
+        HAM_EYE = ART.hammer_eye()
 
     def w2s(wx, wy):
         return (int(args.width / 2 + (wx - cx) * scale),
@@ -262,38 +285,69 @@ def main():
         axi, ayi, bxi, byi = ax[on], ay[on], bx[on], by[on]
         for j in range(len(axi)):
             draw_line(int(axi[j]), int(ayi[j]), int(bxi[j]), int(byi[j]), TERR)
-        # draw the swarm as faint hollow shapes and the leader last as one crisp accented figure, with no fills or glows
-        pot_r = max(3.0, 0.55 * scale)  # pot radius (about 1.1 world units)
-        head_r = max(2.0, 0.28 * scale)     # hammer-head radius
-        thin = max(1.0, 0.05 * scale)       # swarm stroke
-        bold = max(1.5, 0.09 * scale)       # leader stroke
+        # draw the real pot and hammer silhouettes from goi_art on each agent's bodies: thin outlines for the swarm, a filled and coloured figure for the leader on top
+        thin = max(1.0, 0.05 * scale)
+        bold = max(1.5, 0.09 * scale)
+        pot_r = 0.62 * scale  # world pot radius to screen px
 
-        def draw_agent(i, pot_col, shaft_col, w, head_fill):
-            potx, poty = w2s(rs[i, 0], rs[i, 1])
-            handx, handy = w2s(rs[i, 5], rs[i, 6])
-            midx, midy = w2s(rs[i, 7], rs[i, 8])
-            tipx, tipy = w2s(rs[i, 3], rs[i, 4])
-            # hammer shaft from handle through mid to tip, one thin stroke
-            draw_line_ex(Vector2(handx, handy), Vector2(midx, midy), w, shaft_col)
-            draw_line_ex(Vector2(midx, midy), Vector2(tipx, tipy), w, shaft_col)
-            # hammer head as a small ring, filled only for the leader
-            if head_fill is not None:
-                draw_circle(tipx, tipy, head_r, head_fill)
-            draw_circle_lines(tipx, tipy, head_r, pot_col)
-            # pot as a ring with a short tick to show its angle
-            draw_circle_lines(potx, poty, pot_r, pot_col)
+        def _screen(poly_world):
+            """world [K, 2] to a list of screen-space Vector2"""
+            sx = (hw + (poly_world[:, 0] - cx) * scale)
+            sy = (hh - (poly_world[:, 1] - cy) * scale)
+            return [Vector2(float(x), float(y)) for x, y in zip(sx, sy)]
+
+        def _strip(vs, col):
+            draw_line_strip(vs + [vs[0]], len(vs) + 1, col)
+
+        def draw_agent(i, filled):
+            potx, poty = float(rs[i, 0]), float(rs[i, 1])
             ang = float(rs[i, 2])
-            ox = int(potx + math.cos(ang) * pot_r)
-            oy = int(poty - math.sin(ang) * pot_r)
-            draw_line_ex(Vector2(potx, poty), Vector2(ox, oy), w, pot_col)
+            hx, hy = float(rs[i, 5]), float(rs[i, 6])   # handle
+            tx, ty = float(rs[i, 3]), float(rs[i, 4])   # tip
+
+            pot_w = ART.place_pot(POT_LOCAL, potx, poty, ang, 0.62)
+            pv = _screen(pot_w)
+
+            if HAM_OUTLINE is not None:
+                ham_w = ART.place_hammer(HAM_OUTLINE, hx, hy, tx, ty)
+                hv = _screen(ham_w)
+                if filled:
+                    # fill the whole hammer as wood and the tip fraction (x >= split) as steel, then draw the exact outline on top; the head loop is the outline points past the split, in order
+                    draw_triangle_fan(hv, len(hv), WOOD)
+                    head_idx = np.nonzero(HAM_OUTLINE[:, 0] >= HAM_SPLIT)[0]
+                    if len(head_idx) >= 3:
+                        steel_w = ART.place_hammer(HAM_OUTLINE[head_idx.min():
+                                                               head_idx.max() + 1],
+                                                   hx, hy, tx, ty)
+                        if len(steel_w) >= 3:
+                            draw_triangle_fan(_screen(steel_w), len(steel_w), STEEL)
+                    _strip(hv, STEEL_EDGE)
+                    draw_triangle_fan(pv, len(pv), POT_FILL)
+                    _strip(pv, POT_EDGE)
+                else:
+                    _strip(hv, SWARM_SHAFT)
+                    _strip(pv, SWARM)
+                return
+
+            # fallback when the silhouettes are missing
+            sv = _screen(ART.place_hammer(HAM_SHAFT, hx, hy, tx, ty))
+            gv = _screen(ART.place_hammer(HAM_GRIP, hx, hy, tx, ty))
+            hv = _screen(ART.place_hammer(HAM_HEAD, hx, hy, tx, ty))
+            if filled:
+                draw_triangle_fan(sv, len(sv), WOOD)
+                draw_triangle_fan(gv, len(gv), GRIP)
+                draw_triangle_fan(hv, len(hv), STEEL)
+                _strip(hv, STEEL_EDGE)
+                draw_triangle_fan(pv, len(pv), POT_FILL)
+                _strip(pv, POT_EDGE)
+            else:
+                _strip(sv, SWARM_SHAFT); _strip(hv, SWARM_SHAFT); _strip(pv, SWARM)
 
         for i in range(args.n):
             if i == leader_i:
                 continue
-            draw_agent(i, SWARM, SWARM_SHAFT, thin, None)
-        # leader last so it sits on top
-        draw_agent(leader_i, LEADER, LEADER_SHAFT, bold,
-                   Color(255, 209, 102, 40))
+            draw_agent(i, filled=False)
+        draw_agent(leader_i, filled=True)
         # minimal on-window HUD, since the terminal panel carries the detail
         draw_rectangle(0, 0, 300, 52, Color(0, 0, 0, 140))
         draw_text(f"agents: {args.n}".encode(), 12, 10, 18, Color(220, 220, 220, 255))
