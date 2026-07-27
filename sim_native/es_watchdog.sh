@@ -21,9 +21,10 @@ launch() {
   else
     echo "[es-watchdog $(date)] no checkpoint; fresh init" >> "$LOGDIR/es_watchdog.log"
   fi
+  # shorter rollouts and a smaller pop give ~1.5 min per generation at ~1385 steps/s, so a learning curve shows by morning; raise both on a GPU box
   GOI_MAX_CURRICULUM_STAGE=0 nohup "$PY" sim_native/es_train.py \
-    --n-envs 32 --pop 40 --sigma 0.02 --lr 0.01 \
-    --rollout-steps 512 --generations 100000 \
+    --n-envs 32 --pop 24 --sigma 0.02 --lr 0.02 \
+    --rollout-steps 200 --generations 100000 \
     --save-dir "$SAVE_DIR" "${seed[@]}" > "$log" 2>&1 &
   echo "[es-watchdog $(date)] launched pid $! -> $log" >> "$LOGDIR/es_watchdog.log"
 }

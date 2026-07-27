@@ -60,7 +60,9 @@ def load_terrain(spec_path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=32)
+    ap.add_argument("--n", type=int, default=96,
+                    help="agents to display (viewer-only; NOT a training/algo "
+                         "limit — bounded only by render fps + legibility)")
     ap.add_argument("--model", default=None, help="PPO .zip checkpoint (optional)")
     ap.add_argument("--vecnorm", default=None, help="VecNormalize .pkl (optional)")
     ap.add_argument("--width", type=int, default=1280)
@@ -235,7 +237,17 @@ def main():
         if len(dead):
             rs = pool.render_state().reshape(args.n, 11)  # refresh after respawn
 
-        leader_i = int(np.argmax(rs[:, 1]))
+        # keep the current leader unless another agent is higher by a clear margin, so the highlight does not flicker between near-equal agents; reset when the leader respawns and drops back near spawn
+        top_i = int(np.argmax(rs[:, 1]))
+        if not hasattr(main, "_leader"):
+            main._leader = top_i
+        cur = main._leader
+        cur_py = float(rs[cur, 1])
+        top_py = float(rs[top_i, 1])
+        LEAD_MARGIN = 1.5  # world units another agent must exceed to steal it
+        if cur in dead or top_py > cur_py + LEAD_MARGIN:
+            main._leader = top_i
+        leader_i = main._leader
         # frame on the median and the 10-90 percentile band, so a fallen or respawned agent cannot drag the centre or blow up the zoom
         xs, ys = rs[:, 0], rs[:, 1]
         com_x = float(np.median(xs))
