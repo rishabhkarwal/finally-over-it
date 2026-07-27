@@ -119,7 +119,7 @@ def main():
     from rich.text import Text
     console = Console()
 
-    def status_panel(n, leader_py, spread_y, grounded, sc, fps, mode):
+    def status_panel(n, leader_py, spread_y, grounded, sc, fps, mode, respawns=0):
         t = Table.grid(padding=(0, 2))
         t.add_column(justify="right", style="dim")
         t.add_column(style="bold")
@@ -129,6 +129,7 @@ def main():
         t.add_row("leader py", f"{leader_py:.1f}")
         t.add_row("vertical spread", f"{spread_y:.1f} u")
         t.add_row("grounded", f"{grounded}/{n}")
+        t.add_row("respawns", str(respawns))
         t.add_row("zoom", f"{sc:.1f} px/u")
         t.add_row("fps", f"{fps:.0f}")
         return Panel(t, title="[bold cyan]GOI native pool[/]",
@@ -145,17 +146,15 @@ def main():
     # eased camera state in world units: centre and pixels per unit
     cx, cy = START_PX, START_PY
     scale = 12.0
-    BG = Color(18, 20, 28, 255)
-    TERR = Color(70, 78, 96, 255)
-    # pot in terracotta, close to the game's pink pot
-    POT_BODY = Color(196, 118, 92, 235)
-    POT_RIM = Color(232, 168, 140, 255)
-    # hammer with a dark wooden shaft and a steel head
-    SHAFT = Color(120, 92, 60, 235)
-    HEAD = Color(210, 214, 224, 255)
-    HEAD_EDGE = Color(150, 156, 170, 255)
-    GROUND_GLOW = Color(90, 200, 120, 90)
-    LEADER = Color(120, 255, 140, 255)
+    # line-art palette: near-black canvas, thin grey strokes and one warm accent for the leader
+    BG = Color(12, 13, 17, 255)
+    TERR = Color(58, 64, 80, 255)
+    # the swarm: soft blue, low alpha, outlines only
+    SWARM = Color(120, 150, 210, 70)
+    SWARM_SHAFT = Color(150, 170, 210, 55)
+    # leader: warm yellow accent
+    LEADER = Color(255, 209, 102, 255)
+    LEADER_SHAFT = Color(230, 190, 120, 235)
 
     def w2s(wx, wy):
         return (int(args.width / 2 + (wx - cx) * scale),
@@ -164,6 +163,12 @@ def main():
     rng = np.random.default_rng(0)
     smooth = np.zeros((args.n, 2), np.float32)
     frame = 0
+    # respawn fallen or stalled agents like the vec env: fell is py < spawn - 3, stalled is ~500 steps with no new max height
+    FALL_MARGIN = 3.0
+    STALL_STEPS = 500
+    max_h = np.full(args.n, START_PY, np.float64)  # best py this episode
+    stall = np.zeros(args.n, np.int32)  # physics steps without progress
+    respawned_total = 0
     live = Live(status_panel(args.n, START_PY, 0.0, 0, scale, 0.0, mode),
                 console=console, refresh_per_second=8, transient=False)
     live.start()
@@ -185,19 +190,42 @@ def main():
         # cols: 0 potx 1 poty 2 potang 3 tipx 4 tipy 5 handx 6 handy
         #       7 midx 8 midy 9 midang 10 grounded
         rs = pool.render_state().reshape(args.n, 11)
-        # centre on the pots' mean and zoom to keep the leader in frame
-        com_x = float(np.mean(rs[:, 0]))
-        com_y = float(np.mean(rs[:, 1]))
+
+        # respawn agents that fell or stalled
+        cur_h = rs[:, 1].astype(np.float64)
+        gained = cur_h > max_h + 1e-3
+        max_h = np.where(gained, cur_h, max_h)
+        stall = np.where(gained, 0, stall + 3)  # ACTION_REPEAT physics steps
+        fell = cur_h < (START_PY - FALL_MARGIN)
+        stalled = stall >= STALL_STEPS
+        dead = np.nonzero(fell | stalled)[0]
+        for i in dead:
+            pool.reset_place_one(int(i), float(START_PX), float(START_PY))
+            max_h[i] = START_PY
+            stall[i] = 0
+            smooth[i] = 0.0
+            respawned_total += 1
+        if len(dead):
+            rs = pool.render_state().reshape(args.n, 11)  # refresh after respawn
+
         leader_i = int(np.argmax(rs[:, 1]))
-        # fit the vertical spread from leader to lowest agent, with margin
-        spread_y = float(np.max(rs[:, 1]) - np.min(rs[:, 1])) + 8.0
-        spread_x = float(np.max(rs[:, 0]) - np.min(rs[:, 0])) + 8.0
-        want_scale = min(args.height / (spread_y * 1.6 + 1e-3),
-                         args.width / (spread_x * 1.6 + 1e-3))
-        want_scale = float(np.clip(want_scale, 3.0, 40.0))
-        cx += (com_x - cx) * 0.08
-        cy += (com_y - cy) * 0.08
-        scale += (want_scale - scale) * 0.05
+        # track the median and the 10-90 percentile spread, so one agent far below cannot drag the mean or blow up the zoom
+        xs, ys = rs[:, 0], rs[:, 1]
+        com_x = float(np.median(xs))
+        com_y = float(np.median(ys))
+        px10, px90 = np.percentile(xs, [10, 90])
+        py10, py90 = np.percentile(ys, [10, 90])
+        spread_x = float(px90 - px10) + 10.0
+        spread_y = float(py90 - py10) + 10.0
+        want_scale = min(args.height / (spread_y * 1.7 + 1e-3),
+                         args.width / (spread_x * 1.7 + 1e-3))
+        want_scale = float(np.clip(want_scale, 3.0, 30.0))
+        # critically damped and gentle so the camera glides; position eases faster than zoom, which is the most distracting to jitter, and scale eases in log space so zoom feels even
+        cx += (com_x - cx) * 0.04
+        cy += (com_y - cy) * 0.04
+        log_s = math.log(scale)
+        log_s += (math.log(want_scale) - log_s) * 0.02
+        scale = math.exp(log_s)
 
         begin_drawing()
         clear_background(BG)
@@ -213,41 +241,38 @@ def main():
         axi, ayi, bxi, byi = ax[on], ay[on], bx[on], by[on]
         for j in range(len(axi)):
             draw_line(int(axi[j]), int(ayi[j]), int(bxi[j]), int(byi[j]), TERR)
-        # leader drawn last so it sits on top
-        order = [i for i in range(args.n) if i != leader_i] + [leader_i]
-        pot_r = max(4.0, 0.62 * scale)  # pot radius about 1.24 world units
-        head_r = max(3.0, 0.40 * scale)     # hammer-head radius
-        shaft_w = max(2.0, 0.16 * scale)
-        for i in order:
-            is_leader = (i == leader_i)
+        # draw the swarm as faint hollow shapes and the leader last as one crisp accented figure, with no fills or glows
+        pot_r = max(3.0, 0.55 * scale)  # pot radius (about 1.1 world units)
+        head_r = max(2.0, 0.28 * scale)     # hammer-head radius
+        thin = max(1.0, 0.05 * scale)       # swarm stroke
+        bold = max(1.5, 0.09 * scale)       # leader stroke
+
+        def draw_agent(i, pot_col, shaft_col, w, head_fill):
             potx, poty = w2s(rs[i, 0], rs[i, 1])
             handx, handy = w2s(rs[i, 5], rs[i, 6])
             midx, midy = w2s(rs[i, 7], rs[i, 8])
             tipx, tipy = w2s(rs[i, 3], rs[i, 4])
-
-            # grounded glow under the pot
-            if rs[i, 10] > 0.5:
-                draw_circle(potx, poty, pot_r * 1.5, GROUND_GLOW)
-
-            # hammer shaft from handle through polemid to tip, as a thick wooden pole
-            sh = SHAFT if not is_leader else Color(150, 120, 78, 235)
-            draw_line_ex(Vector2(handx, handy), Vector2(midx, midy), shaft_w, sh)
-            draw_line_ex(Vector2(midx, midy), Vector2(tipx, tipy), shaft_w, sh)
-            # steel head at the tip
-            draw_circle(tipx, tipy, head_r, HEAD)
-            draw_circle_lines(tipx, tipy, head_r, HEAD_EDGE)
-
-            # pot as a filled clay circle with a lighter rim
-            body = POT_BODY if not is_leader else Color(150, 220, 150, 235)
-            rim = POT_RIM if not is_leader else LEADER
-            draw_circle(potx, poty, pot_r, body)
-            draw_circle_lines(potx, poty, pot_r, rim)
-            # tick so the pot's rotation is visible
+            # hammer shaft from handle through mid to tip, one thin stroke
+            draw_line_ex(Vector2(handx, handy), Vector2(midx, midy), w, shaft_col)
+            draw_line_ex(Vector2(midx, midy), Vector2(tipx, tipy), w, shaft_col)
+            # hammer head as a small ring, filled only for the leader
+            if head_fill is not None:
+                draw_circle(tipx, tipy, head_r, head_fill)
+            draw_circle_lines(tipx, tipy, head_r, pot_col)
+            # pot as a ring with a short tick to show its angle
+            draw_circle_lines(potx, poty, pot_r, pot_col)
             ang = float(rs[i, 2])
             ox = int(potx + math.cos(ang) * pot_r)
             oy = int(poty - math.sin(ang) * pot_r)
-            draw_line_ex(Vector2(potx, poty), Vector2(ox, oy),
-                         max(1.5, shaft_w * 0.6), rim)
+            draw_line_ex(Vector2(potx, poty), Vector2(ox, oy), w, pot_col)
+
+        for i in range(args.n):
+            if i == leader_i:
+                continue
+            draw_agent(i, SWARM, SWARM_SHAFT, thin, None)
+        # leader last so it sits on top
+        draw_agent(leader_i, LEADER, LEADER_SHAFT, bold,
+                   Color(255, 209, 102, 40))
         # minimal on-window HUD, since the terminal panel carries the detail
         draw_rectangle(0, 0, 300, 52, Color(0, 0, 0, 140))
         draw_text(f"agents: {args.n}".encode(), 12, 10, 18, Color(220, 220, 220, 255))
@@ -262,8 +287,8 @@ def main():
             _fps = 0.9 * _fps + 0.1 * (1.0 / dt) if _fps else 1.0 / dt
         _t0 = now
         grounded = int(np.sum(rs[:, 10] > 0.5))
-        live.update(status_panel(args.n, float(rs[leader_i, 1]), spread_y - 8.0,
-                                 grounded, scale, _fps, mode))
+        live.update(status_panel(args.n, float(rs[leader_i, 1]), spread_y - 10.0,
+                                 grounded, scale, _fps, mode, respawned_total))
 
     live.stop()
     close_window()
