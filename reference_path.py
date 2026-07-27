@@ -54,6 +54,14 @@ class ReferencePath:
         self.cum = np.concatenate([[0.0], np.cumsum(seg)])  # arc length at each vertex
         self.total = float(self.cum[-1])
         self.potential_scale = float(potential_scale)
+
+        # per-segment geometry computed once; rebuilding it per call took ~47% of vec env step time
+        self._ax = self.px[:-1]; self._ay = self.py[:-1]
+        ex = self.px[1:] - self._ax; ey = self.py[1:] - self._ay
+        self._ex = ex; self._ey = ey
+        seg2 = ex * ex + ey * ey
+        self._seg2 = np.where(seg2 < 1e-12, 1e-12, seg2)
+        self._dcum = self.cum[1:] - self.cum[:-1]
         self.frame_dt = float(frame_dt)
         # pace clock: the expert's arc fraction as a function of elapsed time
         self._ref_t = self.frame_idx.astype(np.float64) * self.frame_dt
@@ -63,18 +71,14 @@ class ReferencePath:
         """route fraction in [0, 1] of the nearest point on the polyline"""
         if self.total <= 0.0:
             return 0.0
-        ax, ay = self.px[:-1], self.py[:-1]
-        bx, by = self.px[1:], self.py[1:]
-        ex, ey = bx - ax, by - ay
-        seg2 = ex * ex + ey * ey
-        seg2 = np.where(seg2 < 1e-12, 1e-12, seg2)
-        t = ((px - ax) * ex + (py - ay) * ey) / seg2
+        ax, ay, ex, ey = self._ax, self._ay, self._ex, self._ey
+        t = ((px - ax) * ex + (py - ay) * ey) / self._seg2
         t = np.clip(t, 0.0, 1.0)
         projx = ax + t * ex
         projy = ay + t * ey
         d2 = (projx - px) ** 2 + (projy - py) ** 2
         k = int(np.argmin(d2))
-        along = self.cum[k] + t[k] * (self.cum[k + 1] - self.cum[k])
+        along = self.cum[k] + t[k] * self._dcum[k]
         return float(np.clip(along / self.total, 0.0, 1.0))
 
     def potential(self, px, py):
