@@ -74,6 +74,15 @@ public:
     Curve curve;
     ControlState state;
     double bearing_ref_offset_deg = 0.0;
+    // reporting offsets added to the raw joint readings so hammer_angle, ext and the ray fan match the game; set once per install
+    double angle_offset_deg = 0.0;
+    double ext_offset = 0.0;
+
+    // measure the offset to the game's joint readings at a matched rest state; call once after the first reset and settle
+    void calibrate_offsets(double game_angle_deg, double game_ext) {
+        angle_offset_deg = game_angle_deg - (double)w->hj->GetJointAngle() * RAD2DEG;
+        ext_offset = game_ext - (double)w->sj->GetJointTranslation();
+    }
 
     // trackpad picks trackpadCurve over mouseCurve
     HammerControl(GOIWorld* world, const std::string& spec_path)
