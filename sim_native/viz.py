@@ -72,7 +72,8 @@ def main():
 
     from pyray import (init_window, close_window, window_should_close,
                        begin_drawing, end_drawing, clear_background, draw_line,
-                       draw_circle, draw_text, draw_rectangle, Color)
+                       draw_line_ex, draw_circle, draw_circle_lines, draw_text,
+                       draw_rectangle, draw_poly, Color, Vector2)
 
     gnv = _load_viz_module()
     pool = gnv.WorldPool(SPEC, args.n, -1)
@@ -110,6 +111,35 @@ def main():
     seg_a = np.asarray(seg_a, np.float64); seg_b = np.asarray(seg_b, np.float64)
     print(f"[viz] {len(terrain)} terrain polylines ({len(seg_a)} segments), {args.n} agents")
 
+    # rich terminal status panel
+    from rich.console import Console
+    from rich.live import Live
+    from rich.table import Table
+    from rich.panel import Panel
+    from rich.text import Text
+    console = Console()
+
+    def status_panel(n, leader_py, spread_y, grounded, sc, fps, mode):
+        t = Table.grid(padding=(0, 2))
+        t.add_column(justify="right", style="dim")
+        t.add_column(style="bold")
+        t.add_row("agents", str(n))
+        t.add_row("mode", mode)
+        t.add_row("leader height", f"[green]{leader_py - START_PY:+.1f}[/] u")
+        t.add_row("leader py", f"{leader_py:.1f}")
+        t.add_row("vertical spread", f"{spread_y:.1f} u")
+        t.add_row("grounded", f"{grounded}/{n}")
+        t.add_row("zoom", f"{sc:.1f} px/u")
+        t.add_row("fps", f"{fps:.0f}")
+        return Panel(t, title="[bold cyan]GOI native pool[/]",
+                     subtitle="close the raylib window to quit",
+                     border_style="cyan")
+
+    mode = "trained policy" if policy is not None else "random actions"
+    import time as _time
+    _t0 = _time.time()
+    _fps = 0.0
+
     init_window(args.width, args.height, b"GOI native pool - layered")
 
     # eased camera state in world units: centre and pixels per unit
@@ -117,8 +147,14 @@ def main():
     scale = 12.0
     BG = Color(18, 20, 28, 255)
     TERR = Color(70, 78, 96, 255)
-    POT = Color(80, 170, 255, 200)
-    TIP = Color(240, 180, 60, 220)
+    # pot in terracotta, close to the game's pink pot
+    POT_BODY = Color(196, 118, 92, 235)
+    POT_RIM = Color(232, 168, 140, 255)
+    # hammer with a dark wooden shaft and a steel head
+    SHAFT = Color(120, 92, 60, 235)
+    HEAD = Color(210, 214, 224, 255)
+    HEAD_EDGE = Color(150, 156, 170, 255)
+    GROUND_GLOW = Color(90, 200, 120, 90)
     LEADER = Color(120, 255, 140, 255)
 
     def w2s(wx, wy):
@@ -128,6 +164,9 @@ def main():
     rng = np.random.default_rng(0)
     smooth = np.zeros((args.n, 2), np.float32)
     frame = 0
+    live = Live(status_panel(args.n, START_PY, 0.0, 0, scale, 0.0, mode),
+                console=console, refresh_per_second=8, transient=False)
+    live.start()
     while not window_should_close():
         # actions
         if policy is not None:
@@ -143,7 +182,9 @@ def main():
         for _ in range(3):  # ACTION_REPEAT
             pool.step(mouse)
 
-        rs = pool.render_state().reshape(args.n, 5)  # pot_x,pot_y,ang,tip_x,tip_y
+        # cols: 0 potx 1 poty 2 potang 3 tipx 4 tipy 5 handx 6 handy
+        #       7 midx 8 midy 9 midang 10 grounded
+        rs = pool.render_state().reshape(args.n, 11)
         # centre on the pots' mean and zoom to keep the leader in frame
         com_x = float(np.mean(rs[:, 0]))
         com_y = float(np.mean(rs[:, 1]))
@@ -172,19 +213,59 @@ def main():
         axi, ayi, bxi, byi = ax[on], ay[on], bx[on], by[on]
         for j in range(len(axi)):
             draw_line(int(axi[j]), int(ayi[j]), int(bxi[j]), int(byi[j]), TERR)
-        for i in range(args.n):
+        # leader drawn last so it sits on top
+        order = [i for i in range(args.n) if i != leader_i] + [leader_i]
+        pot_r = max(4.0, 0.62 * scale)  # pot radius about 1.24 world units
+        head_r = max(3.0, 0.40 * scale)     # hammer-head radius
+        shaft_w = max(2.0, 0.16 * scale)
+        for i in order:
+            is_leader = (i == leader_i)
             potx, poty = w2s(rs[i, 0], rs[i, 1])
+            handx, handy = w2s(rs[i, 5], rs[i, 6])
+            midx, midy = w2s(rs[i, 7], rs[i, 8])
             tipx, tipy = w2s(rs[i, 3], rs[i, 4])
-            col = LEADER if i == leader_i else POT
-            draw_line(potx, poty, tipx, tipy, TIP)  # hammer pole
-            draw_circle(potx, poty, 5.0 if i == leader_i else 3.0, col)
-        draw_rectangle(0, 0, 300, 74, Color(0, 0, 0, 140))
+
+            # grounded glow under the pot
+            if rs[i, 10] > 0.5:
+                draw_circle(potx, poty, pot_r * 1.5, GROUND_GLOW)
+
+            # hammer shaft from handle through polemid to tip, as a thick wooden pole
+            sh = SHAFT if not is_leader else Color(150, 120, 78, 235)
+            draw_line_ex(Vector2(handx, handy), Vector2(midx, midy), shaft_w, sh)
+            draw_line_ex(Vector2(midx, midy), Vector2(tipx, tipy), shaft_w, sh)
+            # steel head at the tip
+            draw_circle(tipx, tipy, head_r, HEAD)
+            draw_circle_lines(tipx, tipy, head_r, HEAD_EDGE)
+
+            # pot as a filled clay circle with a lighter rim
+            body = POT_BODY if not is_leader else Color(150, 220, 150, 235)
+            rim = POT_RIM if not is_leader else LEADER
+            draw_circle(potx, poty, pot_r, body)
+            draw_circle_lines(potx, poty, pot_r, rim)
+            # tick so the pot's rotation is visible
+            ang = float(rs[i, 2])
+            ox = int(potx + math.cos(ang) * pot_r)
+            oy = int(poty - math.sin(ang) * pot_r)
+            draw_line_ex(Vector2(potx, poty), Vector2(ox, oy),
+                         max(1.5, shaft_w * 0.6), rim)
+        # minimal on-window HUD, since the terminal panel carries the detail
+        draw_rectangle(0, 0, 300, 52, Color(0, 0, 0, 140))
         draw_text(f"agents: {args.n}".encode(), 12, 10, 18, Color(220, 220, 220, 255))
-        draw_text(f"leader py: {rs[leader_i,1]:.1f}".encode(), 12, 32, 18, LEADER)
-        draw_text(f"zoom: {scale:.1f}px/u".encode(), 12, 54, 16, Color(160, 160, 160, 255))
+        draw_text(f"leader +{rs[leader_i,1]-START_PY:.1f}u".encode(), 12, 30, 18, LEADER)
         end_drawing()
         frame += 1
 
+        # refresh_per_second throttles the terminal panel
+        now = _time.time()
+        dt = now - _t0
+        if dt > 0:
+            _fps = 0.9 * _fps + 0.1 * (1.0 / dt) if _fps else 1.0 / dt
+        _t0 = now
+        grounded = int(np.sum(rs[:, 10] > 0.5))
+        live.update(status_panel(args.n, float(rs[leader_i, 1]), spread_y - 8.0,
+                                 grounded, scale, _fps, mode))
+
+    live.stop()
     close_window()
 
 

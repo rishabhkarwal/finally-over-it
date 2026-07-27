@@ -55,10 +55,10 @@ PYBIND11_MODULE(goi_native, m) {
             self.reset_place_one(i, px, py);
         }, py::arg("i"), py::arg("px"), py::arg("py"))
 
-        // render_state() -> [N, 5] f32 [pot_x, pot_y, pot_angle, tip_x, tip_y] for the viewer
+        // render_state() -> [N, 11] f32 for the viewer: pot pose and hammer rig
         .def("render_state", [](WorldPool& self) {
             int N = self.n();
-            auto out = py::array_t<float>({(py::ssize_t)N, (py::ssize_t)5});
+            auto out = py::array_t<float>({(py::ssize_t)N, (py::ssize_t)11});
             self.render_state(out.mutable_data());
             return out;
         })

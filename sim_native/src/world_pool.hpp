@@ -162,15 +162,23 @@ public:
         });
     }
 
-    // viewer state, 5 floats per world, read-only: [pot_x, pot_y, pot_angle, tip_x, tip_y]
+    // viewer state, 11 floats per world, read-only:
+    // [pot_x, pot_y, pot_angle, tip_x, tip_y, handle_x, handle_y, polemid_x, polemid_y, polemid_angle, pot_grounded]
     void render_state(float* out) {
         for (int i = 0; i < n_; ++i) {
             GOIWorld& w = *worlds_[i];
             b2Vec2 pp = w.pot->GetPosition();
             b2Vec2 tp = w.tip->GetPosition();
-            float* o = out + (size_t)i * 5;
+            b2Body* handle = w.bodies[10];
+            b2Body* polemid = w.bodies[9];
+            b2Vec2 hp = handle->GetPosition();
+            b2Vec2 mp = polemid->GetPosition();
+            float* o = out + (size_t)i * 11;
             o[0] = pp.x; o[1] = pp.y; o[2] = w.pot->GetAngle();
             o[3] = tp.x; o[4] = tp.y;
+            o[5] = hp.x; o[6] = hp.y;
+            o[7] = mp.x; o[8] = mp.y; o[9] = polemid->GetAngle();
+            o[10] = pot_grounded(w) ? 1.0f : 0.0f;
         }
     }
 
