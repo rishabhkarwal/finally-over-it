@@ -10,13 +10,13 @@ is_running() { pgrep -f "train.py --native" >/dev/null 2>&1; }
 launch() {
   local ts; ts=$(date +%Y%m%d_%H%M%S)
   local log="$LOGDIR/native_train_${ts}.log"
-  # newest checkpoint (goi_ppo_*_steps.zip) and its vecnormalize, if any
-  local ckpt vn resume_args=""
+  # newest checkpoint and its vecnormalize; build the args as an array so paths never word-split
+  local ckpt vn; local -a resume=()
   ckpt=$(ls -t "$CKPT_DIR"/goi_ppo_*_steps.zip 2>/dev/null | head -1)
   if [ -n "$ckpt" ]; then
     vn=$(ls -t "$CKPT_DIR"/goi_ppo_vecnormalize_*_steps.pkl 2>/dev/null | head -1)
-    resume_args="--resume $ckpt"
-    [ -n "$vn" ] && resume_args="$resume_args --vecnorm $vn"
+    resume=(--resume "$ckpt")
+    [ -n "$vn" ] && resume+=(--vecnorm "$vn")
     echo "[watchdog $(date)] resuming from $ckpt" >> "$LOGDIR/native_watchdog.log"
   else
     echo "[watchdog $(date)] no checkpoint; fresh launch" >> "$LOGDIR/native_watchdog.log"
@@ -25,16 +25,22 @@ launch() {
     --n-steps 512 --batch-size 512 --n-epochs 4 --timesteps 40000000 \
     --log-name native_overnight --checkpoint-dir "$CKPT_DIR" \
     --output-model goi_ppo_native_final --output-vecnorm goi_native_vecnorm.pkl \
-    $resume_args > "$log" 2>&1 &
+    "${resume[@]}" > "$log" 2>&1 &
   echo "[watchdog $(date)] launched pid $! -> $log" >> "$LOGDIR/native_watchdog.log"
 }
 
 echo "[watchdog $(date)] started" >> "$LOGDIR/native_watchdog.log"
+hb=0
 while true; do
   if ! is_running; then
     echo "[watchdog $(date)] training not running; relaunching" >> "$LOGDIR/native_watchdog.log"
     launch
     sleep 30
+  fi
+  hb=$((hb + 1))
+  # heartbeat every ~30 min so a stalled watchdog shows in the log
+  if [ $((hb % 30)) -eq 0 ]; then
+    echo "[watchdog $(date)] heartbeat; train up=$(is_running && echo yes || echo no)" >> "$LOGDIR/native_watchdog.log"
   fi
   sleep 60
 done
