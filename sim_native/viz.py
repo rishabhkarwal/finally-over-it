@@ -65,6 +65,9 @@ def main():
     ap.add_argument("--vecnorm", default=None, help="VecNormalize .pkl (optional)")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=800)
+    ap.add_argument("--explore", type=float, default=0.35,
+                    help="Per-agent action-noise std so the swarm fans out into "
+                         "visibly distinct climbs (0 = all agents identical).")
     args = ap.parse_args()
 
     from pyray import (init_window, close_window, window_should_close,
@@ -98,7 +101,14 @@ def main():
         print(f"[viz] loaded policy {args.model}")
 
     terrain = load_terrain(SPEC)
-    print(f"[viz] {len(terrain)} terrain polylines, {args.n} agents")
+    # flatten all segments into endpoint arrays so numpy transforms 4400+ of them per frame; a Python loop dragged fps down
+    seg_a, seg_b = [], []
+    for verts, is_loop in terrain:
+        m = len(verts) if is_loop else len(verts) - 1
+        for i in range(m):
+            seg_a.append(verts[i]); seg_b.append(verts[(i + 1) % len(verts)])
+    seg_a = np.asarray(seg_a, np.float64); seg_b = np.asarray(seg_b, np.float64)
+    print(f"[viz] {len(terrain)} terrain polylines ({len(seg_a)} segments), {args.n} agents")
 
     init_window(args.width, args.height, b"GOI native pool - layered")
 
@@ -115,6 +125,7 @@ def main():
         return (int(args.width / 2 + (wx - cx) * scale),
                 int(args.height / 2 - (wy - cy) * scale))
 
+    rng = np.random.default_rng(0)
     smooth = np.zeros((args.n, 2), np.float32)
     frame = 0
     while not window_should_close():
@@ -122,6 +133,9 @@ def main():
         if policy is not None:
             obs = _assemble_obs(pool, vecnorm)
             act, _ = policy.predict(obs, deterministic=True)
+            # every agent sees the same obs at spawn, so a deterministic policy moves them as one; add per-agent noise so they fan out
+            act = act + rng.normal(0.0, args.explore, act.shape).astype(np.float32)
+            act = np.clip(act, -1.0, 1.0)
         else:
             act = np.random.uniform(-1, 1, (args.n, 2)).astype(np.float32)
         smooth = 0.5 * act + 0.5 * smooth
@@ -146,16 +160,18 @@ def main():
 
         begin_drawing()
         clear_background(BG)
-        for verts, is_loop in terrain:
-            n = len(verts)
-            m = n if is_loop else n - 1
-            for i in range(m):
-                x0, y0 = w2s(*verts[i])
-                x1, y1 = w2s(*verts[(i + 1) % n])
-                # cull anything well off screen
-                if (-50 < x0 < args.width + 50 and -50 < y0 < args.height + 50) or \
-                   (-50 < x1 < args.width + 50 and -50 < y1 < args.height + 50):
-                    draw_line(x0, y0, x1, y1, TERR)
+        # transform every segment endpoint in one numpy call and loop only over draw_line; per-segment w2s tuples were what cost the fps at 4400 segments
+        hw, hh = args.width / 2, args.height / 2
+        ax = (hw + (seg_a[:, 0] - cx) * scale).astype(np.int32)
+        ay = (hh - (seg_a[:, 1] - cy) * scale).astype(np.int32)
+        bx = (hw + (seg_b[:, 0] - cx) * scale).astype(np.int32)
+        by = (hh - (seg_b[:, 1] - cy) * scale).astype(np.int32)
+        # cull segments fully off screen
+        on = ~(((ax < -50) & (bx < -50)) | ((ax > args.width + 50) & (bx > args.width + 50)) |
+               ((ay < -50) & (by < -50)) | ((ay > args.height + 50) & (by > args.height + 50)))
+        axi, ayi, bxi, byi = ax[on], ay[on], bx[on], by[on]
+        for j in range(len(axi)):
+            draw_line(int(axi[j]), int(ayi[j]), int(bxi[j]), int(byi[j]), TERR)
         for i in range(args.n):
             potx, poty = w2s(rs[i, 0], rs[i, 1])
             tipx, tipy = w2s(rs[i, 3], rs[i, 4])
