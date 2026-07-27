@@ -21,8 +21,10 @@ launch() {
   else
     echo "[watchdog $(date)] no checkpoint; fresh launch" >> "$LOGDIR/native_watchdog.log"
   fi
-  GOI_MAX_CURRICULUM_STAGE=0 nohup "$PY" train.py --native --sim-envs 32 --no-bc \
-    --n-steps 512 --batch-size 512 --n-epochs 4 --timesteps 40000000 \
+  # dense per-landmark curriculum over the 393 speedrun landmarks, frontier kept in run_logs/curriculum_stage_native.txt
+  # unset GOI_MAX_CURRICULUM_STAGE for the full ladder, or set it to 0 to disable
+  nohup "$PY" train.py --native --sim-envs 64 --no-bc \
+    --n-steps 512 --batch-size 1024 --n-epochs 4 --timesteps 40000000 \
     --log-name native_overnight --checkpoint-dir "$CKPT_DIR" \
     --output-model goi_ppo_native_final --output-vecnorm goi_native_vecnorm.pkl \
     "${resume[@]}" > "$log" 2>&1 &

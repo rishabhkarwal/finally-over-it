@@ -41,6 +41,8 @@ class VecGlue:
         self.landmarks = np.zeros((n, _L), bool)   # per-env landmark accumulator
         self.seeded = np.zeros(n, np.int64)
         self.game_time = z.copy()
+        # curriculum stage each env spawned at, 0 being the real start; reported in info
+        self.stage = np.zeros(n, np.int64)
         # max_progress is set once at init and _reward never updates it, so it keeps the spawn value
         self.max_progress = z.copy()
         # cached per step for the info dict
@@ -69,6 +71,20 @@ class VecGlue:
         self.max_route_potential[idx] = rp
         self._last_px[idx] = px
         self._last_py[idx] = py
+
+    def seed_curriculum(self, idx, phys, stages):
+        """
+        mark landmarks the spawn already satisfies for rows `idx`, as environment.py does for curriculum spawns
+
+        sets seeded so landmarks_earned counts only new ones and _goal_vector aims ahead of the spawn, not back down; stage 0 seeds nothing
+        """
+        px = phys[:, 0].astype(np.float64)
+        py = phys[:, 1].astype(np.float64)
+        reached = ((py[:, None] >= _LM_PY[None, :] - E.LANDMARK_HEIGHT_TOLERANCE)
+                   & (px[:, None] >= _LM_PX[None, :] - E.LANDMARK_X_TOLERANCE))
+        self.landmarks[idx] = reached
+        self.seeded[idx] = reached.sum(axis=1)
+        self.stage[idx] = np.asarray(stages, np.int64)
 
     # arc and potential
     def _route_potential(self, px, py, hint):
@@ -221,7 +237,7 @@ class VecGlue:
                 "landmark_count": int(lm_count[i]),
                 "height_gained": float(self.max_height[i] - self.spawn_py[i]),
                 "landmarks_earned": int(lm_count[i] - self.seeded[i]),
-                "curriculum_stage": 0,
+                "curriculum_stage": int(self.stage[i]),
                 "game_time": float(self.game_time[i]),
                 "completed": False,
             })

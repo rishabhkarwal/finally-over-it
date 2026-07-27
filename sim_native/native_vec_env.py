@@ -32,6 +32,89 @@ START_PY, START_PX = E.CURRICULUM_SPAWNS[0][:2]
 
 RAD2DEG = 180.0 / np.pi
 
+# dense per-landmark curriculum: spawn partway up to practise terrain not yet reachable, and advance a shared frontier as it is cleared
+#
+# spawns are the speedrun landmarks the reward credits, not the 6 hand-picked CURRICULUM_SPAWNS
+# stage 0 is the real start, so parity holds at frontier 0; stage K spawns at landmark K-1 and settles onto terrain
+# the settle drop is at most 0.995 units down and 0.32 across, under the ~2 unit spacing
+_N_LM = len(E._LM_PX)                         # 393 landmarks
+# default to the full ladder; E.MAX_CURRICULUM_STAGE caps at 5 for the old 6 spawns; GOI_MAX_CURRICULUM_STAGE=0 disables it
+_MAX_STAGE = min(_N_LM, int(os.environ.get("GOI_MAX_CURRICULUM_STAGE", str(_N_LM))))
+# episodes that must reach frontier + 1 before it advances
+_ADVANCE_EPISODES = int(os.environ.get("GOI_CURRICULUM_ADVANCE_EPISODES", "5"))
+_STAGE_FILE = os.path.join(ROOT, "run_logs", "curriculum_stage_native.txt")
+
+
+def _stage_spawn(stage):
+    """(px, py) for a stage: 0 is the real start, K is landmark K-1"""
+    if stage <= 0:
+        return float(START_PX), float(START_PY)
+    k = min(stage, _N_LM) - 1
+    return float(E._LM_PX[k]), float(E._LM_PY[k])
+
+
+class NativeCurriculum:
+    """
+    shared curriculum frontier for all worlds of one pool
+
+    one process, so the frontier is one int in one file with no locking
+    it advances once _ADVANCE_EPISODES episodes reach the next stage's landmark
+    """
+
+    def __init__(self, rng):
+        self.rng = rng
+        self.frontier = self._load()
+        self._advance_count = 0
+
+    def enabled(self):
+        return _MAX_STAGE > 0
+
+    def _load(self):
+        try:
+            with open(_STAGE_FILE) as f:
+                return max(0, min(int(f.read().strip()), _MAX_STAGE))
+        except (OSError, ValueError):
+            return 0
+
+    def _save(self):
+        try:
+            os.makedirs(os.path.dirname(_STAGE_FILE), exist_ok=True)
+            with open(_STAGE_FILE, "w") as f:
+                f.write(str(self.frontier))
+        except OSError:
+            pass
+
+    def sample_stage(self):
+        """favour the real start and the frontier, else any unlocked stage, as environment._sample_stage"""
+        top = self.frontier
+        if top <= 0:
+            return 0
+        r = self.rng.random()
+        if r < E.CURRICULUM_START_SHARE:
+            return 0
+        if r < E.CURRICULUM_START_SHARE + E.CURRICULUM_FRONTIER_SHARE:
+            return top
+        return int(self.rng.integers(0, top + 1))
+
+    def on_episode_end(self, reached_next_stage):
+        """
+        call once per finished episode; advance after _ADVANCE_EPISODES episodes reach landmark `frontier`, the next stage's spawn
+
+        this matches on landmark index, not count: the route doubles back, so a frontier env seeds ~16 fewer landmarks than its stage
+        """
+        if self.frontier >= _MAX_STAGE:
+            return
+        if reached_next_stage:
+            self._advance_count += 1
+            if self._advance_count >= _ADVANCE_EPISODES:
+                self.frontier = min(self.frontier + 1, _MAX_STAGE)
+                self._advance_count = 0
+                self._save()
+                px, py = _stage_spawn(self.frontier)
+                print(f"[curriculum] frontier -> stage {self.frontier} "
+                      f"(landmark {self.frontier - 1}, spawn px={px:.2f} py={py:.2f})",
+                      flush=True)
+
 
 def _raw_from_obs(o):
     """rebuild environment.py's `raw` dict from one world's 85-dim pool obs; indices follow sensors.hpp fill_obs"""
@@ -68,6 +151,7 @@ class NativeVecEnv(VecEnv):
         # the glue shares the per-env reference path and landmark tables, as all envs are identical at stage 0
         self._vg = VecGlue(n_envs, e0._reference_path,
                            e0._lm_fracs_xp, e0._lm_fp) if USE_VEC_GLUE else None
+        self._curriculum = NativeCurriculum(np.random.default_rng())
 
     def _obs_batch(self, pool_obs):
         """pool_obs[N, 85] to (obs[N, 89] through each env's _obs, raws)"""
@@ -86,10 +170,19 @@ class NativeVecEnv(VecEnv):
         env = self.envs[i]
         env._curriculum_stage = getattr(env, "_curriculum_stage", 0)
 
+    def _sample_stages(self, n):
+        """per-env stages and their spawn arrays; all zeros with the curriculum off, identical to the start-only path"""
+        stages = np.array([self._curriculum.sample_stage() for _ in range(n)],
+                          np.int64)
+        px = np.empty(n, np.float32)
+        py = np.empty(n, np.float32)
+        for i in range(n):
+            px[i], py[i] = _stage_spawn(int(stages[i]))
+        return stages, px, py
+
     def reset(self):
         n = self.num_envs
-        px = np.full(n, START_PX, np.float32)
-        py = np.full(n, START_PY, np.float32)
+        stages, px, py = self._sample_stages(n)
         self.pool.reset_place(px, py)
         # outer 30-tick zero-input settle, as SimBackend does before the first obs
         z = np.zeros((n, 2), np.float32)
@@ -104,6 +197,8 @@ class NativeVecEnv(VecEnv):
             po = np.asarray(pool_obs, np.float32).reshape(n, 85)
             self._vg.game_time[:] = 0.0
             self._vg.init_episode(np.arange(n), po)
+            # curriculum: seed landmarks the spawn already satisfies and record the stage, from the settled pose
+            self._vg.seed_curriculum(np.arange(n), po, stages)
             return self._vg.obs_batch(po)
         obs, raws = self._obs_batch(pool_obs)
         # start each env's episode from its first raw
@@ -218,12 +313,26 @@ class NativeVecEnv(VecEnv):
         if len(reset_idx):
             for i in reset_idx:
                 infos[i]["terminal_observation"] = obs[i].copy()
+            # curriculum: feed each finished episode to the frontier before init_episode wipes vg.landmarks, then sample and spawn a new stage per done row
+            # it advances when an episode reaches landmark `frontier`, with the same tolerance as _reached_stage
+            fr = self._curriculum.frontier
+            if fr < _N_LM:
+                reached_next = vg.landmarks[:, fr].astype(bool)
+            else:
+                reached_next = np.zeros(n, bool)
+            new_stages = {}
             for i in reset_idx:
-                self.pool.reset_place_one(int(i), float(START_PX), float(START_PY))
+                self._curriculum.on_episode_end(bool(reached_next[i]))
+                st = self._curriculum.sample_stage()
+                new_stages[int(i)] = st
+                spx, spy = _stage_spawn(st)
+                self.pool.reset_place_one(int(i), spx, spy)
                 self._game_time[i] = 0.0
             po2 = np.asarray(self.pool.observe(), np.float32).reshape(n, 85)
             vg.game_time = self._game_time
             vg.init_episode(reset_idx, po2[reset_idx])
+            vg.seed_curriculum(reset_idx, po2[reset_idx],
+                               [new_stages[int(i)] for i in reset_idx])
             obs2 = vg.obs_batch(po2)
             obs2 = np.nan_to_num(obs2, nan=0.0, posinf=0.0, neginf=0.0)
             obs[reset_idx] = obs2[reset_idx]
