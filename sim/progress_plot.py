@@ -10,16 +10,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from stable_baselines3.common.callbacks import BaseCallback
 
-CSV = os.path.join("run_logs", "sim_progress.csv")
-PNG = os.path.join("run_logs", "sim_progress.png")
 FIELDS = ["steps", "landmarks_earned_mean", "landmarks_earned_max",
           "height_gained_mean", "ep_len_mean", "completions"]
 
 
 class SimProgressCallback(BaseCallback):
-    """collect per-episode landmarks and height, append a CSV row and redraw the PNG each rollout"""
+    """
+    collect per-episode landmarks and height, append a CSV row and redraw the PNG each rollout
 
-    def __init__(self, plot_every_rollouts: int = 1):
+    `name` picks run_logs/<name>.csv and .png, so parallel runs don't overwrite each other
+    """
+
+    def __init__(self, plot_every_rollouts: int = 1, name: str = "sim_progress"):
         super().__init__()
         self._earned = []
         self._height = []
@@ -27,9 +29,11 @@ class SimProgressCallback(BaseCallback):
         self._completed = 0
         self._rollouts = 0
         self._plot_every = plot_every_rollouts
+        self.CSV = os.path.join("run_logs", f"{name}.csv")
+        self.PNG = os.path.join("run_logs", f"{name}.png")
         os.makedirs("run_logs", exist_ok=True)
-        if not os.path.exists(CSV):
-            with open(CSV, "w", newline="") as f:
+        if not os.path.exists(self.CSV):
+            with open(self.CSV, "w", newline="") as f:
                 csv.writer(f).writerow(FIELDS)
 
     def _on_step(self) -> bool:
@@ -54,7 +58,7 @@ class SimProgressCallback(BaseCallback):
                float(np.mean(self._height)),
                float(np.mean(self._eplen)) if self._eplen else 0.0,
                int(self._completed)]
-        with open(CSV, "a", newline="") as f:
+        with open(self.CSV, "a", newline="") as f:
             csv.writer(f).writerow(row)
         self._earned.clear(); self._height.clear(); self._eplen.clear()
         if self._rollouts % self._plot_every == 0:
@@ -62,7 +66,7 @@ class SimProgressCallback(BaseCallback):
 
     def _render(self) -> None:
         try:
-            rows = list(csv.DictReader(open(CSV)))
+            rows = list(csv.DictReader(open(self.CSV)))
             if len(rows) < 2:
                 return
             s = np.array([float(r["steps"]) for r in rows])
@@ -91,7 +95,7 @@ class SimProgressCallback(BaseCallback):
             ax[1].legend(loc="upper left", fontsize=8)
             ax[1].grid(alpha=0.2)
             plt.tight_layout()
-            plt.savefig(PNG, dpi=90)
+            plt.savefig(self.PNG, dpi=90)
             plt.close(fig)
         except Exception as e:  # never let plotting kill training
             print(f"[sim-progress] plot skipped: {e}")

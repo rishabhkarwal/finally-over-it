@@ -227,6 +227,22 @@ def build_sim_vec_env(n_envs, vecnorm_path=None):
                                clip_obs=10.0, gamma=0.99))
 
 
+def build_native_vec_env(n_envs, vecnorm_path=None):
+    """NativeVecEnv: one in-process WorldPool stepping n_envs worlds on a C++ thread pool, a drop-in for SubprocVecEnv with the same env, reward and obs and physics bit-identical to the oracle; shares the VecNormalize, frame-stack and progress-graph pipeline"""
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).parent / "sim_native"))
+    from native_vec_env import NativeVecEnv
+    env = NativeVecEnv(n_envs)
+    if vecnorm_path and Path(vecnorm_path).exists():
+        vec_env = VecNormalize.load(str(vecnorm_path), env)
+        vec_env.training = True
+        vec_env.norm_reward = False
+        print(f"Loaded VecNormalize stats from {vecnorm_path}")
+        return _stack(vec_env)
+    return _stack(VecNormalize(env, norm_obs=True, norm_reward=False,
+                               clip_obs=10.0, gamma=0.99))
+
+
 def build_vec_env(ports, vecnorm_path=None):
     env = SubprocVecEnv([make_env(p) for p in ports])
     if vecnorm_path:
@@ -450,8 +466,12 @@ def parse_args():
     parser.add_argument("--sim", action="store_true",
                         help="Train in the in-process Box2D sim (headless, no "
                              "game sockets). Lower-mountain validated band.")
+    parser.add_argument("--native", action="store_true",
+                        help="Train on the native-Box2D WorldPool (sim_native/): "
+                             "N worlds in ONE C++ process, multithreaded, no per-env "
+                             "subprocess. Physics bit-identical to the pybox2d oracle.")
     parser.add_argument("--sim-envs", type=int, default=8,
-                        help="Number of parallel in-process sim envs when --sim.")
+                        help="Number of parallel in-process sim/native envs.")
     parser.add_argument("--ports", default=",".join(map(str, DEFAULT_PORTS)))
     parser.add_argument("--eval-port", type=int, default=None,
                         help="Dedicated game instance for stage-0 evaluation. Must not "
@@ -487,7 +507,12 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
-    if args.sim:
+    if args.native:
+        ports = list(range(args.sim_envs))
+        vec_env = build_native_vec_env(args.sim_envs, args.vecnorm)
+        print(f"[native] training on {args.sim_envs}-world native-Box2D pool "
+              f"(sim_native/, physics bit-identical to pybox2d oracle)")
+    elif args.sim:
         # headless Box2D sim: n_envs stands in for len(ports) in the callback denominators
         ports = list(range(args.sim_envs))
         vec_env = build_sim_vec_env(args.sim_envs, args.vecnorm)
@@ -543,10 +568,12 @@ if __name__ == "__main__":
     best_episode_cb = BestEpisodeCallback(args.checkpoint_dir)
 
     cbs = [checkpoint_cb, best_episode_cb, metrics_cb]
-    if args.sim:
+    if args.sim or args.native:
         from sim.progress_plot import SimProgressCallback
-        cbs.append(SimProgressCallback())
-        print("[sim] logging progress to run_logs/sim_progress.csv + .png")
+        name = "native_progress" if args.native else "sim_progress"
+        cbs.append(SimProgressCallback(name=name))
+        tag = "native" if args.native else "sim"
+        print(f"[{tag}] logging progress to run_logs/{name}.csv + .png")
     if args.eval_port:
         cbs.append(StageZeroEval(args.eval_port, every_steps=args.eval_freq))
         print(f"Stage-0 evaluation every {args.eval_freq} steps on port {args.eval_port}")
