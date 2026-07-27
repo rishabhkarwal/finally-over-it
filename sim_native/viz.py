@@ -172,23 +172,30 @@ def main():
     close_window()
 
 
-def _assemble_obs(pool, vecnorm):
-    """build the 89-dim obs batch with the same goal stitch as NativeVecEnv, imported lazily so two pools are not loaded"""
+def _assemble_obs(pool, vecnorm, n_stack=4):
+    """policy input per agent: the 89-dim obs, VecNormalised, then frame-stacked as in train.py (VecFrameStack outside VecNormalize, so n_stack*89 = 356); keeps a per-agent history between calls and stitches the goal as NativeVecEnv does"""
     from native_vec_env import _raw_from_obs
     import environment as E
     po = pool.observe()
     n = po.shape[0]
-    # one minimal env instance, reused only for _obs and _goal_vector
     if not hasattr(_assemble_obs, "_env"):
         _assemble_obs._env = E.GettingOverItEnv(backend=type("B", (), {})())
     env = _assemble_obs._env
-    out = np.empty((n, env.observation_space.shape[0]), np.float32)
+    dim = env.observation_space.shape[0]  # 89
+    cur = np.empty((n, dim), np.float32)
     for i in range(n):
         raw = _raw_from_obs(po[i]); raw["game_time"] = 0.0
-        out[i] = env._obs(raw)
+        cur[i] = env._obs(raw)
     if vecnorm is not None:
-        out = vecnorm.normalize_obs(out).astype(np.float32)
-    return out
+        cur = vecnorm.normalize_obs(cur).astype(np.float32)
+    # SB3 VecFrameStack appends the newest frame on the right, so keep that order; the first call fills the history with the first frame
+    hist = getattr(_assemble_obs, "_hist", None)
+    if hist is None or hist.shape[0] != n:
+        hist = np.repeat(cur[:, None, :], n_stack, axis=1)  # (n, n_stack, dim)
+    else:
+        hist = np.concatenate([hist[:, 1:, :], cur[:, None, :]], axis=1)
+    _assemble_obs._hist = hist
+    return hist.reshape(n, n_stack * dim)
 
 
 if __name__ == "__main__":
