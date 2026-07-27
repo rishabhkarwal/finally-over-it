@@ -81,6 +81,33 @@ class ReferencePath:
         along = self.cum[k] + t[k] * self._dcum[k]
         return float(np.clip(along / self.total, 0.0, 1.0))
 
+    def arc_fraction_near(self, px, py, hint, window=64):
+        """
+        arc_fraction searching only `window` segments either side of `hint`, returning (fraction, segment) to feed back
+
+        a global rescan of ~6.5k segments took ~34% of training time, and locality keeps switchbacks on the right branch
+        """
+        if self.total <= 0.0:
+            return 0.0, 0
+        nseg = len(self._ax)
+        if hint is None:
+            lo, hi = 0, nseg
+        else:
+            lo = max(0, int(hint) - window)
+            hi = min(nseg, int(hint) + window + 1)
+        ax, ay = self._ax[lo:hi], self._ay[lo:hi]
+        ex, ey = self._ex[lo:hi], self._ey[lo:hi]
+        t = ((px - ax) * ex + (py - ay) * ey) / self._seg2[lo:hi]
+        t = np.clip(t, 0.0, 1.0)
+        d2 = (ax + t * ex - px) ** 2 + (ay + t * ey - py) ** 2
+        k = int(np.argmin(d2))
+        # a best on the window edge may hide a nearer point outside, so rescan globally
+        if hint is not None and (k == 0 and lo > 0 or k == hi - lo - 1 and hi < nseg):
+            return self.arc_fraction_near(px, py, None)
+        kg = lo + k
+        along = self.cum[kg] + t[k] * self._dcum[kg]
+        return float(np.clip(along / self.total, 0.0, 1.0)), kg
+
     def potential(self, px, py):
         """arc-length progress in the reward's numeric range"""
         return self.arc_fraction(px, py) * self.potential_scale

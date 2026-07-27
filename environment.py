@@ -37,28 +37,22 @@ ACTION_REPEAT     = _int_env("GOI_ACTION_REPEAT", 3)           # physics steps p
 ACTION_DELTA_SCALE = _float_env("GOI_ACTION_DELTA_SCALE", 1.0)
 COMPLETION_HEIGHT = 85.0
 PX_WEIGHT         = _float_env("GOI_PX_WEIGHT", 0.3)  # map is mostly vertical; px matters less than py
-RECORD_REWARD_SCALE = _float_env("GOI_RECORD_REWARD_SCALE", 4.0)
-DELTA_REWARD_SCALE  = _float_env("GOI_DELTA_REWARD_SCALE", 0.08)
-DELTA_REWARD_CLIP   = _float_env("GOI_DELTA_REWARD_CLIP", 2.0)
 STEP_COST           = _float_env("GOI_STEP_COST", 0.005)
 ACTION_COST         = _float_env("GOI_ACTION_COST", 0.001)
 # the lake floor is at py about -7.6, so a 5.0 margin from -2.42 ended episodes already under water
 FALL_TRUNCATE_MARGIN = _float_env("GOI_FALL_TRUNCATE_MARGIN", 3.0)
-VY_REWARD_SCALE     = _float_env("GOI_VY_REWARD_SCALE", 0.006)
-VX_REWARD_SCALE     = _float_env("GOI_VX_REWARD_SCALE", 0.002)
-VELOCITY_REWARD_CLIP = _float_env("GOI_VELOCITY_REWARD_CLIP", 0.12)
-HAMMER_MOVEMENT_REWARD_SCALE = _float_env("GOI_HAMMER_MOVEMENT_REWARD_SCALE", 0.0001)
-HAMMER_MOVEMENT_REWARD_CLIP  = _float_env("GOI_HAMMER_MOVEMENT_REWARD_CLIP", 0.03)
-EARLY_LANDMARK_BONUS_SCALE = _float_env("GOI_EARLY_LANDMARK_BONUS_SCALE", 1.0)
-ROUTE_LANDMARK_BONUS_SCALE = _float_env("GOI_ROUTE_LANDMARK_BONUS_SCALE", 1.0)
-ROUTE_POTENTIAL_SCALE      = _float_env("GOI_ROUTE_POTENTIAL_SCALE", 0.0)
-ROUTE_DELTA_REWARD_SCALE   = _float_env("GOI_ROUTE_DELTA_SCALE", 0.0)
-ROUTE_DELTA_REWARD_CLIP    = _float_env("GOI_ROUTE_DELTA_CLIP", 0.25)
 ROUTE_PROGRESS_THRESHOLD   = _float_env("GOI_ROUTE_PROGRESS_THRESHOLD", 0.005)
+# landmarks no longer pay directly but still gate _landmarks_reached for the goal vector and reporting
+ROUTE_LANDMARK_BONUS_SCALE = _float_env("GOI_ROUTE_LANDMARK_BONUS_SCALE", 1.0)
 
-# off by default; GOI_ROUTE_POTENTIAL_SCALE enables path following, and the pace bonus stays a capped extra
-PACE_BONUS_SCALE = _float_env("GOI_PACE_BONUS_SCALE", 0.0)
-PACE_BONUS_CLIP  = _float_env("GOI_PACE_BONUS_CLIP", 0.05)
+# potential-based reward on arc progress; SCALE 5.5 keeps the full climb near the old reward total (~2160)
+ROUTE_POTENTIAL_SCALE      = _float_env("GOI_ROUTE_POTENTIAL_SCALE", 5.5)
+# clip the per-step potential delta, since a jump this large is a bad projection, not progress
+ROUTE_POTENTIAL_STEP_CLIP = _float_env("GOI_ROUTE_POTENTIAL_STEP_CLIP", 5.0)
+
+# pays only for a lead over the expert's pace, kept small so it can't outearn climbing
+PACE_BONUS_SCALE = _float_env("GOI_PACE_BONUS_SCALE", 2.0)
+PACE_BONUS_LEAD_CLIP = _float_env("GOI_PACE_BONUS_LEAD_CLIP", 0.05)
 
 EPISODE_BASE_S   = _float_env("GOI_EPISODE_BASE_S", 300.0)  # 5 min base per episode
 EPISODE_PER_UNIT = _float_env("GOI_EPISODE_PER_UNIT", 10.0)  # +10 s per unit of max height reached
@@ -588,6 +582,7 @@ class GettingOverItEnv(gym.Env):
         self._prev_progress = 0.0
         self._max_route_potential  = 0.0
         self._prev_route_potential = 0.0
+        self._arc_hint = None
         self._max_height    = 0.0
         self._max_px        = -44.28  # rightmost x reached this episode
         self._landmarks_reached = set()
@@ -730,6 +725,7 @@ class GettingOverItEnv(gym.Env):
         route_potential = self._route_potential(raw.get("px", spawn_px), self._spawn_py)
         self._max_route_potential  = route_potential
         self._prev_route_potential = route_potential
+        self._arc_hint      = None   # force a global projection on first tick
         self._max_px        = raw.get("px", spawn_px)
         # pre-seed landmarks the spawn already satisfies, so teleports earn no free bonuses
         _spawn_px = raw.get("px", spawn_px)
@@ -821,120 +817,56 @@ class GettingOverItEnv(gym.Env):
             self.file = None
 
     def _reward(self, raw):
-        py       = raw.get("py", 0.0)
-        px       = raw.get("px", 0.0)
-        progress = py + px * PX_WEIGHT
-        route_potential = self._route_potential(px, py)
+        """progress potential, pace bonus, per-step cost and completion bonus; falls cost the ground they lose (Ng et al. 1999)"""
+        py = raw.get("py", 0.0)
+        px = raw.get("px", 0.0)
+        # reject non-finite state and clip the delta: an off-map projection once gave a +2000 spike and NaN gradients
+        if not (np.isfinite(px) and np.isfinite(py)):
+            return -STEP_COST
         self._max_height = max(self._max_height, py)
         self._max_px     = max(self._max_px, px)
 
-        # a small signed delta tells the critic the direction without making falls too costly
-        record_gain = max(0.0, progress - self._max_progress)
-        delta_gain  = progress - self._prev_progress
-        self._prev_progress = progress
-        route_gain = max(0.0, route_potential - self._max_route_potential)
-        route_delta = route_potential - self._prev_route_potential
+        # one hint-windowed projection per tick; a global rescan took ~34% of training time
+        agent_frac = None
+        if self._reference_path is not None:
+            agent_frac, self._arc_hint = self._reference_path.arc_fraction_near(
+                px, py, self._arc_hint)
+            route_potential = float(np.interp(agent_frac,
+                                              self._lm_fracs_xp, self._lm_fp))
+        else:
+            route_potential = self._route_potential(px, py)
+        potential_delta = np.clip(route_potential - self._prev_route_potential,
+                                  -ROUTE_POTENTIAL_STEP_CLIP, ROUTE_POTENTIAL_STEP_CLIP)
+        r = ROUTE_POTENTIAL_SCALE * float(potential_delta)
         self._prev_route_potential = route_potential
 
-        r = 0.0
-        r += ROUTE_POTENTIAL_SCALE * route_gain
-        r += ROUTE_DELTA_REWARD_SCALE * float(np.clip(
-            route_delta,
-            -ROUTE_DELTA_REWARD_CLIP,
-            ROUTE_DELTA_REWARD_CLIP,
-        ))
-
-        # capped so arc progress stays the main term; a lead pays, being behind costs nothing
-        if self._reference_path is not None and PACE_BONUS_SCALE > 0.0:
-            elapsed = float(raw.get("game_time", 0.0)) - self._episode_start
-            agent_frac = self._reference_path.arc_fraction(px, py)
-            expert_frac = self._reference_path.pace_fraction(self._pace_t0 + elapsed)
-            lead = agent_frac - expert_frac
-            if lead > 0.0:
-                r += float(np.clip(PACE_BONUS_SCALE * lead,
-                                   0.0, PACE_BONUS_CLIP))
-        # pay height only while holding route ground, or flinging up and left scored as well as climbing
-        if px >= self._max_px - BACKTRACK_TOLERANCE:
-            r += RECORD_REWARD_SCALE * record_gain
-
-        # charge newly lost ground once; billing the whole deficit each step drove ep_rew_mean to -2800
-        deficit = max(0.0, self._max_px - BACKTRACK_TOLERANCE - px)
-        newly_lost = max(0.0, deficit - self._worst_backtrack)
-        self._worst_backtrack = max(self._worst_backtrack, deficit)
-        if newly_lost > 0.0:
-            r -= BACKTRACK_PENALTY * float(min(newly_lost, BACKTRACK_PENALTY_CLIP))
-        r += DELTA_REWARD_SCALE * float(np.clip(
-            delta_gain,
-            -DELTA_REWARD_CLIP,
-            DELTA_REWARD_CLIP,
-        ))
-
-        progress_made = route_gain > ROUTE_PROGRESS_THRESHOLD
-        if not STALL_ON_ROUTE_ONLY:
-            progress_made = progress_made or record_gain > PROGRESS_THRESHOLD
-
-        if progress_made:
-            self._max_progress = progress
-            self._max_route_potential = max(self._max_route_potential, route_potential)
-            self._stall_steps  = 0
+        # no new best potential this step means a stall
+        route_gain = route_potential - self._max_route_potential
+        if route_gain > ROUTE_PROGRESS_THRESHOLD:
+            self._max_route_potential = route_potential
+            self._stall_steps = 0
         else:
             self._stall_steps += 1
-            self._max_progress = max(self._max_progress, progress)
-            self._max_route_potential = max(self._max_route_potential, route_potential)
 
-        # landmarks are x/y gated so hops near the start don't pay
+        # landmarks still fire for the goal vector and reporting
         _newly = np.nonzero(
             (py >= _LM_PY - LANDMARK_HEIGHT_TOLERANCE)
             & (px >= _LM_PX - LANDMARK_X_TOLERANCE)
         )[0]
         for idx in _newly:
-            idx = int(idx)
-            if idx not in self._landmarks_reached:
-                r += float(_LM_BONUS[idx])
-                self._landmarks_reached.add(idx)
+            self._landmarks_reached.add(int(idx))
 
-        # clipped hard so it can't explode
-        vy = raw.get("vy", 0.0)
-        vx = raw.get("vx", 0.0)
-        r += float(np.clip(
-            VY_REWARD_SCALE * vy + VX_REWARD_SCALE * vx,
-            -VELOCITY_REWARD_CLIP,
-            VELOCITY_REWARD_CLIP,
-        ))
+        # pay only a lead over the expert's pace; the potential already prices being behind
+        if agent_frac is not None and PACE_BONUS_SCALE > 0.0:
+            elapsed = float(raw.get("game_time", 0.0)) - self._episode_start
+            expert_frac = self._reference_path.pace_fraction(self._pace_t0 + elapsed)
+            lead = np.clip(agent_frac - expert_frac, 0.0, PACE_BONUS_LEAD_CLIP)
+            r += PACE_BONUS_SCALE * float(lead)
 
-        # a tiny movement bonus, kept below the step cost so flailing still loses
-        angvel = abs(raw.get("hammer_angvel", 0.0))
-        r += float(np.clip(
-            HAMMER_MOVEMENT_REWARD_SCALE * angvel,
-            0.0,
-            HAMMER_MOVEMENT_REWARD_CLIP,
-        ))
-
-        # pay for advancing; proximity alone made sitting at spawn (-1.0) safer than exploring (+81.5)
-        idx = self._route_index(px, py)
-        gain = idx - self._max_route_index
-        if gain > 0:
-            r += ROUTE_ADVANCE_SCALE * float(gain)
-            self._max_route_index = idx
-            self._idle_steps = 0
-        else:
-            self._idle_steps += 1
-            if self._idle_steps > IDLE_GRACE_STEPS:
-                r -= IDLE_PENALTY
-
-        # cost for straying past a corridor, clipped so being lost doesn't stop the policy moving
-        if ROUTE_POINTS is not None and ROUTE_DEVIATION_SCALE > 0.0:
-            dev = self._route_deviation(px, py) - ROUTE_CORRIDOR
-            if dev > 0.0:
-                r -= ROUTE_DEVIATION_SCALE * float(min(dev, ROUTE_DEVIATION_CLIP))
-
+        # a flat step cost punishes idling and rewards finishing sooner
         r -= STEP_COST
 
-        # truncate big falls from the spawn quickly, rather than wasting minutes below
-        if py < self._spawn_py - FALL_TRUNCATE_MARGIN:
-            r -= 30.0
-
-        # completion bonus
+        # completion must dominate: 1000 is about half the climb's potential, plus a bonus for beating the expert's time
         if raw.get("done", False) and py > COMPLETION_HEIGHT:
             elapsed = raw.get("game_time", 0) - self._episode_start
             r += 1000.0 + max(0.0, 300.0 - elapsed) * 5.0

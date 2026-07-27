@@ -134,8 +134,14 @@ class NativeVecEnv(VecEnv):
                     term[i], trunc[i] = tm, tr
                     active[i] = False
 
-        dones = term | trunc
         obs, raws = self._obs_batch(pool_obs)
+        # a joint blow-up can put NaN or inf in an obs, and one such row NaNs the whole forward pass (crashed twice, at n_updates 32 and 72); truncate, reset and sanitise it
+        bad = ~np.isfinite(obs).all(axis=1)
+        if bad.any():
+            trunc |= bad
+            obs = np.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
+            rewards = np.nan_to_num(rewards, nan=0.0, posinf=0.0, neginf=0.0)
+        dones = term | trunc
         # full info dict every step: SimProgressCallback and MetricsCallback read per-step keys, not info["episode"]
         infos = [_info_dict(self.envs[i], raws[i]) for i in range(n)]
         for i in range(n):
@@ -150,6 +156,7 @@ class NativeVecEnv(VecEnv):
             self._reset_dones(reset_idx)
             pool_obs = self.pool.observe()
             obs2, _ = self._obs_batch(pool_obs)
+            obs2 = np.nan_to_num(obs2, nan=0.0, posinf=0.0, neginf=0.0)
             for i in reset_idx:
                 obs[i] = obs2[i]
         return obs, rewards, dones, infos
@@ -212,6 +219,7 @@ def _init_episode_state(env, raw):
         if hasattr(env, "_route_potential") else 0.0
     env._prev_route_potential = rp
     env._max_route_potential = rp
+    env._arc_hint = None   # force a global projection on first tick
     env._episode_stage = 0
     env._pace_t0 = 0.0
 
@@ -237,7 +245,8 @@ def _info_dict(env, raw):
         "max_px": env._max_px,
         "progress": py + px * E.PX_WEIGHT,
         "max_progress": env._max_progress,
-        "route_potential": env._route_potential(px, py) if hasattr(env, "_route_potential") else 0.0,
+        # reuse the projection _reward already made this tick rather than a second arc scan; this is logging only
+        "route_potential": getattr(env, "_prev_route_potential", 0.0),
         "max_route_potential": env._max_route_potential,
         "landmark_count": len(env._landmarks_reached),
         "height_gained": env._max_height - env._spawn_py,
