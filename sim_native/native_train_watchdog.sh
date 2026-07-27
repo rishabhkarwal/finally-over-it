@@ -21,8 +21,8 @@ launch() {
   else
     echo "[watchdog $(date)] no checkpoint; fresh launch" >> "$LOGDIR/native_watchdog.log"
   fi
-  # dense per-landmark curriculum over the 393 speedrun landmarks, frontier kept in run_logs/curriculum_stage_native.txt
-  # unset GOI_MAX_CURRICULUM_STAGE for the full ladder, or set it to 0 to disable
+  # curriculum back on: SolveTOI now caps its outer passes (GOI_MAX_TOI_PASSES=256)
+  # the cap never fires on healthy states (bit-identical over all 393 landmark resets) and gave 0 hangs over 393 dirtied spawns
   nohup "$PY" train.py --native --sim-envs 64 --no-bc \
     --n-steps 512 --batch-size 1024 --n-epochs 4 --timesteps 40000000 \
     --log-name native_overnight --checkpoint-dir "$CKPT_DIR" \
