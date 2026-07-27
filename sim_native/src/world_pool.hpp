@@ -77,6 +77,40 @@ public:
         n_ = n;
     }
 
+    // canonical placed rig pose as (dx, dy, angle) from the pot, in rig order; a reset translates it, matching backend._place_rig after the settle
+    struct RigOffset { int role; float dx, dy, angle; };
+
+    // place world i's rig with the pot at (px, py), the cursor on the tip and motors off; call snap_all and settle after
+    void place(int i, float px, float py) {
+        static const RigOffset OFF[7] = {
+            {5,  0.000000000f,  0.000000000f, -0.001560324f}, // Player
+            {3,  0.032236900f,  0.353165390f,  0.000000000f}, // Hub
+            {2,  0.032236900f,  0.353165620f, -0.653677118f}, // Slider
+            {10, -0.257493100f, 0.575106500f,  2.487915501f}, // Handle
+            {9,  0.674020000f, -0.136132480f,  2.489490224f}, // PoleMiddle
+            {11, 1.564100000f, -0.772900000f,  2.507881055f}, // Tip
+            {13, 1.564100000f, -0.772900000f,  0.000000000f}, // Cursor
+        };
+        GOIWorld& w = *worlds_[i];
+        for (const auto& o : OFF) {
+            b2Body* b = w.bodies[o.role];
+            b->SetTransform(b2Vec2(px + o.dx, py + o.dy), o.angle);
+            b->SetLinearVelocity(b2Vec2(0.0f, 0.0f));
+            b->SetAngularVelocity(0.0f);
+        }
+    }
+
+    // reset all worlds to their targets with SimBackend's cadence: snap(reset=True), 30-tick settle, snap(reset=False); the caller runs the outer settle
+    void reset_place(const float* px, const float* py) {
+        pool_->parallel_for(n_, [&](int i) {
+            place(i, px[i], py[i]);
+            ctls_[i]->snap_cursor_to_hammer(true);
+        });
+        std::vector<float> a(2 * n_, 0.0f), o((size_t)OBS_PHYS * n_);
+        for (int t = 0; t < 30; ++t) step(a.data(), o.data());
+        pool_->parallel_for(n_, [&](int i) { ctls_[i]->snap_cursor_to_hammer(false); });
+    }
+
     int n() const { return n_; }
     int obs_dim() const { return OBS_PHYS; }
     GOIWorld& world(int i) { return *worlds_[i]; }
