@@ -59,7 +59,13 @@ inline ClosestStaticRayCast cast_static(b2World* world, b2Vec2 origin,
     b2Vec2 p2(origin.x + (float)(std::cos(angle)) * range,
               origin.y + (float)(std::sin(angle)) * range);
     ClosestStaticRayCast cb;
-    world->RayCast(&cb, origin, p2);
+    // skip zero or NaN rays: b2DynamicTree::RayCast asserts on them, and pybox2d, with asserts off, reports no hit
+    b2Vec2 d = p2 - origin;
+    float len2 = d.x * d.x + d.y * d.y;
+    if (std::isfinite(origin.x) && std::isfinite(origin.y) &&
+        std::isfinite(len2) && len2 > 0.0f) {
+        world->RayCast(&cb, origin, p2);
+    }
     return cb;
 }
 
