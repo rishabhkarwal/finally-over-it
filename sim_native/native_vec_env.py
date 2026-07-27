@@ -104,41 +104,52 @@ class NativeVecEnv(VecEnv):
 
     def step_wait(self):
         n = self.num_envs
-        # action smoothing and mouse mapping per env, as environment.step
+        # action clip, smoothing and mouse mapping, as environment.step
+        acts = np.clip(self._actions, self.action_space.low, self.action_space.high)
         mouse = np.empty((n, 2), np.float32)
         for i, env in enumerate(self.envs):
-            env._smooth_action = (E.ACTION_SMOOTHING * self._actions[i]
+            env._smooth_action = (E.ACTION_SMOOTHING * acts[i]
                                   + (1.0 - E.ACTION_SMOOTHING) * env._smooth_action)
             mouse[i] = env._smooth_action * E.ACTION_DELTA_SCALE
 
         rewards = np.zeros(n, np.float32)
-        dones = np.zeros(n, bool)
-        infos = [{} for _ in range(n)]
+        term = np.zeros(n, bool)
+        trunc = np.zeros(n, bool)
         pool_obs = None
+        raws = None
+        # run the full ACTION_REPEAT for the whole batch; a done env's later ticks are ignored, as its reward stops once term or trunc latches
+        active = np.ones(n, bool)
         for _rep in range(E.ACTION_REPEAT):
             pool_obs = self.pool.step(mouse)
-            self._game_time += self.envs[0]._world_dt if hasattr(self.envs[0], "_world_dt") else (1.0 / 120.0)
+            self._game_time += (1.0 / 120.0)
             _, raws = self._obs_batch(pool_obs)
             for i, env in enumerate(self.envs):
-                r = env._reward(raws[i])
+                if not active[i]:
+                    continue
+                r = env._reward(raws[i])  # real reward, with stall and landmark side effects
                 r -= E.ACTION_COST * float(np.mean(env._smooth_action ** 2))
                 rewards[i] += r
-                term, trunc = _episode_end(env, raws[i], self._game_time[i])
-                if term or trunc:
-                    dones[i] = True
-            if dones.any():
-                break
+                tm, tr = _episode_end(env, raws[i], self._game_time[i])
+                if tm or tr:
+                    term[i], trunc[i] = tm, tr
+                    active[i] = False
 
+        dones = term | trunc
         obs, raws = self._obs_batch(pool_obs)
+        # full info dict every step: SimProgressCallback and MetricsCallback read per-step keys, not info["episode"]
+        infos = [_info_dict(self.envs[i], raws[i]) for i in range(n)]
+        for i in range(n):
+            if trunc[i] and not term[i]:
+                infos[i]["TimeLimit.truncated"] = True
+
         # auto-reset done envs to the start, as the VecEnv contract needs
         reset_idx = np.nonzero(dones)[0]
         if len(reset_idx):
             for i in reset_idx:
                 infos[i]["terminal_observation"] = obs[i].copy()
-                infos[i].update(_episode_info(self.envs[i], raws[i]))
             self._reset_dones(reset_idx)
             pool_obs = self.pool.observe()
-            obs2, raws2 = self._obs_batch(pool_obs)
+            obs2, _ = self._obs_batch(pool_obs)
             for i in reset_idx:
                 obs[i] = obs2[i]
         return obs, rewards, dones, infos
@@ -216,11 +227,22 @@ def _episode_end(env, raw, game_time):
     return terminated, truncated
 
 
-def _episode_info(env, raw):
+def _info_dict(env, raw):
+    """the same info dict as environment.step, so the callbacks read the same keys"""
+    px = raw.get("px", 0.0)
+    py = raw.get("py", 0.0)
     return {
-        "height": raw.get("py", 0),
+        "height": py,
         "max_height": env._max_height,
-        "height_gained": env._max_height - env._spawn_py,
+        "max_px": env._max_px,
+        "progress": py + px * E.PX_WEIGHT,
+        "max_progress": env._max_progress,
+        "route_potential": env._route_potential(px, py) if hasattr(env, "_route_potential") else 0.0,
+        "max_route_potential": env._max_route_potential,
         "landmark_count": len(env._landmarks_reached),
+        "height_gained": env._max_height - env._spawn_py,
+        "landmarks_earned": len(env._landmarks_reached) - env._seeded_landmarks,
         "curriculum_stage": env._episode_stage,
+        "game_time": raw.get("game_time", 0),
+        "completed": bool(raw.get("done", False)) and py > E.COMPLETION_HEIGHT,
     }
