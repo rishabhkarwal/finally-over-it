@@ -162,6 +162,18 @@ public:
         });
     }
 
+    // viewer state, 5 floats per world, read-only: [pot_x, pot_y, pot_angle, tip_x, tip_y]
+    void render_state(float* out) {
+        for (int i = 0; i < n_; ++i) {
+            GOIWorld& w = *worlds_[i];
+            b2Vec2 pp = w.pot->GetPosition();
+            b2Vec2 tp = w.tip->GetPosition();
+            float* o = out + (size_t)i * 5;
+            o[0] = pp.x; o[1] = pp.y; o[2] = w.pot->GetAngle();
+            o[3] = tp.x; o[4] = tp.y;
+        }
+    }
+
 private:
     std::string spec_path_;
     int n_ = 0;
