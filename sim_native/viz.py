@@ -148,7 +148,8 @@ def main():
     scale = 12.0
     # line-art palette: near-black canvas, thin grey strokes and one warm accent for the leader
     BG = Color(12, 13, 17, 255)
-    TERR = Color(58, 64, 80, 255)
+    # terrain gets a clear light stroke, as the most legible thing on screen
+    TERR = Color(150, 160, 180, 255)
     # the swarm: soft blue, low alpha, outlines only
     SWARM = Color(120, 150, 210, 70)
     SWARM_SHAFT = Color(150, 170, 210, 55)
