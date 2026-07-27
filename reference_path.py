@@ -108,6 +108,64 @@ class ReferencePath:
         along = self.cum[kg] + t[k] * self._dcum[kg]
         return float(np.clip(along / self.total, 0.0, 1.0)), kg
 
+    def arc_fraction_near_batch(self, px, py, hint, window=64):
+        """
+        arc_fraction_near over N rows at once, matching N sequential calls row for row (hint -1 means a full scan)
+
+        out-of-window entries are masked to +inf rather than clipped, so argmin ties break to the same index as a slice
+        """
+        px = np.asarray(px, np.float64)
+        py = np.asarray(py, np.float64)
+        hint = np.asarray(hint)
+        n = px.shape[0]
+        nseg = len(self._ax)
+        if self.total <= 0.0:
+            return np.zeros(n), np.zeros(n, np.int64)
+
+        has_hint = hint >= 0
+        # hinted rows get a window of candidates with an in-range mask; unhinted rows take the global path
+        offs = np.arange(-window, window + 1)                 # (W,)
+        cand = hint[:, None] + offs[None, :]                  # (N, W)
+        inrange = (cand >= 0) & (cand < nseg)
+        cand_c = np.clip(cand, 0, nseg - 1)                   # safe gather indices
+
+        ax = self._ax[cand_c]; ay = self._ay[cand_c]
+        ex = self._ex[cand_c]; ey = self._ey[cand_c]
+        seg2 = self._seg2[cand_c]
+        t = ((px[:, None] - ax) * ex + (py[:, None] - ay) * ey) / seg2
+        t = np.clip(t, 0.0, 1.0)
+        d2 = (ax + t * ex - px[:, None]) ** 2 + (ay + t * ey - py[:, None]) ** 2
+        d2 = np.where(inrange, d2, np.inf)  # out of window, so +inf
+        jbest = np.argmin(d2, axis=1)  # (N,) column within the window
+        kg = cand[np.arange(n), jbest]  # global segment index
+
+        # rows whose best sits on a window edge, plus unhinted rows, get a full global scan
+        lo = hint - window
+        hi = hint + window + 1
+        on_left_edge = (jbest == 0) & (lo > 0)
+        on_right_edge = (jbest == 2 * window) & (hi < nseg)
+        need_global = (~has_hint) | (has_hint & (on_left_edge | on_right_edge))
+
+        if need_global.any():
+            gi = np.nonzero(need_global)[0]
+            gpx = px[gi][:, None]; gpy = py[gi][:, None]
+            tg = ((gpx - self._ax) * self._ex + (gpy - self._ay) * self._ey) / self._seg2
+            tg = np.clip(tg, 0.0, 1.0)
+            dg = (self._ax + tg * self._ex - gpx) ** 2 + (self._ay + tg * self._ey - gpy) ** 2
+            kgg = np.argmin(dg, axis=1)
+            kg = kg.copy()
+            kg[gi] = kgg
+            # recompute t at the chosen segment
+            tsel = tg[np.arange(len(gi)), kgg]
+        # arc length at the chosen segment for every row
+        tk = t[np.arange(n), jbest]
+        if need_global.any():
+            tk = tk.copy()
+            tk[gi] = tsel
+        along = self.cum[kg] + tk * self._dcum[kg]
+        frac = np.clip(along / self.total, 0.0, 1.0)
+        return frac, kg.astype(np.int64)
+
     def potential(self, px, py):
         """arc-length progress in the reward's numeric range"""
         return self.arc_fraction(px, py) * self.potential_scale

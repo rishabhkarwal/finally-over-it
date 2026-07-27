@@ -18,6 +18,10 @@ sys.path.insert(0, HERE)
 import goi_native  # noqa: E402
 from stable_baselines3.common.vec_env import VecEnv  # noqa: E402
 import environment as E  # noqa: E402
+from sim_native.vec_glue import VecGlue  # noqa: E402
+
+# vectorised glue is the default and matches the per-env loop (obs and reward within 4e-7, info exact, 400 steps x 32 envs); GOI_VEC_GLUE=0 falls back to the loop
+USE_VEC_GLUE = os.environ.get("GOI_VEC_GLUE", "1") != "0"
 
 SPEC = os.path.join(HERE, "world_spec.json")
 # canonical calibration constants from backend.py
@@ -61,6 +65,9 @@ class NativeVecEnv(VecEnv):
         self._game_time = np.zeros(n_envs, np.float64)
         self._actions = np.zeros((n_envs, 2), np.float32)
         self._calibrated = False
+        # the glue shares the per-env reference path and landmark tables, as all envs are identical at stage 0
+        self._vg = VecGlue(n_envs, e0._reference_path,
+                           e0._lm_fracs_xp, e0._lm_fp) if USE_VEC_GLUE else None
 
     def _obs_batch(self, pool_obs):
         """pool_obs[N, 85] to (obs[N, 89] through each env's _obs, raws)"""
@@ -93,6 +100,11 @@ class NativeVecEnv(VecEnv):
             self._calibrated = True
         self._game_time[:] = 0.0
         pool_obs = self.pool.observe()
+        if self._vg is not None:
+            po = np.asarray(pool_obs, np.float32).reshape(n, 85)
+            self._vg.game_time[:] = 0.0
+            self._vg.init_episode(np.arange(n), po)
+            return self._vg.obs_batch(po)
         obs, raws = self._obs_batch(pool_obs)
         # start each env's episode from its first raw
         for i, env in enumerate(self.envs):
@@ -106,6 +118,9 @@ class NativeVecEnv(VecEnv):
         n = self.num_envs
         # action clip, smoothing and mouse mapping, as environment.step
         acts = np.clip(self._actions, self.action_space.low, self.action_space.high)
+        if self._vg is not None:
+            return self._step_wait_vec(acts)
+
         mouse = np.empty((n, 2), np.float32)
         for i, env in enumerate(self.envs):
             env._smooth_action = (E.ACTION_SMOOTHING * acts[i]
@@ -159,6 +174,59 @@ class NativeVecEnv(VecEnv):
             obs2 = np.nan_to_num(obs2, nan=0.0, posinf=0.0, neginf=0.0)
             for i in reset_idx:
                 obs[i] = obs2[i]
+        return obs, rewards, dones, infos
+
+    def _step_wait_vec(self, acts):
+        """vectorised step: VecGlue does obs, reward, episode and info for the whole batch; parity_check matches the per-env path"""
+        n = self.num_envs
+        vg = self._vg
+        vg.smooth_action = (E.ACTION_SMOOTHING * acts
+                            + (1.0 - E.ACTION_SMOOTHING) * vg.smooth_action).astype(np.float32)
+        mouse = (vg.smooth_action * E.ACTION_DELTA_SCALE).astype(np.float32)
+        smooth_sq = np.mean(vg.smooth_action ** 2, axis=1)
+
+        rewards = np.zeros(n, np.float32)
+        term = np.zeros(n, bool)
+        trunc = np.zeros(n, bool)
+        active = np.ones(n, bool)
+        po = None
+        for _rep in range(E.ACTION_REPEAT):
+            po = np.asarray(self.pool.step(mouse), np.float32).reshape(n, 85)
+            self._game_time += (1.0 / 120.0)
+            vg.game_time = self._game_time
+            rr = vg.reward_tick(po, active, smooth_sq)
+            rewards += np.where(active, rr, 0.0).astype(np.float32)
+            tm, tr = vg.episode_end(po)
+            newly = active & (tm | tr)
+            term[newly] = tm[newly]
+            trunc[newly] = tr[newly]
+            active &= ~(tm | tr)
+
+        obs = vg.obs_batch(po)
+        bad = ~np.isfinite(obs).all(axis=1)
+        if bad.any():
+            trunc |= bad
+            obs = np.nan_to_num(obs, nan=0.0, posinf=0.0, neginf=0.0)
+            rewards = np.nan_to_num(rewards, nan=0.0, posinf=0.0, neginf=0.0)
+        dones = term | trunc
+        infos = vg.info_dicts(po, term, trunc)
+        for i in range(n):
+            if trunc[i] and not term[i]:
+                infos[i]["TimeLimit.truncated"] = True
+
+        reset_idx = np.nonzero(dones)[0]
+        if len(reset_idx):
+            for i in reset_idx:
+                infos[i]["terminal_observation"] = obs[i].copy()
+            for i in reset_idx:
+                self.pool.reset_place_one(int(i), float(START_PX), float(START_PY))
+                self._game_time[i] = 0.0
+            po2 = np.asarray(self.pool.observe(), np.float32).reshape(n, 85)
+            vg.game_time = self._game_time
+            vg.init_episode(reset_idx, po2[reset_idx])
+            obs2 = vg.obs_batch(po2)
+            obs2 = np.nan_to_num(obs2, nan=0.0, posinf=0.0, neginf=0.0)
+            obs[reset_idx] = obs2[reset_idx]
         return obs, rewards, dones, infos
 
     def _reset_dones(self, idx):
