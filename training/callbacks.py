@@ -20,6 +20,7 @@ class MetricsCallback(BaseCallback):
         self._episode_stages = []
         self._episode_gained = []
         self._episode_earned = []
+        self._episode_reward = []
         self._completed = 0
 
     def _on_step(self):
@@ -47,6 +48,9 @@ class MetricsCallback(BaseCallback):
                 current_gained.append(float(info["height_gained"]))
             if "landmarks_earned" in info:
                 current_earned.append(float(info["landmarks_earned"]))
+            # total per-tick reward over the episode, which does not depend on spawn; only present on an episode's last step
+            if "episode_reward" in info:
+                self._episode_reward.append(float(info["episode_reward"]))
 
             ep = info.get("episode")
             if not ep:
@@ -82,6 +86,7 @@ class MetricsCallback(BaseCallback):
         self._record_current("env/current_landmarks_earned", current_earned)
         self._record_episode("env/episode_height_gained", self._episode_gained)
         self._record_episode("env/episode_landmarks_earned", self._episode_earned)
+        self._record_episode("env/episode_reward_delta", self._episode_reward)
         self._record_episode("env/episode_max_height", self._episode_heights)
         self._record_episode("env/episode_max_progress", self._episode_progress)
         self._record_episode("env/episode_route", self._episode_route_potential)
@@ -281,7 +286,7 @@ class NativeStageZeroEval(BaseCallback):
             if src is not None and hasattr(dst, "obs_rms"):
                 dst.obs_rms = src.obs_rms
 
-            gained, earned, done = [], [], 0
+            gained, earned, rew, done = [], [], [], 0
             obs = env.reset()
             # bail after a generous step budget so a stuck eval cannot stall training as the reset-spin bug did
             for _ in range(self.episodes * 4000):
@@ -293,13 +298,16 @@ class NativeStageZeroEval(BaseCallback):
                     if dns[i]:
                         gained.append(float(info.get("height_gained", 0.0)))
                         earned.append(float(info.get("landmarks_earned", 0.0)))
+                        rew.append(float(info.get("episode_reward", 0.0)))
                         done += 1
             if gained:
                 self.logger.record("eval/native_height_gained", float(np.mean(gained)))
                 self.logger.record("eval/native_landmarks_earned", float(np.mean(earned)))
+                self.logger.record("eval/native_reward_delta", float(np.mean(rew)))
                 print(f"[native eval @ {self.num_timesteps}] from real start: "
                       f"landmarks_earned={np.mean(earned):.2f} "
                       f"height_gained={np.mean(gained):.2f} "
+                      f"reward_delta={np.mean(rew):.2f} "
                       f"(n={len(gained)})", flush=True)
         except Exception as exc:                     # never let eval kill a run
             print(f"[warn] native stage-0 eval skipped: {type(exc).__name__}: {exc}", flush=True)

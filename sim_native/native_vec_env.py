@@ -189,6 +189,8 @@ class NativeVecEnv(VecEnv):
         self._curriculum = NativeCurriculum(np.random.default_rng())
         # set only by the stage-0 eval: every reset spawns at the real start
         self.force_stage0 = False
+        # per-env episode reward; reward is per-tick deltas, so the total is spawn-independent; logged as episode_reward
+        self._ep_reward = np.zeros(n_envs, np.float32)
 
     def _obs_batch(self, pool_obs):
         """pool_obs[N, 85] to (obs[N, 89] through each env's _obs, raws)"""
@@ -222,6 +224,7 @@ class NativeVecEnv(VecEnv):
 
     def reset(self):
         n = self.num_envs
+        self._ep_reward[:] = 0.0
         stages, px, py = self._sample_stages(n)
         self.pool.reset_place(px, py)
         # outer 30-tick zero-input settle, as SimBackend does before the first obs
@@ -345,9 +348,14 @@ class NativeVecEnv(VecEnv):
             rewards = np.nan_to_num(rewards, nan=0.0, posinf=0.0, neginf=0.0)
         dones = term | trunc
         infos = vg.info_dicts(po, term, trunc)
+        # spawn-independent delta reward: add this step, and report and zero it for episodes that just ended
+        self._ep_reward += rewards
         for i in range(n):
             if trunc[i] and not term[i]:
                 infos[i]["TimeLimit.truncated"] = True
+            if dones[i]:
+                infos[i]["episode_reward"] = float(self._ep_reward[i])
+                self._ep_reward[i] = 0.0
 
         reset_idx = np.nonzero(dones)[0]
         if len(reset_idx):
