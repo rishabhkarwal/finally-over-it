@@ -58,13 +58,6 @@ EPISODE_BASE_S   = _float_env("GOI_EPISODE_BASE_S", 300.0)  # 5 min base per epi
 EPISODE_PER_UNIT = _float_env("GOI_EPISODE_PER_UNIT", 10.0)  # +10 s per unit of max height reached
 STALL_BASE       = _int_env("GOI_STALL_BASE", 500)           # physics steps without progress
 STALL_PER_UNIT   = _int_env("GOI_STALL_PER_UNIT", 20)
-PROGRESS_THRESHOLD = _float_env("GOI_PROGRESS_THRESHOLD", 0.05)
-STALL_ON_ROUTE_ONLY = _int_env("GOI_STALL_ON_ROUTE_ONLY", 0) != 0
-# how far the pot may slip back and still earn height, so rocking is free but flinging back is not
-BACKTRACK_TOLERANCE = _float_env("GOI_BACKTRACK_TOLERANCE", 1.5)
-# cost per unit lost behind the furthest x, clipped so falls don't make the policy afraid to climb
-BACKTRACK_PENALTY      = _float_env("GOI_BACKTRACK_PENALTY", 0.75)
-BACKTRACK_PENALTY_CLIP = _float_env("GOI_BACKTRACK_PENALTY_CLIP", 8.0)
 RESET_ATTEMPTS      = 8    # reset tries before falling back to the start spawn
 RESET_SETTLE_STEPS  = 20   # frames to let a transient post-reset wedge clear itself
 RESET_REPAIR_STEPS  = 50
@@ -75,20 +68,6 @@ SOCKET_TIMEOUT      = _float_env("GOI_SOCKET_TIMEOUT", 300.0)
 # terrain rays from the plugin, anticlockwise from +x; must match TERRAIN_RAYS in HarmonyPatches.cs
 GOAL_DISTANCE_SCALE = 40.0
 
-# dense route polyline from human play, built by tools/build_route.py
-ROUTE_FILE = os.environ.get("GOI_ROUTE_FILE", "route.npy")
-ROUTE_DEVIATION_SCALE = _float_env("GOI_ROUTE_DEVIATION_SCALE", 0.15)
-ROUTE_CORRIDOR        = _float_env("GOI_ROUTE_CORRIDOR", 3.0)
-ROUTE_DEVIATION_CLIP  = _float_env("GOI_ROUTE_DEVIATION_CLIP", 20.0)
-# pay per route point advanced; after the grace period, charge per step without advance
-ROUTE_ADVANCE_SCALE = _float_env("GOI_ROUTE_ADVANCE_SCALE", 2.0)
-IDLE_PENALTY        = _float_env("GOI_IDLE_PENALTY", 0.08)
-IDLE_GRACE_STEPS    = _int_env("GOI_IDLE_GRACE_STEPS", 60)
-try:
-    _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ROUTE_FILE)
-    ROUTE_POINTS = np.load(_rp).astype(np.float32) if os.path.exists(_rp) else None
-except Exception:
-    ROUTE_POINTS = None
 TERRAIN_RAYS = 32
 # the tip is the part that hooks geometry
 TIP_RAYS = 8
@@ -599,7 +578,6 @@ class GettingOverItEnv(gym.Env):
         self._seeded_landmarks = 0
         self._episode_stage    = 0
         self._worst_backtrack  = 0.0
-        self._max_route_index  = 0.0
         self._idle_steps       = 0
 
         self._connect()
@@ -737,8 +715,6 @@ class GettingOverItEnv(gym.Env):
         # record what the spawn gave for free, so progress is reported net of it
         self._seeded_landmarks = len(self._landmarks_reached)
         self._worst_backtrack  = 0.0
-        self._max_route_index  = self._route_index(raw.get("px", spawn_px),
-                                                   raw.get("py", spawn_py))
         self._idle_steps       = 0
         self._stall_steps   = 0
         self._smooth_action = np.zeros(2, dtype=np.float32)
@@ -893,20 +869,6 @@ class GettingOverItEnv(gym.Env):
             float(np.clip(dist / GOAL_DISTANCE_SCALE, 0.0, 1.0)),
             float(len(self._landmarks_reached) / len(LANDMARKS)),
         )
-
-    def _route_index(self, px, py):
-        """route progress as a point index, since distance from the line alone lets the policy sit at spawn"""
-        if ROUTE_POINTS is None:
-            return 0.0
-        d2 = (ROUTE_POINTS[:, 0] - px) ** 2 + (ROUTE_POINTS[:, 1] - py) ** 2
-        return float(d2.argmin())
-
-    def _route_deviation(self, px, py):
-        """distance from the route polyline, giving a signal between the sparse landmarks"""
-        if ROUTE_POINTS is None:
-            return 0.0
-        d2 = (ROUTE_POINTS[:, 0] - px) ** 2 + (ROUTE_POINTS[:, 1] - py) ** 2
-        return float(np.sqrt(d2.min()))
 
     def _route_potential(self, px, py):
         # with a TAS reference, progress is the projection onto the expert's polyline, scaled to [0, len(LANDMARKS)]
