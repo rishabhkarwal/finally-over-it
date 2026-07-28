@@ -43,6 +43,8 @@ _N_LM = len(E._LM_PX)                         # 393 landmarks
 _MAX_STAGE = min(_N_LM, int(os.environ.get("GOI_MAX_CURRICULUM_STAGE", str(_N_LM))))
 # episodes that must reach frontier + 1 before it advances
 _ADVANCE_EPISODES = int(os.environ.get("GOI_CURRICULUM_ADVANCE_EPISODES", "5"))
+# share of spawns drawn from the whole ladder, so upper terrain is practised before the frontier gets there; 0 gives the pure frontier curriculum
+_EXPLORE_SHARE = float(os.environ.get("GOI_CURRICULUM_EXPLORE_SHARE", "0.20"))
 _STAGE_FILE = os.path.join(ROOT, "run_logs", "curriculum_stage_native.txt")
 
 
@@ -108,15 +110,26 @@ class NativeCurriculum:
             pass
 
     def sample_stage(self):
-        """favour the real start and the frontier, else any unlocked stage, as environment._sample_stage"""
+        """
+        hybrid curriculum: the frontier gates the reachable region, but a fixed share spawns across the whole route so one hard move can't block the mountain
+          START_SHARE     the real start, which must always work
+          FRONTIER_SHARE  the current frontier stage
+          EXPLORE_SHARE   any landmark in 1.._MAX_STAGE
+          remainder       uniform over [0, frontier]
+        """
         top = self.frontier
-        if top <= 0:
+        if top <= 0 and _EXPLORE_SHARE <= 0:
             return 0
         r = self.rng.random()
         if r < E.CURRICULUM_START_SHARE:
             return 0
-        if r < E.CURRICULUM_START_SHARE + E.CURRICULUM_FRONTIER_SHARE:
+        if top > 0 and r < E.CURRICULUM_START_SHARE + E.CURRICULUM_FRONTIER_SHARE:
             return top
+        if r < E.CURRICULUM_START_SHARE + E.CURRICULUM_FRONTIER_SHARE + _EXPLORE_SHARE:
+            # full-route exploration: any landmark on the mountain
+            return int(self.rng.integers(1, _MAX_STAGE + 1))
+        if top <= 0:
+            return 0
         return int(self.rng.integers(0, top + 1))
 
     def on_episode_end(self, reached_next_stage):
