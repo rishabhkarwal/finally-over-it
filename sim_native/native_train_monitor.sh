@@ -23,7 +23,8 @@ newest_ckpt_mtime() {
   [ -n "$f" ] && stat -f %m "$f" 2>/dev/null || echo 0
 }
 
-train_pid()    { pgrep -f "train.py --native"; }
+# match only the Python process running train.py: pgrep -f also matched health checks and the watchdog's launch line, so a stalled run looked alive
+train_pid()    { pgrep -f "Python train.py --native"; }
 watchdog_pid() { pgrep -f "native_train_watchdog.sh"; }
 
 start_watchdog() {

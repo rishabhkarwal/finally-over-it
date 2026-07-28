@@ -5,7 +5,8 @@ CKPT_DIR="./checkpoints_native"
 LOGDIR="run_logs"
 PY="$HOME/Projects/goi/venv/bin/python"
 
-is_running() { pgrep -f "train.py --native" >/dev/null 2>&1; }
+# match only the Python process: a health check or this script's launch line also contains "train.py --native" and made a dead run look alive
+is_running() { pgrep -f "Python train.py --native" >/dev/null 2>&1; }
 
 launch() {
   local ts; ts=$(date +%Y%m%d_%H%M%S)
