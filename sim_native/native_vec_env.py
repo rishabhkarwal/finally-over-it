@@ -5,6 +5,7 @@ each sub-env is a GettingOverItEnv used only for its per-env logic (_obs, _goal_
 the `raw` dict is rebuilt from the pool's 85-dim physics vector, so every reward and obs path runs unchanged
 reset places px and py only
 """
+import json
 import os
 import sys
 
@@ -45,12 +46,34 @@ _ADVANCE_EPISODES = int(os.environ.get("GOI_CURRICULUM_ADVANCE_EPISODES", "5"))
 _STAGE_FILE = os.path.join(ROOT, "run_logs", "curriculum_stage_native.txt")
 
 
+# per-landmark +y spawn lifts from run_logs/curriculum_spawn_lifts.json
+#
+# ~48 landmarks embed the rig in terrain, and the 40-200+ contacts made each reset's TOI solve 130-213 ms against a 4 ms median
+# lifting clears the embed to the healthy ~8 contacts; landmarks 76 and 296 can't be cleared within 8 units, so they stay reward targets but not spawns
+_LIFTS_FILE = os.path.join(os.path.dirname(__file__), "curriculum_spawn_lifts.json")
+try:
+    with open(_LIFTS_FILE) as _lf:
+        _SPAWN_LIFTS = [float(x) for x in json.load(_lf)]
+    if len(_SPAWN_LIFTS) != _N_LM:
+        _SPAWN_LIFTS = [0.0] * _N_LM
+except (OSError, ValueError):
+    _SPAWN_LIFTS = [0.0] * _N_LM
+_UNSOLVABLE_SPAWN = {k for k, v in enumerate(_SPAWN_LIFTS) if v >= 8.0}
+
+
+def _lm_spawn(k):
+    """(px, py) for landmark k with its lift; unsolvable landmarks map to the nearest lower solvable one"""
+    k = max(0, min(k, _N_LM - 1))
+    while k in _UNSOLVABLE_SPAWN and k > 0:
+        k -= 1
+    return float(E._LM_PX[k]), float(E._LM_PY[k]) + _SPAWN_LIFTS[k]
+
+
 def _stage_spawn(stage):
     """(px, py) for a stage: 0 is the real start, K is landmark K-1"""
     if stage <= 0:
         return float(START_PX), float(START_PY)
-    k = min(stage, _N_LM) - 1
-    return float(E._LM_PX[k]), float(E._LM_PY[k])
+    return _lm_spawn(min(stage, _N_LM) - 1)
 
 
 class NativeCurriculum:

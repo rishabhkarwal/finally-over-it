@@ -17,6 +17,7 @@
 */
 
 #include <Box2D/Dynamics/b2World.h>
+#include <cstdio>
 #include <Box2D/Dynamics/b2Body.h>
 #include <Box2D/Dynamics/b2Fixture.h>
 #include <Box2D/Dynamics/b2Island.h>
@@ -597,13 +598,17 @@ void b2World::SolveTOI(const b2TimeStep& step)
 
 	// Find TOI events and solve them.
 	// GOI: cap the outer TOI passes, since a freshly placed rig can regenerate tiny-alpha contacts forever and spin one core at 100%
-	// healthy steps resolve in under 5 passes, so the cap never changes converging steps
-	const int32 GOI_MAX_TOI_PASSES = 256;
+	// healthy steps resolve in under 5 passes, so the cap never changes converging steps; hitting it means a body is embedded in terrain, so break and log
+	// spawns are sanitised offline, so a hit means a new state needs sanitising
+	const int32 GOI_MAX_TOI_PASSES = 16;
 	int32 goiToiPasses = 0;
 	for (;;)
 	{
 		if (++goiToiPasses > GOI_MAX_TOI_PASSES)
 		{
+			fprintf(stderr, "[GOI] SolveTOI pass cap hit (%d) — embedded body / "
+			                "unsanitized spawn; breaking degenerate TOI loop\n",
+			        GOI_MAX_TOI_PASSES);
 			break;
 		}
 		// Find the first TOI.
