@@ -11,17 +11,28 @@ launch() {
   local ts; ts=$(date +%Y%m%d_%H%M%S)
   local log="$LOGDIR/native_train_${ts}.log"
   # newest checkpoint and its vecnormalize; build the args as an array so paths never word-split
-  local ckpt vn; local -a resume=()
+  local ckpt vn steps; local -a resume=()
   ckpt=$(ls -t "$CKPT_DIR"/goi_ppo_*_steps.zip 2>/dev/null | head -1)
   if [ -n "$ckpt" ]; then
-    vn=$(ls -t "$CKPT_DIR"/goi_ppo_vecnormalize_*_steps.pkl 2>/dev/null | head -1)
+    # pair by step number, not mtime: an interrupted save could pair a VecNormalize from another step; fall back to mtime only with no match
+    steps=$(basename -- "$ckpt" | sed -n 's/^goi_ppo_\([0-9][0-9]*\)_steps\.zip$/\1/p')
+    vn=""
+    if [ -n "$steps" ]; then
+      vn=$(ls -t "$CKPT_DIR"/goi_ppo_vecnormalize_"${steps}"_steps.pkl 2>/dev/null | head -1)
+    fi
+    if [ -z "$vn" ]; then
+      vn=$(ls -t "$CKPT_DIR"/goi_ppo_vecnormalize_*_steps.pkl 2>/dev/null | head -1)
+      if [ -n "$vn" ]; then
+        echo "[watchdog $(date)] WARNING: no exact-step vecnormalize match for $ckpt (steps=$steps); falling back to newest-by-mtime $vn" >> "$LOGDIR/native_watchdog.log"
+      fi
+    fi
     resume=(--resume "$ckpt")
     [ -n "$vn" ] && resume+=(--vecnorm "$vn")
     echo "[watchdog $(date)] resuming from $ckpt" >> "$LOGDIR/native_watchdog.log"
   else
     echo "[watchdog $(date)] no checkpoint; fresh launch" >> "$LOGDIR/native_watchdog.log"
   fi
-  # curriculum back on: SolveTOI now caps its outer passes (GOI_MAX_TOI_PASSES=256)
+  # curriculum back on: SolveTOI now caps its outer passes with GOI_MAX_TOI_PASSES=16, a compile-time constant in b2World.cpp, not an env var
   # the cap never fires on healthy states (bit-identical over all 393 landmark resets) and gave 0 hangs over 393 dirtied spawns
   nohup "$PY" train.py --native --sim-envs 64 --no-bc \
     --n-steps 512 --batch-size 1024 --n-epochs 4 --timesteps 40000000 \
