@@ -18,6 +18,12 @@ _TGT_Y = _LM_PY.astype(np.float64)
 _FALLBACK_X = float(E.LANDMARKS[-1][2])
 _FALLBACK_Y = float(E.COMPLETION_HEIGHT)
 
+# coarse route potential for when no reference loads, as _route_potential's fallback but vectorised over the ~394 landmark segments
+_FB_PREV_PX = np.concatenate([[float(E.CURRICULUM_SPAWNS[0][1])], _LM_PX[:-1]])
+_FB_PREV_PY = np.concatenate([[float(E.CURRICULUM_SPAWNS[0][0])], _LM_PY[:-1]])
+_FB_TARGET_PX = _LM_PX
+_FB_TARGET_PY = _LM_PY
+
 
 class VecGlue:
     """per-env episode state as arrays, with vectorised obs, reward, episode end and info"""
@@ -93,10 +99,38 @@ class VecGlue:
             frac, kg = self.ref.arc_fraction_near_batch(px, py, hint)
             pot = np.interp(frac, self._lm_fracs_xp, self._lm_fp)
             return pot, kg, frac
-        # no reference: coarse potential per env; rare, so a loop is fine
-        pot = np.array([self._route_potential_scalar(px[i], py[i])
-                        for i in range(len(px))])
-        return pot, hint, None
+        # no reference loaded: use _route_potential's coarse fallback against LANDMARKS, vectorised over the segments so a batch needs no row loop
+        px = np.asarray(px, np.float64)
+        py = np.asarray(py, np.float64)
+        n = len(px)
+        potential = np.zeros(n, np.float64)
+        eps = 1e-6
+        for idx in range(_L):
+            prev_px, prev_py = _FB_PREV_PX[idx], _FB_PREV_PY[idx]
+            target_px, target_py = _FB_TARGET_PX[idx], _FB_TARGET_PY[idx]
+            k = float(idx + 1)  # 1-based, as enumerate(points, start=1) in the scalar loop
+
+            reached = ((px >= target_px - E.LANDMARK_X_TOLERANCE)
+                       & (py >= target_py - E.LANDMARK_HEIGHT_TOLERANCE))
+            potential = np.where(reached, np.maximum(potential, k), potential)
+
+            x_span = target_px - prev_px
+            if abs(x_span) < eps:
+                x_frac = np.ones(n)
+            else:
+                x_frac = (px - prev_px) / x_span
+
+            y_span = target_py - prev_py
+            if y_span <= eps:
+                y_frac = np.where(py >= target_py - E.LANDMARK_HEIGHT_TOLERANCE, 1.0, 0.0)
+            else:
+                y_frac = (py - prev_py) / y_span
+
+            frac = np.clip(np.minimum(x_frac, y_frac), 0.0, 1.0)
+            seg_val = (k - 1.0) + frac
+            potential = np.where((~reached) & (frac > 0.0), np.maximum(potential, seg_val), potential)
+
+        return potential, hint, None
 
     # reward and episode over the ACTION_REPEAT loop
     def reward_tick(self, phys, active, smooth_sq):

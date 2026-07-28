@@ -91,9 +91,6 @@ class NativeCurriculum:
         self.frontier = self._load()
         self._advance_count = 0
 
-    def enabled(self):
-        return _MAX_STAGE > 0
-
     def _load(self):
         try:
             with open(_STAGE_FILE) as f:
@@ -117,6 +114,8 @@ class NativeCurriculum:
           EXPLORE_SHARE   any landmark in 1.._MAX_STAGE
           remainder       uniform over [0, frontier]
         """
+        if _MAX_STAGE <= 0:
+            return 0
         top = self.frontier
         if top <= 0 and _EXPLORE_SHARE <= 0:
             return 0
