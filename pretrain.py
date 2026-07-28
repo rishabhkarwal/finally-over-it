@@ -140,8 +140,8 @@ def inject_weights(bc_net, ppo_model):
         for bc_key, ppo_key in mapping.items():
             if bc_key in bc_params and ppo_key in ppo_params:
                 if bc_params[bc_key].shape == ppo_params[ppo_key].shape:
-                    # the BC head is in [-1, 1], while PPO's Gaussian mean is in the env action scale
-                    scale = 30.0 if bc_key.startswith("4.") else 1.0
+                    # the BC head and PPO's action space are both [-1, 1], so copy unscaled
+                    scale = 1.0
                     ppo_params[ppo_key].copy_(bc_params[bc_key] * scale)
                     print(f"  copied {bc_key} → {ppo_key}")
                 else:

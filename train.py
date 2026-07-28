@@ -440,8 +440,8 @@ def load_bc_policy(model, path):
             if bc_tensor.shape != ppo_tensor.shape:
                 print(f"  [skip] shape mismatch {bc_key}: {bc_tensor.shape} vs {ppo_tensor.shape}")
                 continue
-            # the BC net was trained on tanh-normalised actions in [-1, 1], while SB3's Gaussian mean is in the env's action scale
-            scale = 30.0 if bc_key.startswith("4.") else 1.0
+            # the BC net's tanh-normalised actions in [-1, 1] match the env's Box([-1, -1], [1, 1]), so copy them unscaled
+            scale = 1.0
             ppo_tensor.copy_(bc_tensor.to(ppo_tensor.device) * scale)
             copied += 1
             print(f"  copied {bc_key} -> {ppo_key}")
