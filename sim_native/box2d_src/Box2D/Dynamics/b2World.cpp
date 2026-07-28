@@ -606,9 +606,14 @@ void b2World::SolveTOI(const b2TimeStep& step)
 	{
 		if (++goiToiPasses > GOI_MAX_TOI_PASSES)
 		{
-			fprintf(stderr, "[GOI] SolveTOI pass cap hit (%d) — embedded body / "
-			                "unsanitized spawn; breaking degenerate TOI loop\n",
-			        GOI_MAX_TOI_PASSES);
+			// rate-limit: a policy driving a body into terrain can fire this every step
+			static uint64_t s_capHits = 0;
+			if ((s_capHits++ % 10000) == 0)
+			{
+				fprintf(stderr, "[GOI] SolveTOI pass cap (%d) hit %llu times — "
+				                "deep-penetration state; TOI loop bounded\n",
+				        GOI_MAX_TOI_PASSES, (unsigned long long)s_capHits);
+			}
 			break;
 		}
 		// Find the first TOI.
