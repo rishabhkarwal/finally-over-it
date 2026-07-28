@@ -34,7 +34,7 @@ launch() {
   fi
   # curriculum back on: SolveTOI now caps its outer passes with GOI_MAX_TOI_PASSES=16, a compile-time constant in b2World.cpp, not an env var
   # the cap never fires on healthy states (bit-identical over all 393 landmark resets) and gave 0 hangs over 393 dirtied spawns
-  nohup "$PY" train.py --native --sim-envs 64 --no-bc \
+  nohup "$PY" train.py --native --sim-envs 64 --force-bc \
     --n-steps 512 --batch-size 1024 --n-epochs 4 --timesteps 40000000 \
     --log-name native_overnight --checkpoint-dir "$CKPT_DIR" \
     --output-model goi_ppo_native_final --output-vecnorm goi_native_vecnorm.pkl \

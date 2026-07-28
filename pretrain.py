@@ -17,7 +17,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from environment import ACTION_REPEAT
-from train import FRAME_STACK
+from training.env_factory import FRAME_STACK
 
 LOG_FILE   = "demos/expert_technique.npz"
 OUT_FILE   = "bc_policy.pth"

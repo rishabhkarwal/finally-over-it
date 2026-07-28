@@ -53,8 +53,10 @@ namespace GOIRLPlugin
 
             if (!_started)
             {
-                // let rigidbodies settle for a few frames after Start
-                if (_frames++ < 30) return;
+                // wait ~5 s after load: early hitches drop frames, and a dropped frame shows as a teleport in record.log
+                if (_frames++ < 300) return;
+                if (_frames == 301)
+                    GOIRLPlugin.Log.LogInfo("AUTOPLAY: settle window elapsed (~5s) — starting playback");
                 TryStart();
                 return;
             }
