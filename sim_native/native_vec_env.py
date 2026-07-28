@@ -187,6 +187,8 @@ class NativeVecEnv(VecEnv):
         self._vg = VecGlue(n_envs, e0._reference_path,
                            e0._lm_fracs_xp, e0._lm_fp) if USE_VEC_GLUE else None
         self._curriculum = NativeCurriculum(np.random.default_rng())
+        # set only by the stage-0 eval: every reset spawns at the real start
+        self.force_stage0 = False
 
     def _obs_batch(self, pool_obs):
         """pool_obs[N, 85] to (obs[N, 89] through each env's _obs, raws)"""
@@ -207,8 +209,11 @@ class NativeVecEnv(VecEnv):
 
     def _sample_stages(self, n):
         """per-env stages and their spawn arrays; all zeros with the curriculum off, identical to the start-only path"""
-        stages = np.array([self._curriculum.sample_stage() for _ in range(n)],
-                          np.int64)
+        if self.force_stage0:
+            stages = np.zeros(n, np.int64)      # pin every env to the real start
+        else:
+            stages = np.array([self._curriculum.sample_stage() for _ in range(n)],
+                              np.int64)
         px = np.empty(n, np.float32)
         py = np.empty(n, np.float32)
         for i in range(n):
@@ -358,7 +363,8 @@ class NativeVecEnv(VecEnv):
             new_stages = {}
             for i in reset_idx:
                 self._curriculum.on_episode_end(bool(reached_next[i]))
-                st = self._curriculum.sample_stage()
+                # the eval env pins every respawn to the real start
+                st = 0 if self.force_stage0 else self._curriculum.sample_stage()
                 new_stages[int(i)] = st
                 spx, spy = _stage_spawn(st)
                 self.pool.reset_place_one(int(i), spx, spy)

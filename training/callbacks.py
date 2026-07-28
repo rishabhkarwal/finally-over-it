@@ -5,7 +5,7 @@ import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
 
-from training.env_factory import make_env, _stack
+from training.env_factory import make_env, _stack, build_native_vec_env
 
 
 class MetricsCallback(BaseCallback):
@@ -234,4 +234,79 @@ class StageZeroEval(BaseCallback):
             except Exception:
                 pass
             self._env = None
+        return True
+
+
+class NativeStageZeroEval(BaseCallback):
+    """
+    climb-from-start eval for the native run, where StageZeroEval has no game socket and every training metric is seeded by the curriculum spawn
+    builds a small in-process NativeVecEnv with force_stage0=True, so resets and respawns all use the real start, copies the live obs stats, rolls out deterministically and logs landmarks earned and height gained
+    """
+
+    def __init__(self, every_steps=100000, n_envs=8, episodes=8, verbose=0):
+        super().__init__(verbose)
+        self.every = every_steps
+        self.n_envs = n_envs
+        self.episodes = episodes
+        self._next = every_steps
+
+    @staticmethod
+    def _base_native(env):
+        """unwrap VecFrameStack and VecNormalize down to the raw NativeVecEnv"""
+        cur = env
+        for _ in range(6):
+            if type(cur).__name__ == "NativeVecEnv":
+                return cur
+            cur = getattr(cur, "venv", None)
+            if cur is None:
+                break
+        return None
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps < self._next:
+            return True
+        self._next = self.num_timesteps + self.every
+        env = None
+        try:
+            env = build_native_vec_env(self.n_envs, None)
+            base = self._base_native(env)
+            if base is None:
+                print("[warn] native stage-0 eval: could not locate NativeVecEnv", flush=True)
+                return True
+            base.force_stage0 = True                 # pin all spawns to the real start
+
+            env.training = False
+            src = self.model.get_vec_normalize_env()
+            dst = env.venv if hasattr(env, "venv") else env
+            if src is not None and hasattr(dst, "obs_rms"):
+                dst.obs_rms = src.obs_rms
+
+            gained, earned, done = [], [], 0
+            obs = env.reset()
+            # bail after a generous step budget so a stuck eval cannot stall training as the reset-spin bug did
+            for _ in range(self.episodes * 4000):
+                if done >= self.episodes:
+                    break
+                act, _ = self.model.predict(obs, deterministic=True)
+                obs, _r, dns, infos = env.step(act)
+                for i, info in enumerate(infos):
+                    if dns[i]:
+                        gained.append(float(info.get("height_gained", 0.0)))
+                        earned.append(float(info.get("landmarks_earned", 0.0)))
+                        done += 1
+            if gained:
+                self.logger.record("eval/native_height_gained", float(np.mean(gained)))
+                self.logger.record("eval/native_landmarks_earned", float(np.mean(earned)))
+                print(f"[native eval @ {self.num_timesteps}] from real start: "
+                      f"landmarks_earned={np.mean(earned):.2f} "
+                      f"height_gained={np.mean(gained):.2f} "
+                      f"(n={len(gained)})", flush=True)
+        except Exception as exc:                     # never let eval kill a run
+            print(f"[warn] native stage-0 eval skipped: {type(exc).__name__}: {exc}", flush=True)
+        finally:
+            if env is not None:
+                try:
+                    env.close()
+                except Exception:
+                    pass
         return True

@@ -6,7 +6,12 @@ from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback
 from stable_baselines3.common.utils import LinearSchedule
 
 from training.bc import load_bc_obs_stats, load_bc_policy, perturb_policy
-from training.callbacks import BestEpisodeCallback, MetricsCallback, StageZeroEval
+from training.callbacks import (
+    BestEpisodeCallback,
+    MetricsCallback,
+    NativeStageZeroEval,
+    StageZeroEval,
+)
 from training.env_factory import build_native_vec_env, build_sim_vec_env, build_vec_env
 from training.model import make_model
 
@@ -137,6 +142,10 @@ def main():
     if args.eval_port:
         cbs.append(StageZeroEval(args.eval_port, every_steps=args.eval_freq))
         print(f"Stage-0 evaluation every {args.eval_freq} steps on port {args.eval_port}")
+    elif args.native:
+        # native runs measure climb from the real start, since StageZeroEval needs a game instance
+        cbs.append(NativeStageZeroEval(every_steps=args.eval_freq))
+        print(f"Native stage-0 (climb-from-start) eval every {args.eval_freq} steps")
 
     model.learn(
         total_timesteps=args.timesteps,
