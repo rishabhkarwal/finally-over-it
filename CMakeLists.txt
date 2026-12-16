@@ -37,3 +37,5 @@ target_compile_options(box2d PRIVATE -Wno-error)
 
 add_executable(step_gate tests/step_gate.cpp)
 target_link_libraries(step_gate PRIVATE goi_sim box2d)
+add_test(NAME step_gate COMMAND ${CMAKE_SOURCE_DIR}/tests/step_gate.sh $<TARGET_FILE:step_gate> ${CMAKE_SOURCE_DIR}/recs/steps)
+set_tests_properties(step_gate PROPERTIES SKIP_RETURN_CODE 77)
