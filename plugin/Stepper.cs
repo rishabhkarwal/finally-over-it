@@ -156,10 +156,45 @@ namespace Goi
                 case (byte)'C':
                     Call();
                     break;
+                case (byte)'F':
+                    FloatProbe();
+                    break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
             }
+        }
+
+        float probeField;
+
+        // float maths as this Mono JIT runs it, for porting game scripts: n (a, b, c) triples in, 11 results each out
+        void FloatProbe()
+        {
+            int n = rd.ReadInt32();
+            var v = new float[3 * n];
+            for (int i = 0; i < v.Length; i++)
+            {
+                v[i] = rd.ReadSingle();
+            }
+            for (int i = 0; i < n; i++)
+            {
+                float a = v[3 * i], b = v[3 * i + 1], c = v[3 * i + 2];
+                wr.Write((a + b) - a);
+                wr.Write(a * b * c);
+                wr.Write(Mathf.Sin(a));
+                wr.Write(Mathf.Cos(a));
+                wr.Write(Mathf.Atan2(a, b));
+                wr.Write(Mathf.Pow(a, b));
+                wr.Write(new Vector2(a, b).magnitude);
+                wr.Write(Mathf.Sqrt(a));
+                float t = a + b;
+                wr.Write(t - a);
+                probeField = a + b;
+                wr.Write(probeField - a);
+                var pv = new Vector2(a + b, c);
+                wr.Write(pv.x - a);
+            }
+            wr.Flush();
         }
 
         [DllImport("/usr/lib/libSystem.dylib")]
