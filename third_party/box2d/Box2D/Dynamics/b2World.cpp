@@ -954,6 +954,23 @@ void b2World::Step(float32 dt, int32 velocityIterations, int32 positionIteration
 		ClearForces();
 	}
 
+	// game: sensor contacts are updated again at the solved positions
+	for (b2Contact* c = m_contactManager.m_contactList; c; c = c->GetNext())
+	{
+		if (c->IsEnabled() == false)
+		{
+			continue;
+		}
+		const b2Body* bA = c->GetFixtureA()->GetBody();
+		const b2Body* bB = c->GetFixtureB()->GetBody();
+		bool activeA = bA->IsAwake() && bA->GetType() != b2_staticBody;
+		bool activeB = bB->IsAwake() && bB->GetType() != b2_staticBody;
+		if ((activeA || activeB) && (c->GetFixtureA()->IsSensor() || c->GetFixtureB()->IsSensor()))
+		{
+			c->Update(m_contactManager.m_contactListener);
+		}
+	}
+
 	m_flags &= ~e_locked;
 
 	m_profile.step = stepTimer.GetMilliseconds();
