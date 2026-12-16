@@ -26,7 +26,15 @@ target_link_libraries(sincosf_ref PRIVATE goi_sim)
 target_compile_definitions(sincosf_ref PRIVATE GOI_SINCOSF_REFERENCE)
 set_target_properties(sincosf_ref PROPERTIES OSX_ARCHITECTURES x86_64)
 
-add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/sincosf_gate.sh $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
+add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh sincosf $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
+
+add_executable(atan2f_port tests/atan2f_check.cpp)
+target_link_libraries(atan2f_port PRIVATE goi_sim)
+add_executable(atan2f_ref tests/atan2f_check.cpp)
+target_link_libraries(atan2f_ref PRIVATE goi_sim)
+target_compile_definitions(atan2f_ref PRIVATE GOI_ATAN2F_REFERENCE)
+set_target_properties(atan2f_ref PROPERTIES OSX_ARCHITECTURES x86_64)
+add_test(NAME atan2f_sampled COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh atan2f $<TARGET_FILE:atan2f_ref> $<TARGET_FILE:atan2f_port>)
 add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
 
 # Box2D 2.3.0 (b2_version in the game binary reads 2.3.0) forked with Unity's changes, each marked `// game:`
