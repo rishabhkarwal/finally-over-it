@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.28)
+project(goi LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# The game rounds every float operation apart (SSE, no FMA), so the build must never contract or reassociate
+add_compile_options(-Wall -Wextra -Wpedantic -Werror -ffp-contract=off -fno-fast-math)
+
+add_library(goi_sim INTERFACE)
+target_include_directories(goi_sim INTERFACE sim)
+
+enable_testing()
+
+add_executable(sincosf_port tests/sincosf_check.cpp)
+target_link_libraries(sincosf_port PRIVATE goi_sim)
+
+# Rosetta's x86_64 libsystem_m is the reference the game calls
+add_executable(sincosf_ref tests/sincosf_check.cpp)
+target_link_libraries(sincosf_ref PRIVATE goi_sim)
+target_compile_definitions(sincosf_ref PRIVATE GOI_SINCOSF_REFERENCE)
+set_target_properties(sincosf_ref PROPERTIES OSX_ARCHITECTURES x86_64)
+
+add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/sincosf_gate.sh $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
+add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
