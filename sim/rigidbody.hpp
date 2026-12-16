@@ -102,6 +102,23 @@ inline void set_slider_motor(Joint2D &u, float speed, float max_force) {
     j->SetMaxMotorForce(u.at(native::slider2d::max_motor));
 }
 
+constexpr float RAD2DEG = 57.29578F;
+
+// HingeJoint2D::GetReferenceAngle: the b2 reference angle times Rad2Deg in float32
+inline float hinge_reference_angle(const Joint2D &u) {
+    return static_cast<const b2RevoluteJoint *>(u.joint)->GetReferenceAngle() * RAD2DEG;
+}
+
+// HingeJoint2D::GetJointAngle
+inline float hinge_joint_angle(const Joint2D &u) {
+    return static_cast<const b2RevoluteJoint *>(u.joint)->GetJointAngle() * RAD2DEG;
+}
+
+// Joint2D::GetReactionTorqueFixedTime: 0 below a 1e-4 step, else the torque at 1 / fixedDeltaTime
+inline float reaction_torque_fixed(const Joint2D &u, float fixed_delta_time) {
+    return 0.0001F > fixed_delta_time ? 0.0F : u.joint->GetReactionTorque(1.0F / fixed_delta_time);
+}
+
 inline void ordered(float &lower, float &upper) {
     if (lower > upper) {
         std::swap(lower, upper);
