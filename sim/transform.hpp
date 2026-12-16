@@ -75,7 +75,78 @@ inline void inverse(const Hierarchy &h, int32_t node, F4 &pos, F4 &rot) {
     rot = mul(conj(l.rot), rot);
 }
 
+inline F4 add(F4 a, F4 b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w};
+}
+
+// lane-wise (a * c) * b, the mulps order of the matrix rows
+inline F4 mcb(F4 a, F4 c, F4 b) {
+    return {(a.x * c.x) * b.x, (a.y * c.y) * b.y, (a.z * c.z) * b.z, (a.w * c.w) * b.w};
+}
+
+inline F4 broadcast(F4 v, float s) {
+    return {s, s, s, v.w};
+}
+
+// rotation-scale rows of a quaternion: two products by +-2 per lane, then the identity row added
+struct Rows {
+    F4 r0, r1, r2;
+};
+
+inline Rows rows(F4 q) {
+    const F4 a = {q.y, q.x, q.w, q.w};
+    const F4 b = {q.z, q.w, q.x, q.y};
+    const F4 d = {q.w, q.z, q.y, q.w};
+    const F4 e = broadcast(q, q.y);
+    const F4 f = broadcast(q, q.z);
+    const F4 g = broadcast(q, q.x);
+    return {
+        add(add(mcb(f, {-2.0F, 2.0F, 2.0F, 0.0F}, b), mcb(e, {-2.0F, 2.0F, -2.0F, 0.0F}, a)), {1.0F, 0.0F, 0.0F, 0.0F}),
+        add(add(mcb(g, {2.0F, -2.0F, 2.0F, 0.0F}, a), mcb(f, {-2.0F, -2.0F, 2.0F, 0.0F}, d)), {0.0F, 1.0F, 0.0F, 0.0F}),
+        add(add(mcb(e, {2.0F, 2.0F, -2.0F, 0.0F}, d), mcb(g, {2.0F, -2.0F, -2.0F, 0.0F}, b)),
+            {0.0F, 0.0F, 1.0F, 0.0F})};
+}
+
+inline F4 scale_lane(F4 s, float k) {
+    return {s.x * k, s.y * k, s.z * k, s.w * k};
+}
+
+// row r times matrix m as the shuffles add it: (r.y m1 + r.z m2) + r.x m0
+inline F4 row_times(F4 r, const Rows &m) {
+    return add(add(scale_lane(m.r1, r.y), scale_lane(m.r2, r.z)), scale_lane(m.r0, r.x));
+}
+
+inline Rows times(const Rows &a, const Rows &m) {
+    return {row_times(a.r0, m), row_times(a.r1, m), row_times(a.r2, m)};
+}
+
+inline Rows scaled(const Local &l) {
+    const Rows r = rows(l.rot);
+    return {scale_lane(r.r0, l.scale.x), scale_lane(r.r1, l.scale.y), scale_lane(r.r2, l.scale.z)};
+}
+
 } // namespace transform_detail
+
+// Transform::GetWorldScaleLossy: diagonal of the world rotation-scale times the inverse world rotation
+inline F4 world_scale_lossy(const Hierarchy &h, int32_t i) {
+    using namespace transform_detail;
+    F4 q = h.local[i].rot;
+    for (int32_t p = h.parent[i]; p >= 0; p = h.parent[p]) {
+        const F4 s = h.local[p].scale;
+        // each negative scale axis flips the two quaternion lanes it mirrors
+        const bool fx = std::signbit(s.y) != std::signbit(s.z);
+        const bool fy = std::signbit(s.x) != std::signbit(s.z);
+        const bool fz = std::signbit(s.x) != std::signbit(s.y);
+        q = mul(h.local[p].rot, {fx ? -q.x : q.x, fy ? -q.y : q.y, fz ? -q.z : q.z, q.w});
+    }
+    const Rows inv = rows(conj(q));
+    Rows m = scaled(h.local[i]);
+    for (int32_t p = h.parent[i]; p >= 0; p = h.parent[p]) {
+        m = times(m, scaled(h.local[p]));
+    }
+    m = times(m, inv);
+    return {m.r0.x, m.r1.y, m.r2.z, 0.0F};
+}
 
 // Transform::GetPosition
 inline F4 world_position(const Hierarchy &h, int32_t i) {
