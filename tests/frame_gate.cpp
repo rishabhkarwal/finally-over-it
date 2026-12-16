@@ -7,32 +7,19 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "../recs/native.hpp"
-#include "contacts.hpp"
-#include "dump_reader.hpp"
-#include "import.hpp"
-#include "rigidbody.hpp"
-#include "transform.hpp"
+#include "frame.hpp"
 
 namespace {
-
-// the Player chain in hello order: Cursor, Player, Hub, Slider, Handle, PoleMiddle, Tip; PlayerControl's hj joins Hub
-// and Slider
-constexpr int CHAIN = 7;
-constexpr std::array<int32_t, CHAIN> CHAIN_PARENT = {-1, -1, 1, 2, 3, 4, 5};
 
 struct XBody {
     std::uint64_t rb;
     goi::Local now, after;
 };
-
-goi::Local local(const float *v) {
-    return {{v[0], v[1], v[2], 0.0F}, {v[3], v[4], v[5], v[6]}, {v[7], v[8], v[9], 0.0F}};
-}
 
 bool same(float a, float b) {
     return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
@@ -57,10 +44,6 @@ struct LoggedUpdate {
     std::vector<Command> calls;
     goi::PlayerControl out;
 };
-
-goi::Vec3 vec3_of(goi::F4 v) {
-    return {v.x, v.y, v.z};
-}
 
 goi::Vec2 vec2(DumpReader &r) {
     const float x = r.get<float>();
@@ -266,62 +249,6 @@ int replay_stale_impulses(const std::vector<LoggedCall> &calls, goi::ContactMap 
     return n;
 }
 
-// the f0 contact map from its H (header and buckets) and R (records per bucket) records
-void import_contact_map(const Snapshot &s0, const GoiImport::World &w,
-                        const std::map<std::uint64_t, goi::ContactCollider> &colliders, goi::ContactMap &m) {
-    const auto &[base, H] = *s0.recs.at('H').begin();
-    m.mask = rd<std::uint32_t>(H, native::map::mask);
-    m.count = rd<std::uint32_t>(H, native::map::count);
-    m.free = rd<std::uint32_t>(H, native::map::free);
-    m.buckets.assign(m.mask / 16 + 1, {});
-    for (std::size_t i = 0; i < m.buckets.size(); ++i) {
-        const std::size_t o = native::map::end + i * native::bucket::end;
-        goi::ContactBucket &b = m.buckets[i];
-        b.hash = rd<std::uint32_t>(H, o);
-        if (b.hash >= goi::ContactMap::GONE) {
-            continue;
-        }
-        b.lo = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_lo));
-        b.hi = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_hi));
-        goi::ContactEntry &e = b.value;
-        e.state = rd<std::uint32_t>(H, o + native::bucket::state);
-        e.live = rd<int32_t>(H, o + native::bucket::live);
-        e.col_a = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_a));
-        e.col_b = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_b));
-        e.enabled = H.at(o + native::bucket::enabled) != 0;
-        e.trigger = H.at(o + native::bucket::trigger) != 0;
-        e.pending = H.at(o + native::bucket::pending) != 0;
-        if (rd<std::uint64_t>(H, o + native::bucket::rigidbody_a) != e.col_a->rb ||
-            rd<std::uint64_t>(H, o + native::bucket::rigidbody_b) != e.col_b->rb) {
-            throw std::runtime_error("a contact entry's rigidbodies are not its colliders' attached ones");
-        }
-        const auto n = rd<std::uint64_t>(H, o + native::bucket::record_count);
-        const auto &R = n != 0 ? s0.at('R', base + i * native::bucket::end) : H;
-        for (std::size_t k = 0; k < n; ++k) {
-            const std::size_t r = k * native::record::end;
-            goi::ContactRecord &c = e.records.emplace_back();
-            const auto v2 = [&](std::size_t off) {
-                return goi::Vec2{rd<float>(R, r + off), rd<float>(R, r + off + 4)};
-            };
-            c.drop = R.at(r) != 0;
-            c.enabled = R.at(r + 1) != 0;
-            c.fix_lo = w.maps.fixture.at(rd<std::uint64_t>(R, r + native::record::fixture_lo));
-            c.fix_hi = w.maps.fixture.at(rd<std::uint64_t>(R, r + native::record::fixture_hi));
-            c.child_lo = rd<int32_t>(R, r + native::record::child_lo);
-            c.child_hi = rd<int32_t>(R, r + native::record::child_hi);
-            c.point_count = rd<int32_t>(R, r + native::record::point_count);
-            c.normal = v2(native::record::normal);
-            for (std::size_t j = 0; j < 2; ++j) {
-                c.point.at(j) = v2(native::record::points + j * 8);
-                c.rel_vel.at(j) = v2(native::record::relative_velocities + j * 8);
-                c.separation.at(j) = rd<float>(R, r + native::record::separations + j * 4);
-                c.normal_impulse.at(j) = rd<float>(R, r + native::record::normal_impulses + j * 4);
-                c.tangent_impulse.at(j) = rd<float>(R, r + native::record::tangent_impulses + j * 4);
-            }
-        }
-    }
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -338,71 +265,20 @@ int main(int argc, char **argv) {
         }
         const goi::Curve mouse_curve = read_curve(cr).curve;
         const goi::Curve trackpad_curve = read_curve(cr).curve;
-        const Snapshot s0 = read_snapshot(dir + "/f0.bin");
-        GoiImport::World w = GoiImport::load(s0);
-        std::map<std::uint64_t, b2Body *> by_rb;
-        for (const auto &[addr, b] : w.maps.body) {
-            by_rb[rd<std::uint64_t>(s0.at('B', addr), native::body::component)] = b;
-        }
+        const std::unique_ptr<goi::Game> game = goi::load_game(dir);
+        goi::Game &g = *game;
         DumpReader x;
         DumpReader log;
         DumpReader side;
+        DumpReader act;
+        DumpReader c;
         if (!open_dump((dir + "/x.bin").c_str(), x) || !open_dump((dir + "/log.bin").c_str(), log) ||
-            !open_dump((dir + "/side.bin").c_str(), side) || side.done() || side.get<char>() != 'F') {
-            std::fprintf(stderr, "frame_gate: %s lacks x.bin, log.bin or side.bin\n", dir.c_str());
+            !open_dump((dir + "/side.bin").c_str(), side) || side.done() || side.get<char>() != 'F' ||
+            !open_dump((dir + "/actions.bin").c_str(), act) || !open_dump((dir + "/crane.bin").c_str(), c)) {
+            std::fprintf(stderr, "frame_gate: %s lacks x.bin, log.bin, side.bin, actions.bin or crane.bin\n",
+                         dir.c_str());
             return 1;
         }
-        std::map<std::uint64_t, std::vector<b2Fixture *>> fixtures_of;
-        for (const auto &[addr, U] : s0.recs.at('U')) {
-            fixtures_of[rd<std::uint64_t>(U, 0)].push_back(w.maps.fixture.at(addr));
-        }
-        // the contact callbacks: one ContactCollider per Collider2D from the U records, the f0 map, the scripts
-        std::map<const b2Body *, std::uint64_t> rb_of;
-        for (const auto &[rb, b] : by_rb) {
-            rb_of[b] = rb;
-        }
-        std::map<std::uint64_t, goi::ContactCollider> colliders;
-        goi::ContactListener listener;
-        for (const auto &[addr, U] : s0.recs.at('U')) {
-            b2Fixture *f = w.maps.fixture.at(addr);
-            goi::ContactCollider &c = colliders[rd<std::uint64_t>(U, 0)];
-            c.ptr = rd<std::uint64_t>(U, 0);
-            c.id = rd<int32_t>(U, 8);
-            c.go = rd<std::uint64_t>(U, 19);
-            c.rb = rb_of.at(f->GetBody());
-            c.rb_go = rd<std::uint64_t>(U, 27);
-            c.rb_body = c.rb != 0 ? f->GetBody() : nullptr;
-            c.seen_layer = c.rb != 0 ? rd<int32_t>(U, 35) : rd<int32_t>(U, 12);
-            const auto index = reinterpret_cast<std::size_t>(f->GetUserData());
-            listener.fixture_collider.resize(std::max(listener.fixture_collider.size(), index + 1));
-            listener.fixture_collider[index] = &c;
-        }
-        import_contact_map(s0, w, colliders, listener.map);
-        w.world->SetContactListener(&listener);
-        DumpReader sc;
-        if (!open_dump((dir + "/scripts.bin").c_str(), sc)) {
-            std::fprintf(stderr, "frame_gate: %s lacks scripts.bin\n", dir.c_str());
-            return 1;
-        }
-        std::vector<goi::ContactScript> scripts;
-        for (const char kind : {'P', 'H'}) {
-            goi::ContactScript s{};
-            s.kind = kind;
-            s.go = sc.get<std::uint64_t>();
-            s.own = sc.get<std::uint64_t>();
-            s.slide = sc.get<std::uint8_t>() != 0;
-            sc.take(s.still.data(), sizeof s.still);
-            sc.take(s.sliding.data(), sizeof s.sliding);
-            s.rb = by_rb.at(sc.get<std::uint64_t>());
-            for (auto entries = sc.get<int32_t>(); entries > 0; --entries) {
-                const goi::ContactCollider *key = &colliders.at(sc.get<std::uint64_t>());
-                std::vector<goi::Vec2> points(static_cast<std::size_t>(sc.get<int32_t>()));
-                sc.take(points.data(), sizeof(goi::Vec2) * points.size());
-                s.points[key] = std::move(points);
-            }
-            scripts.push_back(std::move(s));
-        }
-        const auto terrain = sc.get<int32_t>();
         const auto frames = x.get<int32_t>();
         const auto n = x.get<int32_t>();
         std::vector<std::vector<XBody>> xs(frames, std::vector<XBody>(n));
@@ -411,79 +287,21 @@ int main(int argc, char **argv) {
                 float v[24];
                 xb.rb = x.get<std::uint64_t>();
                 x.take(v, sizeof v);
-                xb.now = local(v);
-                xb.after = local(v + 10);
+                xb.now = goi::x_local(v);
+                xb.after = goi::x_local(v + 10);
             }
         }
-        std::vector<b2Body *> body(n);
-        for (int i = 0; i < n; i++) {
-            body[i] = by_rb.contains(xs[0][i].rb) ? by_rb.at(xs[0][i].rb) : nullptr;
-        }
-        // each chain joint with its Joint2D component, in world list order; hj (Hub to Slider) and the slider take
-        // motor calls
-        std::vector<goi::Joint2D> joints;
-        goi::Joint2D *hinge = nullptr;
-        goi::Joint2D *slider = nullptr;
-        const auto addrs =
-            GoiImport::chain(s0, 'J', rd<std::uint64_t>(s0.world(), native::tail::joints), native::joint::next);
-        std::size_t ji = 0;
-        for (b2Joint *j = w.world->GetJointList(); j != nullptr; j = j->GetNext(), ++ji) {
-            goi::Joint2D u;
-            u.joint = j;
-            for (int i = 0; i < CHAIN; i++) {
-                u.own = body[i] == j->GetBodyA() ? i : u.own;
-                u.connected = body[i] == j->GetBodyB() ? i : u.connected;
-            }
-            if (u.own < 0 || u.connected < 0) {
-                continue;
-            }
-            const auto &K = s0.at('K', addrs.at(ji));
-            if (K.at(0) != 0) {
-                std::fprintf(stderr, "frame_gate: a chain joint swaps its bodies, which is not ported\n");
-                return 1;
-            }
-            std::copy(K.begin() + 1, K.end(), u.comp.begin());
-            joints.push_back(u);
-        }
-        for (goi::Joint2D &u : joints) {
-            const b2JointType t = u.joint->GetType();
-            hinge = t == e_revoluteJoint && u.own == 2 && u.connected == 3 ? &u : hinge;
-            slider = t == e_prismaticJoint ? &u : slider;
-        }
-        if (hinge == nullptr || slider == nullptr || body[0] == nullptr) {
-            std::fprintf(stderr, "frame_gate: no hinge motor, slider or cursor body in f0\n");
+        c.get<int32_t>();
+        if (c.get<int32_t>() != frames) {
+            std::fprintf(stderr, "frame_gate: %s/crane.bin should hold a time per frame\n", dir.c_str());
             return 1;
         }
-        goi::MoveState cursor;
-        cursor.drag = body[0]->GetLinearDamping();
-        // CraneMove.Update: MovePosition to initialPos + (sin(Time.time) * 0.01, 0); f0 already holds frame 0's move
-        DumpReader c;
-        if (!open_dump((dir + "/crane.bin").c_str(), c) || c.get<int32_t>() != 1 || c.get<int32_t>() != frames) {
-            std::fprintf(stderr, "frame_gate: %s/crane.bin should hold one crane and a time per frame\n", dir.c_str());
-            return 1;
-        }
-        b2Body *crane = by_rb.at(c.get<std::uint64_t>());
-        const float crane_x = c.get<float>();
-        const float crane_y = c.get<float>();
+        c.get<std::uint64_t>();
+        c.get<float>();
+        c.get<float>();
         std::vector<float> time(frames);
         c.take(time.data(), sizeof(float) * time.size());
-        const auto frame0 = std::lround(static_cast<double>(time[0]) / static_cast<double>(1.0F / 120.0F));
-        goi::MoveState crane_move;
-        crane_move.pending = true;
-        crane_move.drag = crane->GetLinearDamping();
-        // the sim's own chain transforms, starting from f0
-        goi::Hierarchy h;
-        h.parent.assign(CHAIN_PARENT.begin(), CHAIN_PARENT.end());
-        for (int i = 0; i < CHAIN; i++) {
-            h.local.push_back(xs[0][i].now);
-        }
-        goi::PlayerControl pc{};
         bool pc_started = false;
-        DumpReader act;
-        if (!open_dump((dir + "/actions.bin").c_str(), act)) {
-            std::fprintf(stderr, "frame_gate: %s lacks actions.bin\n", dir.c_str());
-            return 1;
-        }
         int unmodelled = 0;
         int messages = 0;
         int replayed = 0;
@@ -498,26 +316,17 @@ int main(int argc, char **argv) {
         int k = 0;
         for (; k + 1 < frames; k++) {
             const LoggedUpdate logged = read_log_record(log);
-            const float dt = logged.view.fixed_delta_time;
             if (!logged.load_finished || logged.calls.empty()) {
                 std::fprintf(stderr, "frame %d: FixedUpdate before loadFinished, which is not ported\n", k);
                 return 1;
             }
             if (!pc_started) {
-                pc = logged.in;
-                pc.mouse_curve = mouse_curve;
-                pc.trackpad_curve = trackpad_curve;
+                g.pc = logged.in;
+                g.pc.mouse_curve = mouse_curve;
+                g.pc.trackpad_curve = trackpad_curve;
                 pc_started = true;
             }
-            const goi::PlayerView view = {dt,
-                                          vec3_of(goi::world_position(h, 6)),
-                                          vec3_of(goi::world_position(h, 2)),
-                                          vec3_of(goi::world_position(h, 1)),
-                                          {body[0]->GetPosition().x, body[0]->GetPosition().y},
-                                          goi::hinge_reference_angle(*hinge),
-                                          goi::hinge_joint_angle(*hinge),
-                                          goi::reaction_torque_fixed(*slider, dt)};
-            if (const std::string d = compare_view(logged.view, view); !d.empty()) {
+            if (const std::string d = compare_view(logged.view, goi::player_view(g)); !d.empty()) {
                 std::printf("frame %d: %s\n", k, d.c_str());
                 break;
             }
@@ -529,7 +338,7 @@ int main(int argc, char **argv) {
                             static_cast<double>(mouse_x), static_cast<double>(mouse_y));
                 return 1;
             }
-            const goi::PlayerCommand cmd = goi::fixed_update(pc, view, mouse_x, mouse_y);
+            const goi::PlayerCommand cmd = goi::fixed_update(g, mouse_x, mouse_y);
             std::vector<Command> sim_calls;
             if (cmd.snapped) {
                 sim_calls.push_back({'M', cmd.snap_target.x, cmd.snap_target.y});
@@ -538,28 +347,17 @@ int main(int argc, char **argv) {
                 sim_calls.push_back({'M', cmd.move_target.x, cmd.move_target.y});
                 sim_calls.push_back({'V', cmd.velocity.x, cmd.velocity.y});
             }
-            sim_calls.push_back({'H', cmd.hinge_speed, hinge->at(native::hinge2d::max_motor)});
-            sim_calls.push_back({'S', cmd.slider_speed, slider->at(native::slider2d::max_motor)});
-            if (const std::string d = compare_update(logged, sim_calls, pc); !d.empty()) {
+            sim_calls.push_back({'H', cmd.hinge_speed, g.hinge->at(native::hinge2d::max_motor)});
+            sim_calls.push_back({'S', cmd.slider_speed, g.slider->at(native::slider2d::max_motor)});
+            if (const std::string d = compare_update(logged, sim_calls, g.pc); !d.empty()) {
                 std::printf("frame %d: FixedUpdate %s\n", k, d.c_str());
                 break;
-            }
-            for (const Command &c : sim_calls) {
-                if (c.tag == 'M') {
-                    goi::move_position(body[0], cursor, {c.a, c.b}, dt);
-                } else if (c.tag == 'V') {
-                    goi::set_velocity(body[0], cursor, {c.a, c.b});
-                } else if (c.tag == 'H') {
-                    goi::set_hinge_motor(*hinge, c.a, c.b);
-                } else {
-                    goi::set_slider_motor(*slider, c.a, c.b);
-                }
             }
             read_side_block(side, records, calls);
             for (const SideRecord &r : records) {
                 const auto s =
-                    std::find_if(scripts.begin(), scripts.end(), [&](const auto &s) { return s.own == r.ptr; });
-                if (r.tag == 'A' && s != scripts.end()) {
+                    std::find_if(g.scripts.begin(), g.scripts.end(), [&](const auto &s) { return s.own == r.ptr; });
+                if (r.tag == 'A' && s != g.scripts.end()) {
                     // FixedUpdate's choice from slide, which the sim's callbacks set, must be what the game set
                     const auto m = s->material();
                     if (!same(m[0], r.a) || !same(m[1], r.b)) {
@@ -567,88 +365,44 @@ int main(int argc, char **argv) {
                                     static_cast<double>(r.a), static_cast<double>(m[0]));
                         return 1;
                     }
-                    goi::set_material(fixtures_of.at(r.ptr), m[0], m[1]);
-                } else if (r.tag != 'm' || by_rb.at(r.ptr) != crane) {
+                } else if (r.tag != 'm' || g.by_rb.at(r.ptr) != g.crane) {
                     std::fprintf(stderr, "frame %d: side record %c on %llu is not ported\n", k, r.tag,
                                  static_cast<unsigned long long>(r.ptr));
                     return 1;
                 }
             }
-            const b2Vec2 cursor_before = body[0]->GetPosition();
-            w.world->Step(s0.dt, 300, 30);
-            goi::reset_move(body[0], cursor);
-            goi::reset_move(crane, crane_move);
-            replayed += replay_stale_impulses(calls, listener.map);
+            goi::physics_step(g);
+            replayed += replay_stale_impulses(calls, g.listener.map);
             got.clear();
-            goi::send_contact_callbacks(goi::process_contacts(listener.map), listener.map, scripts, terrain, &got);
+            goi::contact_callbacks(g, &got);
             messages += static_cast<int>(got.size());
             if (const std::string d = compare_calls(calls, got); !d.empty()) {
                 std::printf("frame %d: %s\n", k, d.c_str());
                 break;
             }
-            for (goi::ContactScript &s : scripts) {
-                // HammerReturn moves the cursor only when the tip is not 0.4 below the Player, whose transform the
-                // write-back has set to its body
-                const double tip_y = s.rb->GetPosition().y;
-                if (s.hammer_returns != 0 && !(tip_y - 0.4F < body[1]->GetPosition().y)) {
-                    std::fprintf(stderr, "frame %d: HammerReturn snaps the cursor, which is not ported\n", k);
-                    return 1;
-                }
-                s.hammer_returns = 0;
-            }
-            // Time.time under captureFramerate: a double clock advanced by the float32 capture delta each frame
-            const auto now =
-                static_cast<float>(static_cast<double>(frame0 + k + 1) * static_cast<double>(1.0F / 120.0F));
-            if (!same(now, time[k + 1])) {
+            const bool hub_z_moved = k + 1 > opening_end || !same(xs[k + 1][2].now.pos.z, xs[k][2].now.pos.z);
+            goi::late_update(g, hub_z_moved);
+            if (const float now = goi::time_at(g.frame); !same(now, time[k + 1])) {
                 std::printf("frame %d: Time.time %a, the sim %a\n", k + 1, static_cast<double>(time[k + 1]),
                             static_cast<double>(now));
                 return 1;
             }
-            const double sine = static_cast<float>(std::sin(static_cast<double>(now)));
-            goi::move_position(crane, crane_move, {static_cast<float>(crane_x + sine * 0.01F), crane_y}, dt);
-            // Simulate's write-back: a body with a parent always, a root only while awake
-            for (int i = 0; i < CHAIN; i++) {
-                if (h.parent[i] >= 0 || body[i]->IsAwake()) {
-                    goi::write_back(h, i, body[i]->GetPosition().x, body[i]->GetPosition().y, body[i]->GetAngle());
-                }
-            }
-            // the cursor interpolates at t = 0, so Update shows its pre-step pose; Update puts it 1 in front of the tip
-            goi::set_position(h, 0, {cursor_before.x, cursor_before.y, goi::world_position(h, 6).z - 1.0F, 0.0F});
-            const goi::F4 hub_at = goi::world_position(h, 2);
-            const bool hub_z_moved = k + 1 > opening_end || !same(xs[k + 1][2].now.pos.z, xs[k][2].now.pos.z);
-            const bool hub_moved =
-                goi::set_position(h, 2, {hub_at.x, hub_at.y, xs[0][2].now.pos.z, 0.0F}) || hub_z_moved;
-            for (int i = 0; i < CHAIN; i++) {
+            for (int i = 0; i < goi::CHAIN; i++) {
                 // the cursor's z follows the tip, so neither it nor Hub carries the game's z
-                if (!same(h.local[i], xs[k + 1][i].now, i != 0 && i != 2)) {
-                    const goi::Local &a = h.local[i];
-                    const goi::Local &g = xs[k + 1][i].now;
+                if (!same(g.h.local[i], xs[k + 1][i].now, i != 0 && i != 2)) {
+                    const goi::Local &a = g.h.local[i];
+                    const goi::Local &w = xs[k + 1][i].now;
                     std::printf(
                         "frame %d: chain transform %d pos %a %a %a rot %a %a %a %a, game %a %a %a rot %a %a %a %a\n",
-                        k + 1, i, a.pos.x, a.pos.y, a.pos.z, a.rot.x, a.rot.y, a.rot.z, a.rot.w, g.pos.x, g.pos.y,
-                        g.pos.z, g.rot.x, g.rot.y, g.rot.z, g.rot.w);
+                        k + 1, i, a.pos.x, a.pos.y, a.pos.z, a.rot.x, a.rot.y, a.rot.z, a.rot.w, w.pos.x, w.pos.y,
+                        w.pos.z, w.rot.x, w.rot.y, w.rot.z, w.rot.w);
                     return 1;
                 }
             }
-            // SyncTransforms: the bodies under Hub take their world xy when LateUpdate moved it
-            for (int i = 2; i < CHAIN && hub_moved; i++) {
-                const goi::F4 p = goi::world_position(h, i);
-                goi::sync_position(body[i], {p.x, p.y});
-                // RecreateJoints walks the body's joint edges, reading each next edge first
-                for (b2JointEdge *e = body[i]->GetJointList(); e != nullptr;) {
-                    b2Joint *j = e->joint;
-                    e = e->next;
-                    for (goi::Joint2D &u : joints) {
-                        if (u.joint == j) {
-                            goi::recreate_joint(w.world.get(), u, h);
-                        }
-                    }
-                }
-            }
-            for (int i = CHAIN; i < n; i++) {
+            for (int i = goi::CHAIN; i < n; i++) {
                 unmodelled += same(xs[k + 1][i].now, xs[k + 1][i].after) ? 0 : 1;
             }
-            const auto d = GoiImport::diff(w, read_snapshot(dir + "/f" + std::to_string(k + 1) + ".bin"));
+            const auto d = GoiImport::diff(g.w, read_snapshot(dir + "/f" + std::to_string(k + 1) + ".bin"));
             if (!d.empty()) {
                 std::printf("frame %d: %zu fields differ\n", k + 1, d.size());
                 for (std::size_t i = 0; i < d.size() && i < 30; ++i) {
