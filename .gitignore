@@ -1,12 +1,23 @@
-# plugin build output
+# build output
+build/
 plugin/**/bin/
 plugin/**/obj/
 
-# copyrighted game and BepInEx DLLs
-plugin/**/Libs/
-
-# tooling, decompiled source and downloaded game files
+# game files, decompiled source and recordings stay local
 depots/
+recs/
+demos/
+assets/
+videos/
+*.rec
+*.npz
+
+# local docs and runs
+docs/
+run_logs/
+plots/
+play_log.csv
+route.npy
 
 # python
 venv/
@@ -14,22 +25,3 @@ __pycache__/
 
 # macOS
 .DS_Store
-
-# local docs
-docs/
-
-# runs
-checkpoints/
-venv_broken_py311/
-checkpoints_overnight/
-checkpoints_reward_v2_smoke/
-training_curves_current_resume/
-run_logs/
-plots/
-*.zip
-*.pkl
-*.pth
-*.npz
-play_log.csv
-sim_native/box2d_src/
-sim_native/build/
