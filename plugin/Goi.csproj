@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GameDir Condition="'$(GameDir)' == ''">$(HOME)/Library/Application Support/Steam/steamapps/common/Getting Over It</GameDir>
     <Managed>$(GameDir)/GettingOverIt.app/Contents/Resources/Data/Managed</Managed>
+    <DefineConstants Condition="Exists('../recs/Offsets.cs')">$(DefineConstants);OFFSETS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +24,10 @@
     <Reference Include="UnityEngine" HintPath="$(Managed)/UnityEngine.dll" Private="false" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(Managed)/UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="UnityEngine.Physics2DModule" HintPath="$(Managed)/UnityEngine.Physics2DModule.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('../recs/Offsets.cs')">
+    <Compile Include="../recs/Offsets.cs" />
   </ItemGroup>
 
 </Project>

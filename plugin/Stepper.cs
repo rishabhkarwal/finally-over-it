@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -28,6 +29,10 @@ namespace Goi
     //                 send u64 rax and f32 xmm0, the one not asked for as 0
     //   'P'                send u64 native pointers of PlayerControl's mouseCurve, trackpadCurve, stickCurve
     //   'T' u8 on          on: start a new FrameLog; off: stop it and send i32 length + the log
+    //   'X'                per body: i64 native Rigidbody2D pointer, then the Transform's local position xyz,
+    //                      rotation xyzw and scale xyz as 10 f32 now, then the same 10 f32 as they were straight
+    //                      after the last physics step's write-back, then that moment's b2Body flags, xf.p x y
+    //                      and sweep.a as 4 raw u32 (all 0 before the first step)
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -183,6 +188,9 @@ namespace Goi
                     wr.Write(frames);
                     wr.Flush();
                     break;
+                case (byte)'X':
+                    WriteLocals();
+                    break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
@@ -285,6 +293,9 @@ namespace Goi
             }
             list.Sort((a, b) => string.CompareOrdinal(paths[a], paths[b]));
             bodies = list.ToArray();
+            afterPhysics = new float[10 * bodies.Length];
+            afterBodies = new int[4 * bodies.Length];
+            StartCoroutine(RecordAfterPhysics());
             pcFields = ValueFields(typeof(PlayerControl));
             hammerFields = ValueFields(typeof(HammerCollisions));
 
@@ -338,6 +349,82 @@ namespace Goi
                 wr.Write(v.x);
                 wr.Write(v.y);
                 wr.Write(rb.angularVelocity);
+            }
+            wr.Flush();
+        }
+
+        float[] afterPhysics;
+
+        // WaitForFixedUpdate resumes after the physics write-back and before Update and LateUpdate scripts move transforms
+        IEnumerator RecordAfterPhysics()
+        {
+            var wait = new WaitForFixedUpdate();
+            while (true)
+            {
+                yield return wait;
+                afterPhysics = Locals();
+                afterBodies = RawBodies();
+            }
+        }
+
+        int[] afterBodies;
+
+        static readonly FieldInfo cachedPtr =
+            typeof(UnityEngine.Object).GetField("m_CachedPtr", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        // the native b2Body behind each Rigidbody2D: flags, xf.p and sweep.a; zeros in a build without recs/Offsets.cs
+        int[] RawBodies()
+        {
+            var v = new int[4 * bodies.Length];
+#if OFFSETS
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                IntPtr b = Marshal.ReadIntPtr((IntPtr)cachedPtr.GetValue(bodies[i]), Offsets.RigidbodyBody);
+                if (b == IntPtr.Zero)
+                {
+                    continue; // not simulated: no native body
+                }
+                v[4 * i] = Marshal.ReadInt32(b, Offsets.BodyFlags);
+                v[4 * i + 1] = Marshal.ReadInt32(b, Offsets.BodyTransform);
+                v[4 * i + 2] = Marshal.ReadInt32(b, Offsets.BodyTransformY);
+                v[4 * i + 3] = Marshal.ReadInt32(b, Offsets.BodyAngle);
+            }
+#endif
+            return v;
+        }
+
+        float[] Locals()
+        {
+            var v = new float[10 * bodies.Length];
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                Transform t = bodies[i].transform;
+                Vector3 p = t.localPosition;
+                Quaternion q = t.localRotation;
+                Vector3 s = t.localScale;
+                new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z }.CopyTo(v, 10 * i);
+            }
+            return v;
+        }
+
+        void WriteLocals()
+        {
+            float[] now = Locals();
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                wr.Write(((IntPtr)cachedPtr.GetValue(bodies[i])).ToInt64());
+                for (int k = 0; k < 10; k++)
+                {
+                    wr.Write(now[10 * i + k]);
+                }
+                for (int k = 0; k < 10; k++)
+                {
+                    wr.Write(afterPhysics[10 * i + k]);
+                }
+                for (int k = 0; k < 4; k++)
+                {
+                    wr.Write(afterBodies[4 * i + k]);
+                }
             }
             wr.Flush();
         }
