@@ -97,7 +97,10 @@ class Dumper:
                 C = g.peek(col, AT["collider"]["end"])
                 layer = i32(g.peek(u64(C, AT["component"]["object"]) + AT["object"]["layer"], 4), 0)
                 effector = 1 if C[AT["collider"]["used_by_effector"]] and u64(C, AT["collider"]["effector"]) and g.peek(u64(C, AT["collider"]["effector"]) + AT["effector"]["enabled"], 1)[0] else 0
-                add(b"U", f, struct.pack("<QiiBBB", col, i32(C, AT["component"]["id"]), layer, enabled, effector, full_kinematic))
+                rb_go = u64(g.peek(rb + AT["component"]["object"], 8), 0) if rb else 0
+                rb_layer = i32(g.peek(rb_go + AT["object"]["layer"], 4), 0) if rb else 0
+                add(b"U", f, struct.pack("<QiiBBBQQi", col, i32(C, AT["component"]["id"]), layer, enabled, effector, full_kinematic,
+                                         u64(C, AT["component"]["object"]), rb_go, rb_layer))
                 f = u64(F, AT["fixture"]["next"])
             b = u64(B, AT["body"]["next"])
         j = u64(g.peek(world + WORLD_TAIL + AT["tail"]["joints"], 8), 0)
@@ -112,6 +115,14 @@ class Dumper:
         pm = g.call(FUNCTIONS["physics_manager"] + self.slide)
         H = g.peek(pm, AT["manager"]["end"])
         add(b"I", pm, g.peek(u64(H, AT["manager"]["ignored"]), struct.unpack_from("<I", H, AT["manager"]["ignored_mask"])[0] + AT["ignored"]["end"]))
+        # the collision callback map: header, buckets, and each live entry's records
+        bucket = AT["bucket"]
+        M = g.peek(pm + AT["manager"]["contact_map"], AT["map"]["end"])
+        buckets = g.peek(u64(M, AT["map"]["buckets"]), (i32(M, AT["map"]["mask"]) // 16 + 1) * bucket["end"])
+        add(b"H", u64(M, AT["map"]["buckets"]), M + buckets)
+        for e in range(0, len(buckets), bucket["end"]):
+            if struct.unpack_from("<I", buckets, e + bucket["hash"])[0] < 0xFFFFFFFE and u64(buckets, e + bucket["record_count"]):
+                add(b"R", u64(M, AT["map"]["buckets"]) + e, g.peek(u64(buckets, e + bucket["records"]), u64(buckets, e + bucket["record_count"]) * AT["record"]["end"]))
 
     def segment(self, out, warm, steps, seed):
         """play `warm` frames of goi.schedule, then record s0.bin and one snapshot per world step"""
@@ -125,13 +136,14 @@ class Dumper:
             self.snap(f"{out}/s{i}.bin", False)
 
     def frames(self, out, warm, count, seed):
-        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog, its side stream and CraneMove inputs"""
+        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog, its side stream, CraneMove inputs and contact script state"""
         g = self.g
         os.makedirs(out, exist_ok=True)
         acts = goi.schedule(warm + count, seed)
         for dx, dy in acts[:warm]:
             g.step(dx, dy)
         self.snap(f"{out}/f0.bin", True)
+        self.contact_scripts(f"{out}/scripts.bin")
         xs = [self.transforms()]
         g.sock.sendall(b"G")
         times = [g.state()[0][1]]
@@ -154,6 +166,20 @@ class Dumper:
             f.write(struct.pack("<ii", n, len(times)) + g.read(16 * n) + struct.pack(f"<{len(times)}f", *times))
         with open(f"{out}/actions.bin", "wb") as f:
             f.write(b"".join(struct.pack("<ff", dx, dy) for dx, dy in acts[warm:]))
+
+    def contact_scripts(self, path):
+        """the plugin's 'K' reply, PotSounds and HammerCollisions contact state, saved as it comes"""
+        g, parts = self.g, []
+        g.sock.sendall(b"K")
+        for _ in range(2):
+            head = g.read(8 + 8 + 1 + 16 + 8 + 4)
+            parts.append(head)
+            for _ in range(i32(head, len(head) - 4)):
+                key = g.read(8 + 4)
+                parts.append(key + g.read(8 * i32(key, 8)))
+        parts.append(g.read(4))
+        with open(path, "wb") as f:
+            f.write(b"".join(parts))
 
     def transforms(self):
         """the plugin's 'X' records: per body the Rigidbody2D pointer, then 96 bytes of locals and raw pose"""
