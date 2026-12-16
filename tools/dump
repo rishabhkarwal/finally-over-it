@@ -82,7 +82,7 @@ class Dumper:
             out.write(b"GOIW" + struct.pack("<fI", g.dt, len(recs)) + b"".join(recs))
 
     def filter_records(self, add, world):
-        """Unity's contact filter inputs: per fixture its Collider2D, the layer matrix and the IgnoreCollision table"""
+        """Unity state Box2D lacks: per fixture its Collider2D, per joint its Joint2D bytes, the layer matrix and ignore table"""
         g = self.g
         b = u64(g.peek(world + WORLD_TAIL + AT["tail"]["bodies"], 8), 0)
         while b:
@@ -100,6 +100,13 @@ class Dumper:
                 add(b"U", f, struct.pack("<QiiBBB", col, i32(C, AT["component"]["id"]), layer, enabled, effector, full_kinematic))
                 f = u64(F, AT["fixture"]["next"])
             b = u64(B, AT["body"]["next"])
+        j = u64(g.peek(world + WORLD_TAIL + AT["tail"]["joints"], 8), 0)
+        while j:
+            J = g.peek(j, AT["joint"]["end"])
+            comp = u64(J, AT["joint"]["component"])
+            swap = g.call(u64(g.peek(u64(g.peek(comp, 8), 0) + AT["method"]["joint_swapped"], 8), 0), ints=(comp,)) & 0xFF
+            add(b"K", j, bytes([swap]) + g.peek(comp, AT["joint2d"]["end"]))
+            j = u64(J, AT["joint"]["next"])
         ps = g.call(FUNCTIONS["physics_settings"] + self.slide)
         add(b"L", ps, g.peek(u64(g.peek(ps + AT["settings"]["layer_matrix"], 8), 0), 128))
         pm = g.call(FUNCTIONS["physics_manager"] + self.slide)
@@ -118,7 +125,7 @@ class Dumper:
             self.snap(f"{out}/s{i}.bin", False)
 
     def frames(self, out, warm, count, seed):
-        """play `warm` frames, then snapshot each whole game frame with its X records and the FrameLog"""
+        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog and CraneMove inputs"""
         g = self.g
         os.makedirs(out, exist_ok=True)
         acts = goi.schedule(warm + count, seed)
@@ -126,9 +133,11 @@ class Dumper:
             g.step(dx, dy)
         self.snap(f"{out}/f0.bin", True)
         xs = [self.transforms()]
+        g.sock.sendall(b"G")
+        times = [g.state()[0][1]]
         g.sock.sendall(b"T\x01")
         for i, (dx, dy) in enumerate(acts[warm:], 1):
-            g.step(dx, dy)
+            times.append(g.step(dx, dy)[0][1])
             self.snap(f"{out}/f{i}.bin", False)
             xs.append(self.transforms())
         g.sock.sendall(b"T\x00")
@@ -137,6 +146,10 @@ class Dumper:
             f.write(log)
         with open(f"{out}/x.bin", "wb") as f:
             f.write(struct.pack("<ii", len(xs), len(g.bodies)) + b"".join(xs))
+        g.sock.sendall(b"Q")
+        n = struct.unpack("<i", g.read(4))[0]
+        with open(f"{out}/crane.bin", "wb") as f:
+            f.write(struct.pack("<ii", n, len(times)) + g.read(16 * n) + struct.pack(f"<{len(times)}f", *times))
         with open(f"{out}/actions.bin", "wb") as f:
             f.write(b"".join(struct.pack("<ff", dx, dy) for dx, dy in acts[warm:]))
 
