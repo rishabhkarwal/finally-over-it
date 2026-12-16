@@ -412,6 +412,9 @@ struct GoiImport {
             same_manifold(out, n + "manifold", c->m_manifold, C);
             same(out, n + "toiCount", c->m_toiCount, C, native::contact::toi_count);
             same(out, n + "toi", c->m_toi, C, native::contact::toi);
+            same(out, n + "friction", c->m_friction, C, native::contact::friction);
+            same(out, n + "restitution", c->m_restitution, C, native::contact::restitution);
+            same(out, n + "tangentSpeed", c->m_tangentSpeed, C, native::contact::tangent_speed);
         }
         return out;
     }
