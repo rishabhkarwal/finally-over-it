@@ -634,7 +634,8 @@ inline bool b2Body::IsBullet() const
 
 inline void b2Body::SetAwake(bool flag)
 {
-	if (flag)
+	// game: waking a static body puts it to sleep (inlined so in Solve and AddPair)
+	if (flag && m_type != b2_staticBody)
 	{
 		if ((m_flags & e_awakeFlag) == 0)
 		{

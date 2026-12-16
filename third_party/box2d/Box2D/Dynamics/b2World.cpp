@@ -446,8 +446,7 @@ void b2World::Solve(const b2TimeStep& step)
 			island.Add(b);
 
 			// Make sure the body is awake.
-			// game: a static body is put to sleep instead, so its awake flag stays clear
-			b->SetAwake(b->GetType() != b2_staticBody);
+			b->SetAwake(true);
 
 			// To keep islands as small as possible, we don't
 			// propagate islands across static bodies.
