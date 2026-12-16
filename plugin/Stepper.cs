@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -19,12 +20,18 @@ namespace Goi
     //   'G'                send the state now
     //   'V'                send i32 length + snapshot
     //   'L' i32 length + snapshot   restore it, then send the state
+    //   'H'                send u64 address of the main executable's Mach-O header (slide = it - 0x100000000)
+    //   'R' u64 addr i32 n send n bytes read from addr
+    //   'W' u64 addr i32 n + n bytes   write them to addr
+    //   'M' i32 n          send u64 address of n new zeroed bytes, never freed
+    //   'C' u64 fn, 6 u64 integer args, 4 f32 float args, u8 float result   call fn under SysV;
+    //                 send u64 rax and f32 xmm0, the one not asked for as 0
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
     sealed class Stepper : MonoBehaviour
     {
-        const int VERSION = 0;
+        const int VERSION = 1;
         internal static float Dx;
         internal static float Dy;
 
@@ -123,10 +130,76 @@ namespace Goi
                     Load(rd.ReadBytes(rd.ReadInt32()));
                     WriteState();
                     break;
+                case (byte)'H':
+                    wr.Write(_dyld_get_image_header(0).ToInt64());
+                    wr.Flush();
+                    break;
+                case (byte)'R':
+                    var at = new IntPtr(rd.ReadInt64());
+                    var buf = new byte[rd.ReadInt32()];
+                    Marshal.Copy(at, buf, 0, buf.Length);
+                    wr.Write(buf);
+                    wr.Flush();
+                    break;
+                case (byte)'W':
+                    var to = new IntPtr(rd.ReadInt64());
+                    byte[] data = rd.ReadBytes(rd.ReadInt32());
+                    Marshal.Copy(data, 0, to, data.Length);
+                    break;
+                case (byte)'M':
+                    int n = rd.ReadInt32();
+                    IntPtr mem = Marshal.AllocHGlobal(n);
+                    Marshal.Copy(new byte[n], 0, mem, n);
+                    wr.Write(mem.ToInt64());
+                    wr.Flush();
+                    break;
+                case (byte)'C':
+                    Call();
+                    break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
             }
+        }
+
+        [DllImport("/usr/lib/libSystem.dylib")]
+        static extern IntPtr _dyld_get_image_header(uint index);
+
+        // SysV assigns integer and float arguments to registers separately, so one signature reaches any function
+        // with at most 6 integer or pointer and 4 float arguments
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate long NativeInt(long a, long b, long c, long d, long e, long f, float x, float y, float z, float w);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        delegate float NativeFloat(long a, long b, long c, long d, long e, long f, float x, float y, float z, float w);
+
+        void Call()
+        {
+            var fn = new IntPtr(rd.ReadInt64());
+            var a = new long[6];
+            for (int i = 0; i < 6; i++)
+            {
+                a[i] = rd.ReadInt64();
+            }
+            var x = new float[4];
+            for (int i = 0; i < 4; i++)
+            {
+                x[i] = rd.ReadSingle();
+            }
+            var ri = (NativeInt)Marshal.GetDelegateForFunctionPointer(fn, typeof(NativeInt));
+            var rf = (NativeFloat)Marshal.GetDelegateForFunctionPointer(fn, typeof(NativeFloat));
+            bool wantFloat = rd.ReadByte() != 0;
+            if (wantFloat)
+            {
+                wr.Write(0L);
+                wr.Write(rf(a[0], a[1], a[2], a[3], a[4], a[5], x[0], x[1], x[2], x[3]));
+            }
+            else
+            {
+                wr.Write(ri(a[0], a[1], a[2], a[3], a[4], a[5], x[0], x[1], x[2], x[3]));
+                wr.Write(0f);
+            }
+            wr.Flush();
         }
 
         // waits for the climber to exist, then for the client

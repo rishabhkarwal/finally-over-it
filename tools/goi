@@ -27,8 +27,8 @@ class Game:
         for _ in range(count):
             (n,) = struct.unpack("<i", self.read(4))
             self.bodies.append(self.read(n).decode())
-        if version != 0:
-            sys.exit(f"plugin protocol {version}, client speaks 0")
+        if version != 1:
+            sys.exit(f"plugin protocol {version}, client speaks 1")
 
     def read(self, n: int) -> bytes:
         buf = bytearray()
@@ -55,6 +55,29 @@ class Game:
     def load(self, blob: bytes) -> tuple[tuple[int, float, float], bytes]:
         self.sock.sendall(b"L" + struct.pack("<i", len(blob)) + blob)
         return self.state()
+
+    def header(self) -> int:
+        """address of the game executable's Mach-O header; its ASLR slide is this minus 0x100000000"""
+        self.sock.sendall(b"H")
+        return struct.unpack("<Q", self.read(8))[0]
+
+    def peek(self, addr: int, n: int) -> bytes:
+        self.sock.sendall(b"R" + struct.pack("<Qi", addr, n))
+        return self.read(n)
+
+    def poke(self, addr: int, data: bytes) -> None:
+        self.sock.sendall(b"W" + struct.pack("<Qi", addr, len(data)) + data)
+
+    def alloc(self, n: int) -> int:
+        self.sock.sendall(b"M" + struct.pack("<i", n))
+        return struct.unpack("<Q", self.read(8))[0]
+
+    def call(self, fn: int, ints=(), floats=(), want_float: bool = False) -> int | float:
+        """call a native function in the game; `ints` and `floats` fill the SysV argument registers in order"""
+        ints, floats = list(ints) + [0] * (6 - len(ints)), list(floats) + [0.0] * (4 - len(floats))
+        self.sock.sendall(b"C" + struct.pack("<Q6q4fB", fn, *ints, *floats, want_float))
+        rax, xmm0 = struct.unpack("<Qf", self.read(12))
+        return xmm0 if want_float else rax
 
 
 def schedule(steps: int, seed: int, hold: int = 4) -> list[tuple[float, float]]:
