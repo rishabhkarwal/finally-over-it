@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../recs/native.hpp"
+#include "filter.hpp"
 
 #include <Box2D/Box2D.h>
 
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -212,16 +214,52 @@ struct GoiImport {
         t.m_path = rd<std::uint32_t>(W, native::tail::tree_path);
         t.m_insertionCount = rd<int>(W, native::tail::tree_insertions);
         bp.m_proxyCount = rd<int>(W, native::tail::proxy_count);
-        if (rd<int>(W, native::tail::move_count) != 0) {
-            throw std::runtime_error("snapshot taken with a non-empty broad-phase move buffer");
-        }
         bp.m_moveCount = 0;
+        int moves = rd<int>(W, native::tail::move_count);
+        if (moves > 0) {
+            const auto &M = s.recs.at('M').begin()->second;
+            for (int k = 0; k < moves; ++k) {
+                bp.BufferMove(rd<int>(M, static_cast<std::size_t>(k) * 4));
+            }
+        }
     }
 
     struct World {
+        std::unique_ptr<GameFilter> filter;
         std::unique_ptr<b2World> world;
         Maps maps;
     };
+
+    // the inputs of Unity's contact filter: U records per fixture, the L layer matrix, the I IgnoreCollision table
+    static std::unique_ptr<GameFilter> make_filter(const Snapshot &s, const Maps &m) {
+        if (!s.recs.contains('U') || !s.recs.contains('L') || !s.recs.contains('I')) {
+            throw std::runtime_error("snapshot has no contact filter records (U, L, I); dump it again");
+        }
+        auto f = std::make_unique<GameFilter>();
+        std::map<std::uint64_t, int> id;
+        for (const auto &[addr, fx] : m.fixture) {
+            const auto &U = s.at('U', addr);
+            id[rd<std::uint64_t>(U, 0)] = rd<int>(U, 8);
+            if (rd<std::uint8_t>(U, 17) != 0) {
+                throw std::runtime_error("snapshot fixture uses an effector, which the filter does not model");
+            }
+            GameFilter::bind(fx, f->colliders.size());
+            f->colliders.push_back(
+                {rd<int>(U, 8), rd<int>(U, 12), rd<std::uint8_t>(U, 16) != 0, rd<std::uint8_t>(U, 18) != 0});
+        }
+        const auto &L = s.recs.at('L').begin()->second;
+        for (std::size_t i = 0; i < 32; ++i) {
+            f->layer_mask.at(i) = rd<std::uint32_t>(L, i * 4);
+        }
+        const auto &I = s.recs.at('I').begin()->second;
+        for (std::size_t o = 0; o + native::ignored::end <= I.size(); o += native::ignored::end) {
+            if (rd<std::uint32_t>(I, o) < 0xfffffffeU) {
+                f->ignored.insert(std::minmax(id.at(rd<std::uint64_t>(I, o + native::ignored::collider_lo)),
+                                              id.at(rd<std::uint64_t>(I, o + native::ignored::collider_hi))));
+            }
+        }
+        return f;
+    }
 
     static World load(const Snapshot &s) {
         const auto &W = s.world();
@@ -283,7 +321,9 @@ struct GoiImport {
         w->m_subStepping = rd<bool>(W, native::tail::sub_stepping);
         w->m_stepComplete = rd<bool>(W, native::tail::step_complete);
         check_edges(s, m);
-        return {std::move(w), std::move(m)};
+        auto filter = make_filter(s, m);
+        w->SetContactFilter(filter.get());
+        return {std::move(filter), std::move(w), std::move(m)};
     }
 
     template <class T>
@@ -365,14 +405,70 @@ struct GoiImport {
             if (w.maps.fixture.at(rd<std::uint64_t>(C, native::contact::fixture_a)) != c->m_fixtureA ||
                 w.maps.fixture.at(rd<std::uint64_t>(C, native::contact::fixture_b)) != c->m_fixtureB) {
                 out.push_back(n + "pair (list order differs; later contacts not compared)");
+                pair_sets(out, w, s, contacts);
                 break;
             }
             same(out, n + "flags", c->m_flags, C, native::contact::flags);
-            same(out, n + "manifold", c->m_manifold, C, native::contact::manifold);
+            same_manifold(out, n + "manifold", c->m_manifold, C);
             same(out, n + "toiCount", c->m_toiCount, C, native::contact::toi_count);
             same(out, n + "toi", c->m_toi, C, native::contact::toi);
         }
         return out;
+    }
+
+    // a new contact sets only pointCount, so the rest of a 0-point manifold is stale block-allocator memory
+    static void same_manifold(std::vector<std::string> &out, const std::string &what, const b2Manifold &m,
+                              const std::vector<std::uint8_t> &C) {
+        same(out, what + " pointCount", m.pointCount, C, native::contact::point_count);
+        if (m.pointCount == 0 || m.pointCount != rd<std::int32_t>(C, native::contact::point_count)) {
+            return;
+        }
+        same(out, what + " type", m.type, C, native::contact::manifold_type);
+        same(out, what + " localNormal", m.localNormal, C, native::contact::local_normal);
+        same(out, what + " localPoint", m.localPoint, C, native::contact::local_point);
+        for (int k = 0; k < m.pointCount; ++k) {
+            same(out, what + " point " + std::to_string(k), m.points[k], C,
+                 native::contact::manifold + native::manifold_point::end * static_cast<std::size_t>(k));
+        }
+    }
+
+    // names the contacts only one side has, by game fixture address and body index
+    static void pair_sets(std::vector<std::string> &out, const World &w, const Snapshot &s,
+                          const std::vector<std::uint64_t> &contacts) {
+        std::map<const b2Fixture *, std::uint64_t> addr;
+        for (const auto &[a, f] : w.maps.fixture) {
+            addr[f] = a;
+        }
+        std::map<const b2Body *, int> index;
+        int i = 0;
+        for (const b2Body *b = w.world->m_bodyList; b != nullptr; b = b->m_next) {
+            index[b] = i++;
+        }
+        auto name = [&](std::uint64_t fa, std::uint64_t fb) {
+            const b2Fixture *a = w.maps.fixture.at(fa), *b = w.maps.fixture.at(fb);
+            return std::to_string(fa) + " (body " + std::to_string(index.at(a->m_body)) +
+                   (a->m_isSensor ? " sensor" : "") + ") / " + std::to_string(fb) + " (body " +
+                   std::to_string(index.at(b->m_body)) + (b->m_isSensor ? " sensor" : "") + ")";
+        };
+        std::set<std::pair<std::uint64_t, std::uint64_t>> game, ours;
+        for (std::uint64_t c : contacts) {
+            const auto &C = s.at('C', c);
+            game.insert(
+                {rd<std::uint64_t>(C, native::contact::fixture_a), rd<std::uint64_t>(C, native::contact::fixture_b)});
+        }
+        for (const b2Contact *c = w.world->m_contactManager.m_contactList; c != nullptr; c = c->m_next) {
+            ours.insert({addr.at(c->m_fixtureA), addr.at(c->m_fixtureB)});
+        }
+        for (const auto &p : ours) {
+            if (!game.contains(p)) {
+                out.push_back("only ours: " + name(p.first, p.second));
+            }
+        }
+        for (const auto &p : game) {
+            if (!ours.contains(p)) {
+                out.push_back("only the game's: " + name(p.first, p.second));
+            }
+        }
     }
 
     // body contact edge lists must come out in the game's order, since island search walks them

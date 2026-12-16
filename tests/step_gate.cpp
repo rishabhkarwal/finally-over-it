@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
             w.world->Step(s0.dt, 300, 30);
             auto d = GoiImport::diff(w, read_snapshot(argv[k]));
             std::printf("step %d: %zu fields differ\n", k - 1, d.size());
-            for (std::size_t i = 0; i < d.size() && i < 12; ++i) {
+            for (std::size_t i = 0; i < d.size() && i < 40; ++i) {
                 std::printf("  %s\n", d[i].c_str());
             }
             if (!d.empty()) {
