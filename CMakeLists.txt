@@ -65,5 +65,5 @@ set_tests_properties(transform_gate PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(frame_gate tests/frame_gate.cpp)
 target_link_libraries(frame_gate PRIVATE goi_sim box2d)
-add_test(NAME frame_gate COMMAND frame_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg2)
+add_test(NAME frame_gate COMMAND frame_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3)
 set_tests_properties(frame_gate PROPERTIES SKIP_RETURN_CODE 77)
