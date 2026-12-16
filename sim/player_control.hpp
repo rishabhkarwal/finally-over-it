@@ -153,8 +153,10 @@ struct PlayerView {
     float slider_reaction_torque;
 };
 
-// moved is false on a mouse-snap step, which leaves the cursor alone; only the last MovePosition of a step counts
+// a tip snap comes first and its velocity wakes the cursor; moved is false on a mouse-snap step
 struct PlayerCommand {
+    bool snapped;
+    Vec2 snap_target;
     bool moved;
     Vec2 move_target;
     Vec2 velocity;
@@ -177,8 +179,8 @@ inline PlayerCommand fixed_update(PlayerControl &pc, const PlayerView &w, float 
         pc.mouse_input = mul(pc.mouse_input, evaluate(curve, magnitude(pc.mouse_input)));
         pc.mouse_input = lerp(pc.old_mouse, pc.mouse_input, 0.5f);
         const auto snap_to_tip = [&] {
-            cmd.moved = true;
-            cmd.move_target = xy(w.tip);
+            cmd.snapped = true;
+            cmd.snap_target = xy(w.tip);
             pc.mouse_velocity_average = 0.0f;
             pc.mw = xy(w.tip);
         };
