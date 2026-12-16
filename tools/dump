@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""record step-gate segments: snapshot the game's b2World, step it with the game's own b2World::Step, snapshot again"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import struct
+
+_loader = importlib.machinery.SourceFileLoader("goi", os.path.join(os.path.dirname(os.path.abspath(__file__)), "goi"))
+goi = importlib.util.module_from_spec(importlib.util.spec_from_loader("goi", _loader))
+_loader.exec_module(goi)
+
+# potentially memory offsets
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../recs/native.json")) as _f:
+    _native = json.load(_f)
+FUNCTIONS = _native["functions"]
+AT = _native["at"]
+# b2World fields after its block and stack allocators, the part a snapshot records
+WORLD_TAIL = AT["world"]["tail"]
+# allocation size of each Unity b2Joint subtype, by b2JointType
+JOINT_SIZE = {int(k): size for k, size in AT["joint_end"].items()}
+
+
+def u64(b, o):
+    return struct.unpack_from("<Q", b, o)[0]
+
+
+def i32(b, o):
+    return struct.unpack_from("<i", b, o)[0]
+
+
+class Dumper:
+    def __init__(self, port):
+        self.g = goi.Game(port)
+        self.slide = self.g.header() - 0x100000000
+
+    def world(self):
+        return u64(self.g.peek(self.g.call(FUNCTIONS["physics_manager"] + self.slide) + AT["manager"]["world"], 8), 0)
+
+    def snap(self, path, with_filter):
+        """write every Box2D block of the world as (tag, address, bytes) records"""
+        g, recs = self.g, []
+
+        def add(tag, addr, data):
+            recs.append(struct.pack("<cQI", tag, addr, len(data)) + data)
+
+        world = self.world()
+        W = g.peek(world + WORLD_TAIL, AT["tail"]["end"])
+        add(b"W", world + WORLD_TAIL, W)
+        tail = AT["tail"]
+        add(b"N", u64(W, tail["nodes"]), g.peek(u64(W, tail["nodes"]), i32(W, tail["node_count"]) * AT["node"]["end"]))
+        if i32(W, tail["move_count"]):
+            add(b"M", u64(W, tail["moves"]), g.peek(u64(W, tail["moves"]), i32(W, tail["move_count"]) * 4))
+        b = u64(W, tail["bodies"])
+        while b:
+            B = g.peek(b, AT["body"]["end"])
+            add(b"B", b, B)
+            f = u64(B, AT["body"]["fixtures"])
+            while f:
+                F = g.peek(f, AT["fixture"]["end"])
+                add(b"F", f, F)
+                add(b"S", u64(F, AT["fixture"]["shape"]), g.peek(u64(F, AT["fixture"]["shape"]), AT["shape"]["end"]))
+                if i32(F, AT["fixture"]["proxy_count"]):
+                    add(b"P", u64(F, AT["fixture"]["proxies"]), g.peek(u64(F, AT["fixture"]["proxies"]), i32(F, AT["fixture"]["proxy_count"]) * AT["proxy"]["end"]))
+                f = u64(F, AT["fixture"]["next"])
+            b = u64(B, AT["body"]["next"])
+        c = u64(W, tail["contacts"])
+        while c:
+            C = g.peek(c, AT["contact"]["end"])
+            add(b"C", c, C)
+            c = u64(C, AT["contact"]["next"])
+        j = u64(W, tail["joints"])
+        while j:
+            J = g.peek(j, JOINT_SIZE[i32(g.peek(j + AT["joint"]["type"], 4), 0)])
+            add(b"J", j, J)
+            j = u64(J, AT["joint"]["next"])
+        if with_filter:
+            self.filter_records(add, world)
+        with open(path, "wb") as out:
+            out.write(b"GOIW" + struct.pack("<fI", g.dt, len(recs)) + b"".join(recs))
+
+    def filter_records(self, add, world):
+        """Unity's contact filter inputs: per fixture its Collider2D, the layer matrix and the IgnoreCollision table"""
+        g = self.g
+        b = u64(g.peek(world + WORLD_TAIL + AT["tail"]["bodies"], 8), 0)
+        while b:
+            B = g.peek(b, AT["body"]["end"])
+            rb = u64(B, AT["body"]["component"])
+            full_kinematic = g.peek(rb + AT["rigidbody"]["full_kinematic"], 1)[0] if rb else 0
+            f = u64(B, AT["body"]["fixtures"])
+            while f:
+                F = g.peek(f, AT["fixture"]["end"])
+                col = u64(F, AT["fixture"]["collider"])
+                enabled = g.call(u64(g.peek(u64(g.peek(col, 8), 0) + AT["method"]["collider_enabled"], 8), 0), ints=(col,)) & 0xFF
+                C = g.peek(col, AT["collider"]["end"])
+                layer = i32(g.peek(u64(C, AT["component"]["object"]) + AT["object"]["layer"], 4), 0)
+                effector = 1 if C[AT["collider"]["used_by_effector"]] and u64(C, AT["collider"]["effector"]) and g.peek(u64(C, AT["collider"]["effector"]) + AT["effector"]["enabled"], 1)[0] else 0
+                add(b"U", f, struct.pack("<QiiBBB", col, i32(C, AT["component"]["id"]), layer, enabled, effector, full_kinematic))
+                f = u64(F, AT["fixture"]["next"])
+            b = u64(B, AT["body"]["next"])
+        ps = g.call(FUNCTIONS["physics_settings"] + self.slide)
+        add(b"L", ps, g.peek(u64(g.peek(ps + AT["settings"]["layer_matrix"], 8), 0), 128))
+        pm = g.call(FUNCTIONS["physics_manager"] + self.slide)
+        H = g.peek(pm, AT["manager"]["end"])
+        add(b"I", pm, g.peek(u64(H, AT["manager"]["ignored"]), struct.unpack_from("<I", H, AT["manager"]["ignored_mask"])[0] + AT["ignored"]["end"]))
+
+    def segment(self, out, warm, steps, seed):
+        """play `warm` frames of goi.schedule, then record s0.bin and one snapshot per world step"""
+        os.makedirs(out, exist_ok=True)
+        for dx, dy in goi.schedule(warm, seed):
+            self.g.step(dx, dy)
+        world = self.world()
+        self.snap(f"{out}/s0.bin", True)
+        for i in range(1, steps + 1):
+            self.g.call(FUNCTIONS["world_step"] + self.slide, ints=(world, 300, 30), floats=(self.g.dt,))
+            self.snap(f"{out}/s{i}.bin", False)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("out", help="directory for seg0, seg1, ... (the step_gate test reads recs/steps)")
+    p.add_argument("--port", type=int, default=9100)
+    p.add_argument("--warm", type=int, default=240, help="game frames played before each segment")
+    p.add_argument("--steps", type=int, default=60)
+    p.add_argument("--segments", type=int, default=12)
+    a = p.parse_args()
+    d = Dumper(a.port)
+    for seg in range(a.segments):
+        d.segment(f"{a.out}/seg{seg}", a.warm, a.steps, seg + 1)
+        print("seg", seg, "done", flush=True)
+
+
+if __name__ == "__main__":
+    main()
