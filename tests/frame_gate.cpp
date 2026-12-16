@@ -289,6 +289,7 @@ int main(int argc, char **argv) {
         int unmodelled = 0;
         int messages = 0;
         int replayed = 0;
+        int snaps = 0;
         // only Hub z's change flag reaches physics, so z stays fixed; z moves every frame after the opening's holds
         int opening_end = 0;
         for (int j = 1; j < frames; j++) {
@@ -338,6 +339,7 @@ int main(int argc, char **argv) {
                 break;
             }
             read_side_block(side, records, calls);
+            std::vector<b2Vec2> snaps_want;
             for (const SideRecord &r : records) {
                 const auto s =
                     std::find_if(g.scripts.begin(), g.scripts.end(), [&](const auto &s) { return s.own == r.ptr; });
@@ -349,6 +351,8 @@ int main(int argc, char **argv) {
                                     static_cast<double>(r.a), static_cast<double>(m[0]));
                         return 1;
                     }
+                } else if (r.tag == 'm' && g.by_rb.at(r.ptr) == g.body[0]) {
+                    snaps_want.push_back({r.a, r.b});
                 } else if (r.tag != 'm' || g.by_rb.at(r.ptr) != g.crane) {
                     std::fprintf(stderr, "frame %d: side record %c on %llu is not ported\n", k, r.tag,
                                  static_cast<unsigned long long>(r.ptr));
@@ -365,7 +369,16 @@ int main(int argc, char **argv) {
                 break;
             }
             const bool hub_z_moved = k + 1 > opening_end || !same(xs[k + 1][2].now.pos.z, xs[k][2].now.pos.z);
+            const int snaps_before = g.hammer_snaps;
             goi::late_update(g, hub_z_moved);
+            if (g.hammer_snaps - snaps_before != static_cast<int>(snaps_want.size()) ||
+                std::any_of(snaps_want.begin(), snaps_want.end(),
+                            [&](b2Vec2 v) { return !same(v.x, g.snap_target.x) || !same(v.y, g.snap_target.y); })) {
+                std::printf("frame %d: the game snapped the cursor %zu times, the sim %d\n", k, snaps_want.size(),
+                            g.hammer_snaps - snaps_before);
+                return 1;
+            }
+            snaps += static_cast<int>(snaps_want.size());
             if (const float now = goi::time_at(g.frame); !same(now, time[k + 1])) {
                 std::printf("frame %d: Time.time %a, the sim %a\n", k + 1, static_cast<double>(time[k + 1]),
                             static_cast<double>(now));
@@ -397,8 +410,8 @@ int main(int argc, char **argv) {
         }
         std::printf(
             "%d of %d frames match, %d script messages, %d stale impulse points replayed; %d non-chain transform "
-            "changes not modelled; Hub z change flags from the game on %d opening frames\n",
-            k, frames - 1, messages, replayed, unmodelled, opening_end);
+            "changes not modelled; Hub z change flags from the game on %d opening frames; %d HammerReturn snaps\n",
+            k, frames - 1, messages, replayed, unmodelled, opening_end, snaps);
         return k + 1 == frames ? 0 : 1;
     } catch (const std::exception &e) {
         std::fprintf(stderr, "frame_gate: %s\n", e.what());

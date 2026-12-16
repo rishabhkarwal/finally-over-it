@@ -55,6 +55,8 @@ struct Game {
     std::vector<std::vector<b2Fixture *>> script_fixtures;
     int terrain = 0;
     long frame = 0;
+    int hammer_snaps = 0;
+    b2Vec2 snap_target{};
     float dt = 0.0F;
     b2Vec2 cursor_before{};
 
@@ -286,14 +288,6 @@ inline void physics_step(Game &g) {
 // ProcessContacts and SendContactCallbacks; `log`, if given, gets every Collision a script received
 inline void contact_callbacks(Game &g, std::vector<std::pair<char, Collision>> *log) {
     send_contact_callbacks(process_contacts(g.listener.map), g.listener.map, g.scripts, g.terrain, log);
-    for (ContactScript &s : g.scripts) {
-        // HammerReturn moves the cursor only when the tip is not 0.4 below the Player's body
-        const double tip_y = s.rb->GetPosition().y;
-        if (s.hammer_returns != 0 && !(tip_y - 0.4F < g.body[1]->GetPosition().y)) {
-            throw std::runtime_error("HammerReturn snaps the cursor, which is not ported");
-        }
-        s.hammer_returns = 0;
-    }
 }
 
 // Simulate's write-back, Update (CraneMove, cursor), LateUpdate (Hub); Mecanim moves Hub z after the opening
@@ -306,6 +300,17 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
         b2Body *b = g.body.at(i);
         if (g.h.parent[i] >= 0 || b->IsAwake()) {
             write_back(g.h, i, b->GetPosition().x, b->GetPosition().y, b->GetAngle());
+        }
+    }
+    // HammerReturn reads written-back transforms; the move reset undoes its MovePosition, so only mouseSnap stays
+    for (ContactScript &s : g.scripts) {
+        const F4 tip = world_position(g.h, 6);
+        for (; s.hammer_returns > 0; --s.hammer_returns) {
+            if (!(static_cast<double>(tip.y) - 0.4F < world_position(g.h, 1).y)) {
+                g.pc.mouse_snap = true;
+                g.snap_target = {tip.x, tip.y};
+                ++g.hammer_snaps;
+            }
         }
     }
     // the cursor interpolates at t = 0, so Update shows its pre-step pose; Update puts it 1 in front of the tip
