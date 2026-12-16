@@ -28,7 +28,7 @@ namespace Goi
     //   'C' u64 fn, 6 u64 integer args, 4 f32 float args, u8 float result   call fn under SysV;
     //                 send u64 rax and f32 xmm0, the one not asked for as 0
     //   'P'                send u64 native pointers of PlayerControl's mouseCurve, trackpadCurve, stickCurve
-    //   'T' u8 on          on: start a new FrameLog; off: stop it and send i32 length + the log
+    //   'T' u8 on          on: start a new FrameLog; off: stop it, send i32 length + log, i32 length + side stream
     //   'X'                per body: i64 native Rigidbody2D pointer, then the Transform's local position xyz,
     //                      rotation xyzw and scale xyz as 10 f32 now, then the same 10 f32 as they were straight
     //                      after the last physics step's write-back, then that moment's b2Body flags, xf.p x y
@@ -123,6 +123,10 @@ namespace Goi
                 case (byte)'S':
                     Dx = rd.ReadSingle();
                     Dy = rd.ReadSingle();
+                    if (FrameLog.Side != null)
+                    {
+                        FrameLog.Side.Write((byte)'F');
+                    }
                     replyPending = true;
                     return;
                 case (byte)'G':
@@ -180,13 +184,20 @@ namespace Goi
                     {
                         FrameLog.Buffer = new MemoryStream();
                         FrameLog.W = new BinaryWriter(FrameLog.Buffer);
+                        FrameLog.SideBuffer = new MemoryStream();
+                        FrameLog.Side = new BinaryWriter(FrameLog.SideBuffer);
                         break;
                     }
                     byte[] frames = FrameLog.Buffer == null ? new byte[0] : FrameLog.Buffer.ToArray();
+                    byte[] side = FrameLog.SideBuffer == null ? new byte[0] : FrameLog.SideBuffer.ToArray();
                     FrameLog.W = null;
                     FrameLog.Buffer = null;
+                    FrameLog.Side = null;
+                    FrameLog.SideBuffer = null;
                     wr.Write(frames.Length);
                     wr.Write(frames);
+                    wr.Write(side.Length);
+                    wr.Write(side);
                     wr.Flush();
                     break;
                 case (byte)'X':
@@ -375,6 +386,11 @@ namespace Goi
 
         static readonly FieldInfo cachedPtr =
             typeof(UnityEngine.Object).GetField("m_CachedPtr", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        internal static long Native(UnityEngine.Object o)
+        {
+            return ((IntPtr)cachedPtr.GetValue(o)).ToInt64();
+        }
 
         // the native b2Body behind each Rigidbody2D: flags, xf.p and sweep.a; zeros in a build without recs/Offsets.cs
         int[] RawBodies()

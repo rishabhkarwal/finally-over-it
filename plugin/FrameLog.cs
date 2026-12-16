@@ -14,10 +14,16 @@ namespace Goi
     //        and max torque, 'S' sj motor speed and max force
     //   out: u8 'E', u8 mouseSnap, i32 inputsToSkip, pauseInputTimer, mouseVelocityAverage, oldAngle,
     //        mouseInput xy, oldMouse xy, mw xy
+    // Side, a second stream of what other scripts do to physics, each u8 tag then values:
+    //   'F'  a new frame starts (written when op 'S' arrives)
+    //   'A'  a PotSounds or HammerCollisions FixedUpdate set a material: i64 Collider2D pointer, friction, bounciness
+    //   'm'  MovePosition outside PlayerControl.FixedUpdate: i64 native Rigidbody2D pointer, xy
     static class FrameLog
     {
         internal static MemoryStream Buffer;
         internal static BinaryWriter W;
+        internal static MemoryStream SideBuffer;
+        internal static BinaryWriter Side;
         static PlayerControl inside;
 
         internal static void V2(Vector2 v)
@@ -96,13 +102,49 @@ namespace Goi
         [HarmonyPatch(typeof(Rigidbody2D), nameof(Rigidbody2D.MovePosition))]
         static class MovePositionPatch
         {
-            static void Prefix(Vector2 __0)
+            static void Prefix(Rigidbody2D __instance, Vector2 __0)
             {
                 if (W != null && inside != null)
                 {
                     W.Write((byte)'M');
                     V2(__0);
                 }
+                else if (Side != null)
+                {
+                    Side.Write((byte)'m');
+                    Side.Write(Stepper.Native(__instance));
+                    Side.Write(__0.x);
+                    Side.Write(__0.y);
+                }
+            }
+        }
+
+        static void Material(Collider2D c)
+        {
+            if (Side != null)
+            {
+                Side.Write((byte)'A');
+                Side.Write(Stepper.Native(c));
+                Side.Write(c.friction);
+                Side.Write(c.bounciness);
+            }
+        }
+
+        [HarmonyPatch(typeof(PotSounds), "FixedUpdate")]
+        static class PotMaterialPatch
+        {
+            static void Postfix(PolygonCollider2D ___bottomCol)
+            {
+                Material(___bottomCol);
+            }
+        }
+
+        [HarmonyPatch(typeof(HammerCollisions), "FixedUpdate")]
+        static class HammerMaterialPatch
+        {
+            static void Postfix(Collider2D ___myCollider)
+            {
+                Material(___myCollider);
             }
         }
 
