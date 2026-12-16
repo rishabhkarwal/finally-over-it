@@ -27,6 +27,7 @@ namespace Goi
     //   'C' u64 fn, 6 u64 integer args, 4 f32 float args, u8 float result   call fn under SysV;
     //                 send u64 rax and f32 xmm0, the one not asked for as 0
     //   'P'                send u64 native pointers of PlayerControl's mouseCurve, trackpadCurve, stickCurve
+    //   'T' u8 on          on: start a new FrameLog; off: stop it and send i32 length + the log
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -166,6 +167,20 @@ namespace Goi
                     {
                         wr.Write(((IntPtr)ptr.GetValue(curve)).ToInt64());
                     }
+                    wr.Flush();
+                    break;
+                case (byte)'T':
+                    if (rd.ReadByte() != 0)
+                    {
+                        FrameLog.Buffer = new MemoryStream();
+                        FrameLog.W = new BinaryWriter(FrameLog.Buffer);
+                        break;
+                    }
+                    byte[] frames = FrameLog.Buffer == null ? new byte[0] : FrameLog.Buffer.ToArray();
+                    FrameLog.W = null;
+                    FrameLog.Buffer = null;
+                    wr.Write(frames.Length);
+                    wr.Write(frames);
                     wr.Flush();
                     break;
                 default:
