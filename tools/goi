@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""client for the lockstep plugin: G0 save and load probes against a running game"""
+
+import argparse
+import json
+import socket
+import struct
+import sys
+
+BODY = struct.Struct("<6f")
+HEAD = struct.Struct("<iff")
+
+
+class Game:
+    def __init__(self, port: int):
+        # long enough for the game to boot through its title menu; a stuck game then fails loudly
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=300)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if self.read(4) != b"GOI0":
+            sys.exit("not a lockstep plugin on this port")
+        version, self.capture = struct.unpack("<ii", self.read(8))
+        (self.dt,) = struct.unpack("<f", self.read(4))
+        self.trackpad = self.read(1)[0]
+        (self.sensitivity,) = struct.unpack("<f", self.read(4))
+        (count,) = struct.unpack("<i", self.read(4))
+        self.bodies = []
+        for _ in range(count):
+            (n,) = struct.unpack("<i", self.read(4))
+            self.bodies.append(self.read(n).decode())
+        if version != 0:
+            sys.exit(f"plugin protocol {version}, client speaks 0")
+
+    def read(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                sys.exit("game closed the connection")
+            buf += chunk
+        return bytes(buf)
+
+    def state(self) -> tuple[tuple[int, float, float], bytes]:
+        return HEAD.unpack(self.read(HEAD.size)), self.read(BODY.size * len(self.bodies))
+
+    def step(self, dx: float, dy: float) -> tuple[tuple[int, float, float], bytes]:
+        """send one step and return the state after it"""
+        self.sock.sendall(b"S" + struct.pack("<ff", dx, dy))
+        return self.state()
+
+    def save(self) -> bytes:
+        self.sock.sendall(b"V")
+        (n,) = struct.unpack("<i", self.read(4))
+        return self.read(n)
+
+    def load(self, blob: bytes) -> tuple[tuple[int, float, float], bytes]:
+        self.sock.sendall(b"L" + struct.pack("<i", len(blob)) + blob)
+        return self.state()
+
+
+def schedule(steps: int, seed: int, hold: int = 4) -> list[tuple[float, float]]:
+    """deterministic mouse deltas, each held for `hold` steps"""
+    out, x = [], seed & 0xFFFFFFFF
+    while len(out) < steps:
+        x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
+        dx = (x / 2**32 - 0.5) * 40
+        x = (x * 1664525 + 1013904223) & 0xFFFFFFFF
+        dy = (x / 2**32 - 0.5) * 40
+        out += [(dx, dy)] * hold
+    return out[:steps]
+
+
+def f32(x: float) -> float:
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def run(game: Game, actions, clock: list | None = None) -> list[bytes]:
+    """step through `actions`; fail unless every step is exactly one frame"""
+    heads, states = [], []
+    for dx, dy in actions:
+        head, s = game.step(dx, dy)
+        heads.append(head)
+        states.append(s)
+    gaps = {b[0] - a[0] for a, b in zip(heads, heads[1:])}
+    if gaps - {1}:
+        sys.exit(f"frames per physics step not always 1: gaps {sorted(gaps)}")
+    if clock is not None:
+        clock += heads
+    return states
+
+
+def clock_report(heads: list) -> dict:
+    """do Time.time and Time.fixedTime equal float32 of a float64 sum of float32(1/120), one term per frame?"""
+    ticks, acc = [0.0], 0.0
+    for _ in range(heads[-1][0] + 2):
+        acc += f32(1 / 120)
+        ticks.append(f32(acc))
+    out = {"samples": len(heads)}
+    for col, name in ((1, "time"), (2, "fixed_time")):
+        lag = heads[0][0] - round(heads[0][col] * 120)
+        misses = [h for h in heads if h[col] != ticks[h[0] - lag]]
+        out[name] = {"frame_lag": lag, "misses": len(misses), "first_miss": misses[0] if misses else None}
+    return out
+
+
+def first_diff(game: Game, a: list[bytes], b: list[bytes]) -> dict:
+    """first differing step per body, so a clock-driven body cannot hide the others"""
+    out = {}
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x == y:
+            continue
+        for j, name in enumerate(game.bodies):
+            if name not in out and x[j * BODY.size:(j + 1) * BODY.size] != y[j * BODY.size:(j + 1) * BODY.size]:
+                out[name] = i
+    return out
+
+
+def probe(args) -> dict:
+    game = Game(args.port)
+    clock = []
+    run(game, schedule(args.warmup, args.seed), clock)
+    blob = game.save()
+    actions = schedule(args.steps, args.seed + 1)
+    live = run(game, actions, clock)
+    game.load(blob)
+    loaded = run(game, actions)
+    game.load(blob)
+    again = run(game, actions)
+    if args.out:
+        with open(args.out, "wb") as f:
+            head = json.dumps({"bodies": game.bodies, "seed": args.seed}).encode()
+            f.write(struct.pack("<i", len(head)) + head + struct.pack("<i", len(blob)) + blob + b"".join(loaded))
+    return {
+        "bodies": len(game.bodies), "capture_framerate": game.capture, "fixed_dt": game.dt,
+        "trackpad": game.trackpad, "sensitivity": game.sensitivity, "steps": args.steps,
+        "clock": clock_report(clock),
+        "live_vs_load": first_diff(game, live, loaded), "load_vs_load": first_diff(game, loaded, again),
+    }
+
+
+def replay(args) -> dict:
+    game = Game(args.port)
+    with open(args.file, "rb") as f:
+        data = f.read()
+    (h,) = struct.unpack_from("<i", data)
+    head = json.loads(data[4:4 + h])
+    if head["bodies"] != game.bodies:
+        sys.exit("this game has a different body list from the probe file")
+    (n,) = struct.unpack_from("<i", data, 4 + h)
+    blob, rest = data[8 + h:8 + h + n], data[8 + h + n:]
+    size = BODY.size * len(game.bodies)
+    want = [rest[i:i + size] for i in range(0, len(rest), size)]
+    game.load(blob)
+    got = run(game, schedule(len(want), head["seed"] + 1))
+    return {"steps": len(want), "restart_vs_load": first_diff(game, want, got)}
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="goi")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pr = sub.add_parser("probe", help="save, step, load, step again; compare bits")
+    pr.add_argument("--port", type=int, required=True)
+    pr.add_argument("--warmup", type=int, default=600)
+    pr.add_argument("--steps", type=int, default=10000)
+    pr.add_argument("--seed", type=int, default=1)
+    pr.add_argument("--out", help="write the snapshot and loaded states for a replay in a fresh process")
+    rp = sub.add_parser("replay", help="load a probe file in a fresh game and compare bits")
+    rp.add_argument("--port", type=int, required=True)
+    rp.add_argument("--file", required=True)
+    args = p.parse_args()
+    result = probe(args) if args.cmd == "probe" else replay(args)
+    print(json.dumps(result) if args.json else "\n".join(f"{k}: {v}" for k, v in result.items()))
+
+
+if __name__ == "__main__":
+    main()
