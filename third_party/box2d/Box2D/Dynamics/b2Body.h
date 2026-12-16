@@ -385,6 +385,8 @@ public:
 
 private:
 
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 	friend class b2World;
 	friend class b2Island;
 	friend class b2ContactManager;

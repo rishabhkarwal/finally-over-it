@@ -197,6 +197,8 @@ public:
 
 protected:
 
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 	friend class b2Body;
 	friend class b2World;
 	friend class b2Contact;

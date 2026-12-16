@@ -219,6 +219,8 @@ private:
 		e_clearForces	= 0x0004
 	};
 
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 	friend class b2Body;
 	friend class b2Fixture;
 	friend class b2ContactManager;

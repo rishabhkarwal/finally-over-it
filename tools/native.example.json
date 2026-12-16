@@ -1,0 +1,274 @@
+{
+  "functions": {
+    "physics_manager": null,
+    "physics_settings": null,
+    "world_step": null
+  },
+  "at": {
+    "manager": {
+      "world": null,
+      "ignored": null,
+      "ignored_mask": null,
+      "contact_map": null,
+      "end": null
+    },
+    "settings": {
+      "layer_matrix": null
+    },
+    "world": {
+      "tail": null
+    },
+    "tail": {
+      "nodes": null,
+      "node_count": null,
+      "moves": null,
+      "move_count": null,
+      "contacts": null,
+      "bodies": null,
+      "joints": null,
+      "end": null,
+      "flags": null,
+      "tree": null,
+      "tree_node_count": null,
+      "tree_capacity": null,
+      "tree_free_list": null,
+      "tree_path": null,
+      "tree_insertions": null,
+      "proxy_count": null,
+      "gravity": null,
+      "allow_sleep": null,
+      "inv_dt0": null,
+      "warm_starting": null,
+      "continuous": null,
+      "sub_stepping": null,
+      "step_complete": null
+    },
+    "body": {
+      "next": null,
+      "fixtures": null,
+      "component": null,
+      "end": null,
+      "type": null,
+      "flags": null,
+      "transform": null,
+      "transform_y": null,
+      "sweep": null,
+      "angle": null,
+      "velocity": null,
+      "angular_velocity": null,
+      "force": null,
+      "torque": null,
+      "contact_edges": null,
+      "mass": null,
+      "inv_mass": null,
+      "inertia": null,
+      "inv_inertia": null,
+      "linear_damping": null,
+      "angular_damping": null,
+      "gravity_scale": null,
+      "sleep_time": null
+    },
+    "fixture": {
+      "next": null,
+      "shape": null,
+      "proxies": null,
+      "proxy_count": null,
+      "collider": null,
+      "end": null,
+      "density": null,
+      "friction": null,
+      "restitution": null,
+      "filter": null,
+      "sensor": null
+    },
+    "shape": {
+      "end": null,
+      "type": null,
+      "radius": null,
+      "centre": null,
+      "vertices": null,
+      "normals": null,
+      "count": null
+    },
+    "proxy": {
+      "end": null,
+      "id": null
+    },
+    "node": {
+      "end": null,
+      "proxy": null,
+      "parent": null,
+      "child1": null,
+      "child2": null,
+      "height": null
+    },
+    "contact": {
+      "next": null,
+      "end": null,
+      "flags": null,
+      "node_a": null,
+      "node_b": null,
+      "fixture_a": null,
+      "fixture_b": null,
+      "index_a": null,
+      "index_b": null,
+      "manifold": null,
+      "local_normal": null,
+      "local_point": null,
+      "manifold_type": null,
+      "point_count": null,
+      "toi_count": null,
+      "toi": null,
+      "friction": null,
+      "restitution": null,
+      "tangent_speed": null
+    },
+    "joint": {
+      "type": null,
+      "next": null,
+      "component": null,
+      "end": null,
+      "body_a": null,
+      "body_b": null,
+      "collide_connected": null
+    },
+    "joint_end": {
+      "1": null,
+      "2": null,
+      "3": null,
+      "4": null,
+      "5": null,
+      "6": null,
+      "7": null,
+      "8": null,
+      "9": null,
+      "10": null,
+      "11": null
+    },
+    "component": {
+      "id": null,
+      "object": null
+    },
+    "object": {
+      "layer": null
+    },
+    "rigidbody": {
+      "full_kinematic": null,
+      "body": null
+    },
+    "collider": {
+      "used_by_effector": null,
+      "effector": null,
+      "end": null
+    },
+    "effector": {
+      "enabled": null
+    },
+    "method": {
+      "collider_enabled": null,
+      "joint_swapped": null
+    },
+    "joint2d": {
+      "collide_connected": null,
+      "anchor": null,
+      "connected_anchor": null,
+      "auto_anchor": null,
+      "end": null,
+      "created": null,
+      "anchor_y": null,
+      "connected_anchor_y": null
+    },
+    "hinge2d": {
+      "motor_speed": null,
+      "max_motor": null,
+      "lower": null,
+      "upper": null,
+      "use_motor": null,
+      "use_limits": null,
+      "has_reference": null,
+      "reference": null
+    },
+    "slider2d": {
+      "angle": null,
+      "motor_speed": null,
+      "max_motor": null,
+      "lower": null,
+      "upper": null,
+      "use_motor": null,
+      "use_limits": null,
+      "auto_angle": null,
+      "has_reference": null,
+      "reference": null
+    },
+    "weld2d": {
+      "damping": null,
+      "frequency": null,
+      "has_reference": null,
+      "reference": null
+    },
+    "map": {
+      "buckets": null,
+      "mask": null,
+      "count": null,
+      "free": null,
+      "end": null
+    },
+    "bucket": {
+      "hash": null,
+      "pair": null,
+      "records": null,
+      "record_count": null,
+      "state": null,
+      "live": null,
+      "rigidbodies": null,
+      "colliders": null,
+      "flags": null,
+      "end": null,
+      "collider_lo": null,
+      "collider_hi": null,
+      "rigidbody_a": null,
+      "rigidbody_b": null,
+      "collider_a": null,
+      "collider_b": null,
+      "enabled": null,
+      "trigger": null,
+      "pending": null
+    },
+    "record": {
+      "flags": null,
+      "fixtures": null,
+      "end": null,
+      "values": null,
+      "values_end": null,
+      "fixture_lo": null,
+      "fixture_hi": null,
+      "child_lo": null,
+      "child_hi": null,
+      "point_count": null,
+      "normal": null,
+      "points": null,
+      "relative_velocities": null,
+      "separations": null,
+      "normal_impulses": null,
+      "tangent_impulses": null
+    },
+    "ignored": {
+      "hash": null,
+      "pair": null,
+      "end": null,
+      "collider_lo": null,
+      "collider_hi": null
+    },
+    "contact_edge": {
+      "next": null
+    },
+    "manifold_point": {
+      "end": null
+    },
+    "curve": {
+      "pre_wrap": null,
+      "post_wrap": null,
+      "end": null
+    }
+  }
+}

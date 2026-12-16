@@ -145,6 +145,8 @@ public:
 	virtual void Evaluate(b2Manifold* manifold, const b2Transform& xfA, const b2Transform& xfB) = 0;
 
 protected:
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 	friend class b2ContactManager;
 	friend class b2World;
 	friend class b2ContactSolver;

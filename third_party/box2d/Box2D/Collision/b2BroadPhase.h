@@ -105,6 +105,8 @@ public:
 	void ShiftOrigin(const b2Vec2& newOrigin);
 
 private:
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 
 	friend class b2DynamicTree;
 
