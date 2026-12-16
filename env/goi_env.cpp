@@ -1,7 +1,10 @@
-// C ABI over a batch of games for the learner; each call runs the games split across threads
+// C ABI over a batch of games for the learner; each call steps the games on a persistent thread pool
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -11,40 +14,94 @@
 #include "env.hpp"
 #include "goi_env.h"
 
-struct GoiEnv {
-    std::string dir, curves;
-    int threads = 1;
-    std::vector<std::unique_ptr<goi::Game>> games;
-    std::string error;
-};
-
 namespace {
 
-// runs f(i) for i < n, game i on thread i % threads; keeps the first error, since a throw in a thread aborts
-template <class F> bool parallel(GoiEnv &e, int n, F f) {
-    e.error.clear();
-    std::mutex m;
-    std::vector<std::thread> pool;
-    pool.reserve(static_cast<std::size_t>(e.threads));
-    for (int w = 0; w < e.threads; w++) {
-        pool.emplace_back([&, w] {
-            for (int i = w; i < n; i += e.threads) {
+// threads live as long as the env; games come from an atomic counter, so a slow reset does not stall one thread
+class Pool {
+  public:
+    explicit Pool(int threads) {
+        workers.reserve(static_cast<std::size_t>(threads));
+        for (int w = 0; w < threads; w++) {
+            workers.emplace_back([this] { work(); });
+        }
+    }
+    Pool(const Pool &) = delete;
+    Pool &operator=(const Pool &) = delete;
+    ~Pool() {
+        {
+            const std::lock_guard<std::mutex> lock(m);
+            stop = true;
+        }
+        go.notify_all();
+        for (std::thread &t : workers) {
+            t.join();
+        }
+    }
+
+    // runs job(i) for every i < n and returns the first error message, empty if none
+    std::string run(int n, const std::function<void(int)> &f) {
+        std::unique_lock<std::mutex> lock(m);
+        job = &f;
+        count = n;
+        next = 0;
+        error.clear();
+        busy = static_cast<int>(workers.size());
+        generation++;
+        go.notify_all();
+        done.wait(lock, [this] { return busy == 0; });
+        return error;
+    }
+
+  private:
+    void work() {
+        long seen = 0;
+        std::unique_lock<std::mutex> lock(m);
+        while (true) {
+            go.wait(lock, [&] { return stop || generation != seen; });
+            if (stop) {
+                return;
+            }
+            seen = generation;
+            lock.unlock();
+            for (int i = next++; i < count; i = next++) {
                 try {
-                    f(i);
+                    (*job)(i);
                 } catch (const std::exception &x) {
-                    const std::lock_guard<std::mutex> lock(m);
-                    e.error = e.error.empty() ? x.what() : e.error;
+                    const std::lock_guard<std::mutex> elock(m);
+                    error = error.empty() ? x.what() : error;
                 }
             }
-        });
+            lock.lock();
+            if (--busy == 0) {
+                done.notify_one();
+            }
+        }
     }
-    for (std::thread &t : pool) {
-        t.join();
-    }
-    return e.error.empty();
-}
+
+    std::vector<std::thread> workers;
+    std::mutex m;
+    std::condition_variable go, done;
+    const std::function<void(int)> *job = nullptr;
+    int count = 0, busy = 0;
+    long generation = 0;
+    std::atomic<int> next{0};
+    std::string error;
+    bool stop = false;
+};
 
 } // namespace
+
+struct GoiEnv {
+    std::string dir, curves;
+    std::vector<std::unique_ptr<goi::Game>> games;
+    std::unique_ptr<Pool> pool;
+    std::string error;
+
+    bool parallel(int n, const std::function<void(int)> &f) {
+        error = pool->run(n, f);
+        return error.empty();
+    }
+};
 
 extern "C" {
 
@@ -69,7 +126,7 @@ GoiEnv *goi_env_create(const char *dir, const char *curves, int n, int threads) 
     auto e = std::make_unique<GoiEnv>();
     e->dir = dir;
     e->curves = curves;
-    e->threads = threads < 1 ? 1 : threads;
+    e->pool = std::make_unique<Pool>(threads < 1 ? 1 : threads);
     e->games.resize(static_cast<std::size_t>(n));
     try {
         // the first game runs Box2D's one-time static setup before any thread can race on it
@@ -78,7 +135,7 @@ GoiEnv *goi_env_create(const char *dir, const char *curves, int n, int threads) 
         std::fprintf(stderr, "goi_env_create: %s\n", x.what());
         return nullptr;
     }
-    if (!parallel(*e, n, [&](int i) {
+    if (!e->parallel(n, [&](int i) {
             if (i > 0) {
                 e->games[i] = goi::start_level(e->dir, e->curves);
             }
@@ -92,16 +149,16 @@ GoiEnv *goi_env_create(const char *dir, const char *curves, int n, int threads) 
 // game i restarts the level if reset[i], else holds actions[2i], actions[2i+1] for hold[i] frames; obs is n * OBS
 int goi_env_step(GoiEnv *e, const float *actions, const int *hold, const unsigned char *reset, float *obs) {
     const int n = static_cast<int>(e->games.size());
-    return parallel(*e, n,
-                    [&](int i) {
-                        if (reset[i] != 0) {
-                            e->games[i] = goi::start_level(e->dir, e->curves);
-                        } else {
-                            const auto k = 2 * static_cast<std::size_t>(i);
-                            goi::step(*e->games[i], actions[k], actions[k + 1], hold[i]);
-                        }
-                        goi::observe(*e->games[i], obs + static_cast<std::ptrdiff_t>(i) * goi::OBS);
-                    })
+    return e->parallel(n,
+                       [&](int i) {
+                           if (reset[i] != 0) {
+                               e->games[i] = goi::start_level(e->dir, e->curves);
+                           } else {
+                               const auto k = 2 * static_cast<std::size_t>(i);
+                               goi::step(*e->games[i], actions[k], actions[k + 1], hold[i]);
+                           }
+                           goi::observe(*e->games[i], obs + static_cast<std::ptrdiff_t>(i) * goi::OBS);
+                       })
                ? 0
                : -1;
 }
