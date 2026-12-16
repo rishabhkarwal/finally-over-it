@@ -48,21 +48,125 @@ struct Command {
     float a, b;
 };
 
-// one FrameLog record: the fixed delta time and the calls PlayerControl.FixedUpdate made
-std::vector<Command> read_log_record(DumpReader &r, float &fixed_delta_time) {
-    char skip[1 + 1 + 1 + 4 + 6 * 4 + 6 * 4];
-    r.take(skip, sizeof skip);
-    fixed_delta_time = r.get<float>();
-    float rest[2 + 9 + 2 + 3];
-    r.take(rest, sizeof rest);
-    std::vector<Command> out;
+// one FrameLog record: what PlayerControl.FixedUpdate read, the calls it made, and its state after
+struct LoggedUpdate {
+    bool load_finished;
+    goi::PlayerControl in;
+    goi::PlayerView view;
+    float mouse_x, mouse_y;
+    std::vector<Command> calls;
+    goi::PlayerControl out;
+};
+
+goi::Vec3 vec3_of(goi::F4 v) {
+    return {v.x, v.y, v.z};
+}
+
+goi::Vec2 vec2(DumpReader &r) {
+    const float x = r.get<float>();
+    return {x, r.get<float>()};
+}
+
+goi::Vec3 vec3(DumpReader &r) {
+    const float x = r.get<float>();
+    const float y = r.get<float>();
+    return {x, y, r.get<float>()};
+}
+
+LoggedUpdate read_log_record(DumpReader &r) {
+    LoggedUpdate u{};
+    u.load_finished = r.get<bool>();
+    u.in.mouse_snap = r.get<bool>();
+    u.in.trackpad = r.get<bool>();
+    u.in.inputs_to_skip = r.get<int32_t>();
+    u.in.mouse_sensitivity = r.get<float>();
+    u.in.pause_input_timer = r.get<float>();
+    u.in.mouse_velocity_average = r.get<float>();
+    u.in.old_angle = r.get<float>();
+    u.in.deadzone = r.get<float>();
+    u.in.angle_epsilon = r.get<float>();
+    u.in.mouse_input = vec2(r);
+    u.in.old_mouse = vec2(r);
+    u.in.mw = vec2(r);
+    u.view.fixed_delta_time = r.get<float>();
+    u.mouse_x = r.get<float>();
+    u.mouse_y = r.get<float>();
+    u.view.tip = vec3(r);
+    u.view.hinge = vec3(r);
+    u.view.body = vec3(r);
+    u.view.cursor = vec2(r);
+    u.view.reference_angle = r.get<float>();
+    u.view.joint_angle = r.get<float>();
+    u.view.slider_reaction_torque = r.get<float>();
     for (char tag = r.get<char>(); tag != 'E'; tag = r.get<char>()) {
         const float a = r.get<float>();
-        out.push_back({tag, a, r.get<float>()});
+        u.calls.push_back({tag, a, r.get<float>()});
     }
-    char after[1 + 4 + 3 * 4 + 6 * 4];
-    r.take(after, sizeof after);
-    return out;
+    u.out = u.in;
+    u.out.mouse_snap = r.get<bool>();
+    u.out.inputs_to_skip = r.get<int32_t>();
+    u.out.pause_input_timer = r.get<float>();
+    u.out.mouse_velocity_average = r.get<float>();
+    u.out.old_angle = r.get<float>();
+    u.out.mouse_input = vec2(r);
+    u.out.old_mouse = vec2(r);
+    u.out.mw = vec2(r);
+    return u;
+}
+
+// the first field where the sim's FixedUpdate input differs from the game's, empty if none
+std::string compare_view(const goi::PlayerView &want, const goi::PlayerView &got) {
+    const std::array<std::pair<const char *, std::array<float, 2>>, 14> f = {{
+        {"fixedDeltaTime", {want.fixed_delta_time, got.fixed_delta_time}},
+        {"tip.x", {want.tip.x, got.tip.x}},
+        {"tip.y", {want.tip.y, got.tip.y}},
+        {"tip.z", {want.tip.z, got.tip.z}},
+        {"hinge.x", {want.hinge.x, got.hinge.x}},
+        {"hinge.y", {want.hinge.y, got.hinge.y}},
+        {"hinge.z", {want.hinge.z, got.hinge.z}},
+        {"body.x", {want.body.x, got.body.x}},
+        {"body.y", {want.body.y, got.body.y}},
+        {"body.z", {want.body.z, got.body.z}},
+        {"cursor.x", {want.cursor.x, got.cursor.x}},
+        {"cursor.y", {want.cursor.y, got.cursor.y}},
+        {"referenceAngle", {want.reference_angle, got.reference_angle}},
+        {"jointAngle", {want.joint_angle, got.joint_angle}},
+    }};
+    for (const auto &[name, v] : f) {
+        if (std::bit_cast<uint32_t>(v[0]) != std::bit_cast<uint32_t>(v[1])) {
+            char buf[128];
+            std::snprintf(buf, sizeof buf, "view %s is %.9g, the sim %.9g", name, static_cast<double>(v[0]),
+                          static_cast<double>(v[1]));
+            return buf;
+        }
+    }
+    if (std::bit_cast<uint32_t>(want.slider_reaction_torque) != std::bit_cast<uint32_t>(got.slider_reaction_torque)) {
+        return "view reactionTorque is " + std::to_string(want.slider_reaction_torque) + ", the sim " +
+               std::to_string(got.slider_reaction_torque);
+    }
+    return {};
+}
+
+// the first difference between the game's FixedUpdate calls and state after and the sim's, empty if none
+std::string compare_update(const LoggedUpdate &want, const std::vector<Command> &calls, const goi::PlayerControl &pc) {
+    if (want.calls.size() != calls.size()) {
+        return std::to_string(want.calls.size()) + " calls, the sim " + std::to_string(calls.size());
+    }
+    for (std::size_t i = 0; i < calls.size(); ++i) {
+        const Command &w = want.calls[i];
+        if (w.tag != calls[i].tag || !same(w.a, calls[i].a) || !same(w.b, calls[i].b)) {
+            return std::string("call ") + w.tag + " " + std::to_string(w.a) + " " + std::to_string(w.b) + ", the sim " +
+                   calls[i].tag + " " + std::to_string(calls[i].a) + " " + std::to_string(calls[i].b);
+        }
+    }
+    const goi::PlayerControl &o = want.out;
+    const bool ok = o.mouse_snap == pc.mouse_snap && o.inputs_to_skip == pc.inputs_to_skip &&
+                    same(o.pause_input_timer, pc.pause_input_timer) &&
+                    same(o.mouse_velocity_average, pc.mouse_velocity_average) && same(o.old_angle, pc.old_angle) &&
+                    same(o.mouse_input.x, pc.mouse_input.x) && same(o.mouse_input.y, pc.mouse_input.y) &&
+                    same(o.old_mouse.x, pc.old_mouse.x) && same(o.old_mouse.y, pc.old_mouse.y) &&
+                    same(o.mw.x, pc.mw.x) && same(o.mw.y, pc.mw.y);
+    return ok ? std::string() : "PlayerControl state after FixedUpdate differs";
 }
 
 // what one frame's side stream holds: FixedUpdate material sets, crane moves, then the scripts' collision messages
@@ -223,12 +327,19 @@ void import_contact_map(const Snapshot &s0, const GoiImport::World &w,
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 2 || !std::filesystem::exists(std::string(argv[1]) + "/f0.bin")) {
-        std::fprintf(stderr, "usage: frame_gate recs/frames/seg0 (record it with tools/dump --frames)\n");
+    if (argc != 3 || !std::filesystem::exists(std::string(argv[1]) + "/f0.bin")) {
+        std::fprintf(stderr, "usage: frame_gate recs/frames/seg0 recs/curves.bin (record with tools/dump --frames)\n");
         return 77;
     }
     const std::string dir = argv[1];
     try {
+        DumpReader cr;
+        if (!open_dump(argv[2], cr)) {
+            std::fprintf(stderr, "frame_gate: no %s\n", argv[2]);
+            return 1;
+        }
+        const goi::Curve mouse_curve = read_curve(cr).curve;
+        const goi::Curve trackpad_curve = read_curve(cr).curve;
         const Snapshot s0 = read_snapshot(dir + "/f0.bin");
         GoiImport::World w = GoiImport::load(s0);
         std::map<std::uint64_t, b2Body *> by_rb;
@@ -358,12 +469,23 @@ int main(int argc, char **argv) {
         const float crane_y = c.get<float>();
         std::vector<float> time(frames);
         c.take(time.data(), sizeof(float) * time.size());
+        const auto frame0 = std::lround(static_cast<double>(time[0]) / static_cast<double>(1.0F / 120.0F));
         goi::MoveState crane_move;
         crane_move.pending = true;
         crane_move.drag = crane->GetLinearDamping();
+        // the sim's own chain transforms; only Hub's z, which Mecanim animates, still comes from the game
         goi::Hierarchy h;
         h.parent.assign(CHAIN_PARENT.begin(), CHAIN_PARENT.end());
-        h.local.resize(CHAIN);
+        for (int i = 0; i < CHAIN; i++) {
+            h.local.push_back(xs[0][i].now);
+        }
+        goi::PlayerControl pc{};
+        bool pc_started = false;
+        DumpReader act;
+        if (!open_dump((dir + "/actions.bin").c_str(), act)) {
+            std::fprintf(stderr, "frame_gate: %s lacks actions.bin\n", dir.c_str());
+            return 1;
+        }
         int unmodelled = 0;
         int messages = 0;
         int replayed = 0;
@@ -372,19 +494,62 @@ int main(int argc, char **argv) {
         std::vector<std::pair<char, goi::Collision>> got;
         int k = 0;
         for (; k + 1 < frames; k++) {
-            float dt = 0.0F;
-            for (const Command &c : read_log_record(log, dt)) {
+            const LoggedUpdate logged = read_log_record(log);
+            const float dt = logged.view.fixed_delta_time;
+            if (!logged.load_finished || logged.calls.empty()) {
+                std::fprintf(stderr, "frame %d: FixedUpdate before loadFinished, which is not ported\n", k);
+                return 1;
+            }
+            if (!pc_started) {
+                pc = logged.in;
+                pc.mouse_curve = mouse_curve;
+                pc.trackpad_curve = trackpad_curve;
+                pc_started = true;
+            }
+            const goi::PlayerView view = {dt,
+                                          vec3_of(goi::world_position(h, 6)),
+                                          vec3_of(goi::world_position(h, 2)),
+                                          vec3_of(goi::world_position(h, 1)),
+                                          {body[0]->GetPosition().x, body[0]->GetPosition().y},
+                                          goi::hinge_reference_angle(*hinge),
+                                          goi::hinge_joint_angle(*hinge),
+                                          goi::reaction_torque_fixed(*slider, dt)};
+            if (const std::string d = compare_view(logged.view, view); !d.empty()) {
+                std::printf("frame %d: %s\n", k, d.c_str());
+                break;
+            }
+            const float mouse_x = act.get<float>();
+            const float mouse_y = act.get<float>();
+            if (!same(mouse_x, logged.mouse_x) || !same(mouse_y, logged.mouse_y)) {
+                std::printf("frame %d: GetAxis gave %g %g, not the action %g %g\n", k,
+                            static_cast<double>(logged.mouse_x), static_cast<double>(logged.mouse_y),
+                            static_cast<double>(mouse_x), static_cast<double>(mouse_y));
+                return 1;
+            }
+            const goi::PlayerCommand cmd = goi::fixed_update(pc, view, mouse_x, mouse_y);
+            std::vector<Command> sim_calls;
+            if (cmd.snapped) {
+                sim_calls.push_back({'M', cmd.snap_target.x, cmd.snap_target.y});
+            }
+            if (cmd.moved) {
+                sim_calls.push_back({'M', cmd.move_target.x, cmd.move_target.y});
+                sim_calls.push_back({'V', cmd.velocity.x, cmd.velocity.y});
+            }
+            sim_calls.push_back({'H', cmd.hinge_speed, hinge->at(native::hinge2d::max_motor)});
+            sim_calls.push_back({'S', cmd.slider_speed, slider->at(native::slider2d::max_motor)});
+            if (const std::string d = compare_update(logged, sim_calls, pc); !d.empty()) {
+                std::printf("frame %d: FixedUpdate %s\n", k, d.c_str());
+                break;
+            }
+            for (const Command &c : sim_calls) {
                 if (c.tag == 'M') {
                     goi::move_position(body[0], cursor, {c.a, c.b}, dt);
                 } else if (c.tag == 'V') {
                     goi::set_velocity(body[0], cursor, {c.a, c.b});
                 } else if (c.tag == 'H') {
                     goi::set_hinge_motor(*hinge, c.a, c.b);
-                } else if (c.tag == 'S') {
-                    goi::set_slider_motor(*slider, c.a, c.b);
                 } else {
-                    std::fprintf(stderr, "frame %d: unknown log tag %d\n", k, c.tag);
-                    return 1;
+                    goi::set_slider_motor(*slider, c.a, c.b);
                 }
             }
             read_side_block(side, records, calls);
@@ -406,6 +571,7 @@ int main(int argc, char **argv) {
                     return 1;
                 }
             }
+            const b2Vec2 cursor_before = body[0]->GetPosition();
             w.world->Step(s0.dt, 300, 30);
             goi::reset_move(body[0], cursor);
             goi::reset_move(crane, crane_move);
@@ -427,28 +593,49 @@ int main(int argc, char **argv) {
                 }
                 s.hammer_returns = 0;
             }
-            const double sine = static_cast<float>(std::sin(static_cast<double>(time[k + 1])));
-            goi::move_position(crane, crane_move, {static_cast<float>(crane_x + sine * 0.01F), crane_y}, dt);
-            // SyncTransforms, already in the next snapshot: a body a script moved, or one under it, takes its world xy
-            for (int i = 0; i < CHAIN; i++) {
-                h.local[i] = xs[k + 1][i].now;
+            // Time.time under captureFramerate: a double clock advanced by the float32 capture delta each frame
+            const auto now =
+                static_cast<float>(static_cast<double>(frame0 + k + 1) * static_cast<double>(1.0F / 120.0F));
+            if (!same(now, time[k + 1])) {
+                std::printf("frame %d: Time.time %a, the sim %a\n", k + 1, static_cast<double>(time[k + 1]),
+                            static_cast<double>(now));
+                return 1;
             }
-            for (int i = 1; i < CHAIN; i++) {
-                bool moved = false;
-                for (int32_t a = i; a >= 0 && !moved; a = h.parent[a]) {
-                    moved = !same(xs[k + 1][a].now, xs[k + 1][a].after);
+            const double sine = static_cast<float>(std::sin(static_cast<double>(now)));
+            goi::move_position(crane, crane_move, {static_cast<float>(crane_x + sine * 0.01F), crane_y}, dt);
+            // Simulate's write-back: a body with a parent always, a root only while awake
+            for (int i = 0; i < CHAIN; i++) {
+                if (h.parent[i] >= 0 || body[i]->IsAwake()) {
+                    goi::write_back(h, i, body[i]->GetPosition().x, body[i]->GetPosition().y, body[i]->GetAngle());
                 }
-                if (moved) {
-                    const goi::F4 p = goi::world_position(h, i);
-                    goi::sync_position(body[i], {p.x, p.y});
-                    // RecreateJoints walks the body's joint edges, reading each next edge first
-                    for (b2JointEdge *e = body[i]->GetJointList(); e != nullptr;) {
-                        b2Joint *j = e->joint;
-                        e = e->next;
-                        for (goi::Joint2D &u : joints) {
-                            if (u.joint == j) {
-                                goi::recreate_joint(w.world.get(), u, h);
-                            }
+            }
+            // the cursor's Rigidbody2D interpolates, at t = 0 with one step per frame, so Update shows its pose before
+            // the step; PlayerControl.Update puts it 1 in front of the tip, then PoseControl's LateUpdate sets Hub
+            goi::set_position(h, 0, {cursor_before.x, cursor_before.y, goi::world_position(h, 6).z - 1.0F, 0.0F});
+            const goi::F4 hub_at = goi::world_position(h, 2);
+            const bool hub_moved = goi::set_position(h, 2, {hub_at.x, hub_at.y, xs[k + 1][2].now.pos.z, 0.0F});
+            for (int i = 0; i < CHAIN; i++) {
+                if (!same(h.local[i], xs[k + 1][i].now)) {
+                    const goi::Local &a = h.local[i];
+                    const goi::Local &g = xs[k + 1][i].now;
+                    std::printf(
+                        "frame %d: chain transform %d pos %a %a %a rot %a %a %a %a, game %a %a %a rot %a %a %a %a\n",
+                        k + 1, i, a.pos.x, a.pos.y, a.pos.z, a.rot.x, a.rot.y, a.rot.z, a.rot.w, g.pos.x, g.pos.y,
+                        g.pos.z, g.rot.x, g.rot.y, g.rot.z, g.rot.w);
+                    return 1;
+                }
+            }
+            // SyncTransforms: the bodies under Hub take their world xy when LateUpdate moved it
+            for (int i = 2; i < CHAIN && hub_moved; i++) {
+                const goi::F4 p = goi::world_position(h, i);
+                goi::sync_position(body[i], {p.x, p.y});
+                // RecreateJoints walks the body's joint edges, reading each next edge first
+                for (b2JointEdge *e = body[i]->GetJointList(); e != nullptr;) {
+                    b2Joint *j = e->joint;
+                    e = e->next;
+                    for (goi::Joint2D &u : joints) {
+                        if (u.joint == j) {
+                            goi::recreate_joint(w.world.get(), u, h);
                         }
                     }
                 }
