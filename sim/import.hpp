@@ -6,6 +6,7 @@
 #include <Box2D/Box2D.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -326,12 +327,25 @@ struct GoiImport {
         return {std::move(filter), std::move(w), std::move(m)};
     }
 
+    // the first words of a field read as floats, so a diff shows its size
+    static std::string floats(const void *p, std::size_t n) {
+        std::string r;
+        for (std::size_t k = 0; k + 4 <= n && k < 32; k += 4) {
+            float f = 0.0F;
+            std::memcpy(&f, static_cast<const std::uint8_t *>(p) + k, 4);
+            char b[24];
+            std::snprintf(b, sizeof b, " %.9g", static_cast<double>(f));
+            r += b;
+        }
+        return r;
+    }
+
     template <class T>
     static void same(std::vector<std::string> &out, const std::string &what, const T &ours,
                      const std::vector<std::uint8_t> &rec, std::size_t off) {
         // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): bit identity is the test; these types have no padding
         if (std::memcmp(&ours, rec.data() + off, sizeof(T)) != 0) {
-            out.push_back(what);
+            out.push_back(what + ":" + floats(&ours, sizeof(T)) + " vs game" + floats(rec.data() + off, sizeof(T)));
         }
     }
 
