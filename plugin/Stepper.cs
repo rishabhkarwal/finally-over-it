@@ -33,6 +33,7 @@ namespace Goi
     //                      rotation xyzw and scale xyz as 10 f32 now, then the same 10 f32 as they were straight
     //                      after the last physics step's write-back, then that moment's b2Body flags, xf.p x y
     //                      and sweep.a as 4 raw u32 (all 0 before the first step)
+    //   'Q'                i32 n, then per CraneMove: i64 native Rigidbody2D pointer, f32 initialPos x y
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -190,6 +191,9 @@ namespace Goi
                     break;
                 case (byte)'X':
                     WriteLocals();
+                    break;
+                case (byte)'Q':
+                    WriteCranes();
                     break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
@@ -405,6 +409,21 @@ namespace Goi
                 new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z }.CopyTo(v, 10 * i);
             }
             return v;
+        }
+
+        void WriteCranes()
+        {
+            var field = typeof(CraneMove).GetField("initialPos", BindingFlags.NonPublic | BindingFlags.Instance);
+            CraneMove[] cranes = FindObjectsOfType<CraneMove>();
+            wr.Write(cranes.Length);
+            foreach (CraneMove c in cranes)
+            {
+                var p = (Vector2)field.GetValue(c);
+                wr.Write(((IntPtr)cachedPtr.GetValue(c.GetComponent<Rigidbody2D>())).ToInt64());
+                wr.Write(p.x);
+                wr.Write(p.y);
+            }
+            wr.Flush();
         }
 
         void WriteLocals()
