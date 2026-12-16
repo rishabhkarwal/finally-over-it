@@ -34,6 +34,7 @@ namespace Goi
     //                      after the last physics step's write-back, then that moment's b2Body flags, xf.p x y
     //                      and sweep.a as 4 raw u32 (all 0 before the first step)
     //   'Q'                i32 n, then per CraneMove: i64 native Rigidbody2D pointer, f32 initialPos x y
+    //   'K'                PotSounds then HammerCollisions contact state (WriteContactScripts), then i32 Terrain layer
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -205,6 +206,9 @@ namespace Goi
                     break;
                 case (byte)'Q':
                     WriteCranes();
+                    break;
+                case (byte)'K':
+                    WriteContactScripts();
                     break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
@@ -440,6 +444,45 @@ namespace Goi
                 wr.Write(p.y);
             }
             wr.Flush();
+        }
+
+        // per script: i64 its GameObject, i64 own collider, u8 slide, static and sliding friction and bounciness, i64 own Rigidbody2D, then
+        // its collisionPoints: i32 count, per entry i64 key collider, i32 n, n point xy; last the Terrain layer
+        void WriteContactScripts()
+        {
+            var pot = FindObjectOfType<PotSounds>();
+            var hammer = FindObjectOfType<HammerCollisions>();
+            WriteContactScript(pot, pot.bottomCol, pot.potRB, pot.staticFriction, pot.slidingFriction);
+            WriteContactScript(hammer, Traverse.Create(hammer).Field("myCollider").GetValue<Collider2D>(),
+                               Traverse.Create(hammer).Field("tip").GetValue<Rigidbody2D>(), hammer.staticFriction,
+                               hammer.slidingFriction);
+            wr.Write(LayerMask.NameToLayer("Terrain"));
+            wr.Flush();
+        }
+
+        void WriteContactScript(MonoBehaviour s, Collider2D own, Rigidbody2D rb, PhysicsMaterial2D still,
+                                PhysicsMaterial2D sliding)
+        {
+            wr.Write(Native(s.gameObject));
+            wr.Write(Native(own));
+            wr.Write(Traverse.Create(s).Field("slide").GetValue<bool>());
+            wr.Write(still.friction);
+            wr.Write(still.bounciness);
+            wr.Write(sliding.friction);
+            wr.Write(sliding.bounciness);
+            wr.Write(Native(rb));
+            var points = Traverse.Create(s).Field("collisionPoints").GetValue<Dictionary<Collider2D, ContactPoint2D[]>>();
+            wr.Write(points.Count);
+            foreach (KeyValuePair<Collider2D, ContactPoint2D[]> e in points)
+            {
+                wr.Write(Native(e.Key));
+                wr.Write(e.Value.Length);
+                foreach (ContactPoint2D p in e.Value)
+                {
+                    wr.Write(p.point.x);
+                    wr.Write(p.point.y);
+                }
+            }
         }
 
         void WriteLocals()

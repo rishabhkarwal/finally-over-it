@@ -18,6 +18,9 @@ namespace Goi
     //   'F'  a new frame starts (written when op 'S' arrives)
     //   'A'  a PotSounds or HammerCollisions FixedUpdate set a material: i64 Collider2D pointer, friction, bounciness
     //   'm'  MovePosition outside PlayerControl.FixedUpdate: i64 native Rigidbody2D pointer, xy
+    //   'C'  a PotSounds or HammerCollisions collision message, on entry: u8 'P' or 'H', u8 'e', 's' or 'x',
+    //        i64 collider, i64 otherCollider, relativeVelocity xy, i32 n, then per contact point xy, normal xy,
+    //        relativeVelocity xy, separation, normalImpulse, tangentImpulse
     static class FrameLog
     {
         internal static MemoryStream Buffer;
@@ -145,6 +148,85 @@ namespace Goi
             static void Postfix(Collider2D ___myCollider)
             {
                 Material(___myCollider);
+            }
+        }
+
+        static void Contact(byte script, byte kind, Collision2D c)
+        {
+            if (Side == null)
+            {
+                return;
+            }
+            Side.Write((byte)'C');
+            Side.Write(script);
+            Side.Write(kind);
+            Side.Write(Stepper.Native(c.collider));
+            Side.Write(Stepper.Native(c.otherCollider));
+            Side.Write(c.relativeVelocity.x);
+            Side.Write(c.relativeVelocity.y);
+            ContactPoint2D[] cs = c.contacts;
+            Side.Write(cs.Length);
+            foreach (ContactPoint2D p in cs)
+            {
+                foreach (float f in new[] { p.point.x, p.point.y, p.normal.x, p.normal.y, p.relativeVelocity.x,
+                                            p.relativeVelocity.y, p.separation, p.normalImpulse, p.tangentImpulse })
+                {
+                    Side.Write(f);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(PotSounds), "OnCollisionEnter2D")]
+        static class PotEnterPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'P', (byte)'e', coll);
+            }
+        }
+
+        [HarmonyPatch(typeof(PotSounds), "OnCollisionStay2D")]
+        static class PotStayPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'P', (byte)'s', coll);
+            }
+        }
+
+        [HarmonyPatch(typeof(PotSounds), "OnCollisionExit2D")]
+        static class PotExitPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'P', (byte)'x', coll);
+            }
+        }
+
+        [HarmonyPatch(typeof(HammerCollisions), "OnCollisionEnter2D")]
+        static class HammerEnterPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'H', (byte)'e', coll);
+            }
+        }
+
+        [HarmonyPatch(typeof(HammerCollisions), "OnCollisionStay2D")]
+        static class HammerStayPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'H', (byte)'s', coll);
+            }
+        }
+
+        [HarmonyPatch(typeof(HammerCollisions), "OnCollisionExit2D")]
+        static class HammerExitPatch
+        {
+            static void Prefix(Collision2D coll)
+            {
+                Contact((byte)'H', (byte)'x', coll);
             }
         }
 
