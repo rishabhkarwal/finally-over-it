@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
     // locals as the next step begins, after Update and LateUpdate scripts, and straight after the write-back
     std::vector<std::vector<goi::Local>> locals(frames, std::vector<goi::Local>(n));
     std::vector<std::vector<goi::Local>> after(frames, std::vector<goi::Local>(n));
-    // b2Body pose straight after the step, and as the next step begins
+    // b2Body pose straight after the step, and as the next step begins (after the transform sync)
     std::vector<std::vector<BodyPose>> poses(frames, std::vector<BodyPose>(n));
     std::vector<std::vector<BodyPose>> synced(frames, std::vector<BodyPose>(n));
     for (int f = 0; f < frames; f++) {
@@ -98,7 +98,25 @@ int main(int argc, char **argv) {
             tip_diffs++;
         }
     }
-    std::printf("%d frames x %d bodies: %d locals differ; %d tip positions, %d differ\n", frames - 1, n, local_diffs,
-                tips, tip_diffs);
-    return local_diffs == 0 && tip_diffs == 0 ? 0 : 1;
+    // pre-step sync: a body a script moved, itself or via an ancestor, takes its world xy; Cursor (0) never syncs
+    int sync_diffs = 0;
+    for (int f = 1; f < frames; f++) {
+        h.local = locals[f];
+        for (int i = 1; i < n; i++) {
+            bool moved = false;
+            for (int32_t a = i; a >= 0 && !moved; a = h.parent[a]) {
+                moved =
+                    !same(locals[f][a].pos, after[f][a].pos, false) || !same(locals[f][a].rot, after[f][a].rot, true);
+            }
+            const goi::F4 w = goi::world_position(h, i);
+            const float x = moved ? w.x : poses[f][i].x;
+            const float y = moved ? w.y : poses[f][i].y;
+            if (!same(x, synced[f][i].x) || !same(y, synced[f][i].y) || !same(poses[f][i].angle, synced[f][i].angle)) {
+                sync_diffs++;
+            }
+        }
+    }
+    std::printf("%d frames x %d bodies: %d locals differ, %d synced poses differ; %d tip positions, %d differ\n",
+                frames - 1, n, local_diffs, sync_diffs, tips, tip_diffs);
+    return local_diffs == 0 && sync_diffs == 0 && tip_diffs == 0 ? 0 : 1;
 }
