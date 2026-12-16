@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "../recs/native.hpp"
-#include "frame.hpp"
+#include "level_start.hpp"
 
 namespace {
 
@@ -45,11 +45,6 @@ struct LoggedUpdate {
     goi::PlayerControl out;
 };
 
-goi::Vec2 vec2(DumpReader &r) {
-    const float x = r.get<float>();
-    return {x, r.get<float>()};
-}
-
 goi::Vec3 vec3(DumpReader &r) {
     const float x = r.get<float>();
     const float y = r.get<float>();
@@ -59,25 +54,14 @@ goi::Vec3 vec3(DumpReader &r) {
 LoggedUpdate read_log_record(DumpReader &r) {
     LoggedUpdate u{};
     u.load_finished = r.get<bool>();
-    u.in.mouse_snap = r.get<bool>();
-    u.in.trackpad = r.get<bool>();
-    u.in.inputs_to_skip = r.get<int32_t>();
-    u.in.mouse_sensitivity = r.get<float>();
-    u.in.pause_input_timer = r.get<float>();
-    u.in.mouse_velocity_average = r.get<float>();
-    u.in.old_angle = r.get<float>();
-    u.in.deadzone = r.get<float>();
-    u.in.angle_epsilon = r.get<float>();
-    u.in.mouse_input = vec2(r);
-    u.in.old_mouse = vec2(r);
-    u.in.mw = vec2(r);
+    u.in = goi::read_player_control(r);
     u.view.fixed_delta_time = r.get<float>();
     u.mouse_x = r.get<float>();
     u.mouse_y = r.get<float>();
     u.view.tip = vec3(r);
     u.view.hinge = vec3(r);
     u.view.body = vec3(r);
-    u.view.cursor = vec2(r);
+    u.view.cursor = goi::read_vec2(r);
     u.view.reference_angle = r.get<float>();
     u.view.joint_angle = r.get<float>();
     u.view.slider_reaction_torque = r.get<float>();
@@ -91,9 +75,9 @@ LoggedUpdate read_log_record(DumpReader &r) {
     u.out.pause_input_timer = r.get<float>();
     u.out.mouse_velocity_average = r.get<float>();
     u.out.old_angle = r.get<float>();
-    u.out.mouse_input = vec2(r);
-    u.out.old_mouse = vec2(r);
-    u.out.mw = vec2(r);
+    u.out.mouse_input = goi::read_vec2(r);
+    u.out.old_mouse = goi::read_vec2(r);
+    u.out.mw = goi::read_vec2(r);
     return u;
 }
 
