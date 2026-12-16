@@ -28,3 +28,9 @@ set_target_properties(sincosf_ref PROPERTIES OSX_ARCHITECTURES x86_64)
 
 add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/sincosf_gate.sh $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
 add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
+
+# Box2D 2.3.0 as released (b2_version in the game binary reads 2.3.0); the game's own changes go in sim/, not here
+file(GLOB_RECURSE BOX2D_SOURCES CONFIGURE_DEPENDS third_party/box2d/Box2D/*.cpp)
+add_library(box2d STATIC ${BOX2D_SOURCES})
+target_include_directories(box2d SYSTEM PUBLIC third_party/box2d)
+target_compile_options(box2d PRIVATE -Wno-error)
