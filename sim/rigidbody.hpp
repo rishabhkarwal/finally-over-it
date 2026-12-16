@@ -7,6 +7,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <Box2D/Box2D.h>
 
@@ -185,19 +186,39 @@ inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
     u.comp[native::joint2d::created] = 1;
 }
 
+// the rest of Collider2D::RecalculateContacts once its fixtures are refiltered: a static body sleeps,
+// any other wakes, and each of its contacts remixes friction and restitution
+inline void remix_contacts(b2Body *b) {
+    b->SetAwake(b->GetType() != b2_staticBody);
+    for (b2ContactEdge *e = b->GetContactList(); e != nullptr; e = e->next) {
+        b2Contact *c = e->contact;
+        const float ra = c->GetFixtureA()->GetRestitution();
+        const float rb = c->GetFixtureB()->GetRestitution();
+        c->SetFriction(std::sqrt(c->GetFixtureA()->GetFriction() * c->GetFixtureB()->GetFriction()));
+        c->SetRestitution(rb < ra ? ra : rb);
+    }
+}
+
 // SyncTransforms on a moved body: SetTransform at its angle, then RecalculateContacts
 inline void sync_position(b2Body *b, b2Vec2 p) {
     b->SetTransform(p, b->GetAngle());
     for (b2Fixture *f = b->GetFixtureList(); f != nullptr; f = f->GetNext()) {
         f->Refilter();
     }
-    b->SetAwake(true);
-    for (b2ContactEdge *e = b->GetContactList(); e != nullptr; e = e->next) {
-        b2Contact *c = e->contact;
-        const b2Fixture *fa = c->GetFixtureA();
-        const b2Fixture *fb = c->GetFixtureB();
-        c->SetFriction(std::sqrt(fa->GetFriction() * fb->GetFriction()));
-        c->SetRestitution(std::max(fa->GetRestitution(), fb->GetRestitution()));
+    remix_contacts(b);
+}
+
+// Collider2D::SetMaterial, which runs even when the material is unchanged, so it wakes the body
+inline void set_material(const std::vector<b2Fixture *> &fixtures, float friction, float bounciness) {
+    for (b2Fixture *f : fixtures) {
+        f->SetFriction(friction);
+        f->SetRestitution(bounciness);
+    }
+    for (b2Fixture *f : fixtures) {
+        f->Refilter();
+    }
+    if (!fixtures.empty()) {
+        remix_contacts(fixtures.front()->GetBody());
     }
 }
 

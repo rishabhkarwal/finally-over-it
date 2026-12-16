@@ -1,4 +1,4 @@
-// gate: whole game frames from a recorded snapshot, with the logged PlayerControl commands, bit for bit
+// gate: whole game frames from a recorded snapshot, with the logged script calls, bit for bit
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -81,9 +81,15 @@ int main(int argc, char **argv) {
         }
         DumpReader x;
         DumpReader log;
-        if (!open_dump((dir + "/x.bin").c_str(), x) || !open_dump((dir + "/log.bin").c_str(), log)) {
-            std::fprintf(stderr, "frame_gate: %s lacks x.bin or log.bin\n", dir.c_str());
+        DumpReader side;
+        if (!open_dump((dir + "/x.bin").c_str(), x) || !open_dump((dir + "/log.bin").c_str(), log) ||
+            !open_dump((dir + "/side.bin").c_str(), side) || side.done() || side.get<char>() != 'F') {
+            std::fprintf(stderr, "frame_gate: %s lacks x.bin, log.bin or side.bin\n", dir.c_str());
             return 1;
+        }
+        std::map<std::uint64_t, std::vector<b2Fixture *>> fixtures_of;
+        for (const auto &[addr, U] : s0.recs.at('U')) {
+            fixtures_of[rd<std::uint64_t>(U, 0)].push_back(w.maps.fixture.at(addr));
         }
         const auto frames = x.get<int32_t>();
         const auto n = x.get<int32_t>();
@@ -170,6 +176,18 @@ int main(int argc, char **argv) {
                     goi::set_slider_motor(*slider, c.a, c.b);
                 } else {
                     std::fprintf(stderr, "frame %d: unknown log tag %d\n", k, c.tag);
+                    return 1;
+                }
+            }
+            for (char tag = 'F'; !side.done() && (tag = side.get<char>()) != 'F';) {
+                const auto ptr = side.get<std::uint64_t>();
+                const float a = side.get<float>();
+                const float b = side.get<float>();
+                if (tag == 'A') {
+                    goi::set_material(fixtures_of.at(ptr), a, b);
+                } else if (tag != 'm' || by_rb.at(ptr) != crane) {
+                    std::fprintf(stderr, "frame %d: side record %c on %llu is not ported\n", k, tag,
+                                 static_cast<unsigned long long>(ptr));
                     return 1;
                 }
             }
