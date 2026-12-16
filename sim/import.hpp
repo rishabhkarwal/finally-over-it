@@ -359,6 +359,9 @@ struct GoiImport {
         for (auto &[addr, fx] : w.maps.fixture) {
             const auto &F = s.at('F', addr);
             const auto &P = s.at('P', rd<std::uint64_t>(F, native::fixture::proxies));
+            same(out, "friction of fixture " + std::to_string(addr), fx->m_friction, F, native::fixture::friction);
+            same(out, "restitution of fixture " + std::to_string(addr), fx->m_restitution, F,
+                 native::fixture::restitution);
             for (int k = 0; k < fx->m_proxyCount; ++k) {
                 std::size_t o = static_cast<std::size_t>(k) * native::proxy::end;
                 same(out, "proxy aabb of fixture " + std::to_string(addr), fx->m_proxies[k].aabb, P, o);
