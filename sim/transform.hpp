@@ -111,6 +111,18 @@ inline void set_position_and_rotation(Hierarchy &h, int32_t i, F4 pos, F4 rot) {
     l.rot = 1e-30F < sum ? F4{rot.x / len, rot.y / len, rot.z / len, rot.w / len} : F4{0.0F, 0.0F, 0.0F, 1.0F};
 }
 
+// Transform::SetPosition; true when x, y or z changed, which queues the pre-step sync to bodies
+inline bool set_position(Hierarchy &h, int32_t i, F4 pos) {
+    F4 unused = {0.0F, 0.0F, 0.0F, 1.0F};
+    if (h.parent[i] >= 0) {
+        transform_detail::inverse(h, h.parent[i], pos, unused);
+    }
+    Local &l = h.local[i];
+    const bool changed = pos.x != l.pos.x || pos.y != l.pos.y || pos.z != l.pos.z;
+    l.pos = pos;
+    return changed;
+}
+
 // Simulate's write-back of one awake or ancestor-driven body: new z twist from the body angle, tilt and z kept
 inline void write_back(Hierarchy &h, int32_t i, float body_x, float body_y, float angle) {
     F4 pos = world_position(h, i);

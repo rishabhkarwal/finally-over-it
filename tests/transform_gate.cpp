@@ -116,7 +116,23 @@ int main(int argc, char **argv) {
             }
         }
     }
-    std::printf("%d frames x %d bodies: %d locals differ, %d synced poses differ; %d tip positions, %d differ\n",
-                frames - 1, n, local_diffs, sync_diffs, tips, tip_diffs);
-    return local_diffs == 0 && sync_diffs == 0 && tip_diffs == 0 ? 0 : 1;
+    // LateUpdate sets Hub (body 2) to its world xy and an animated z; given the game's z, SetPosition must re-round xy
+    int hub_diffs = 0;
+    for (int f = 1; f < frames; f++) {
+        h.local = after[f];
+        const goi::F4 w = goi::world_position(h, 2);
+        const bool moved = goi::set_position(h, 2, {w.x, w.y, locals[f][2].pos.z, 0.0F});
+        if (!same(h.local[2].pos, locals[f][2].pos, false) ||
+            moved != !same(after[f][2].pos, locals[f][2].pos, false)) {
+            if (hub_diffs++ < 5) {
+                std::fprintf(stderr, "frame %d hub: %a %a %a, game %a %a %a\n", f, h.local[2].pos.x, h.local[2].pos.y,
+                             h.local[2].pos.z, locals[f][2].pos.x, locals[f][2].pos.y, locals[f][2].pos.z);
+            }
+        }
+    }
+    std::printf(
+        "%d frames x %d bodies: %d locals differ, %d synced poses differ, %d hub poses differ; %d tip positions, "
+        "%d differ\n",
+        frames - 1, n, local_diffs, sync_diffs, hub_diffs, tips, tip_diffs);
+    return local_diffs == 0 && sync_diffs == 0 && hub_diffs == 0 && tip_diffs == 0 ? 0 : 1;
 }
