@@ -38,9 +38,9 @@ bool same(float a, float b) {
     return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
 }
 
-bool same(const goi::Local &a, const goi::Local &b) {
-    return same(a.pos.x, b.pos.x) && same(a.pos.y, b.pos.y) && same(a.pos.z, b.pos.z) && same(a.rot.x, b.rot.x) &&
-           same(a.rot.y, b.rot.y) && same(a.rot.z, b.rot.z) && same(a.rot.w, b.rot.w);
+bool same(const goi::Local &a, const goi::Local &b, bool with_z = true) {
+    return same(a.pos.x, b.pos.x) && same(a.pos.y, b.pos.y) && (!with_z || same(a.pos.z, b.pos.z)) &&
+           same(a.rot.x, b.rot.x) && same(a.rot.y, b.rot.y) && same(a.rot.z, b.rot.z) && same(a.rot.w, b.rot.w);
 }
 
 struct Command {
@@ -116,14 +116,12 @@ LoggedUpdate read_log_record(DumpReader &r) {
 
 // the first field where the sim's FixedUpdate input differs from the game's, empty if none
 std::string compare_view(const goi::PlayerView &want, const goi::PlayerView &got) {
-    const std::array<std::pair<const char *, std::array<float, 2>>, 14> f = {{
+    const std::array<std::pair<const char *, std::array<float, 2>>, 12> f = {{
         {"fixedDeltaTime", {want.fixed_delta_time, got.fixed_delta_time}},
         {"tip.x", {want.tip.x, got.tip.x}},
         {"tip.y", {want.tip.y, got.tip.y}},
-        {"tip.z", {want.tip.z, got.tip.z}},
         {"hinge.x", {want.hinge.x, got.hinge.x}},
         {"hinge.y", {want.hinge.y, got.hinge.y}},
-        {"hinge.z", {want.hinge.z, got.hinge.z}},
         {"body.x", {want.body.x, got.body.x}},
         {"body.y", {want.body.y, got.body.y}},
         {"body.z", {want.body.z, got.body.z}},
@@ -473,7 +471,7 @@ int main(int argc, char **argv) {
         goi::MoveState crane_move;
         crane_move.pending = true;
         crane_move.drag = crane->GetLinearDamping();
-        // the sim's own chain transforms; only Hub's z, which Mecanim animates, still comes from the game
+        // the sim's own chain transforms, starting from f0
         goi::Hierarchy h;
         h.parent.assign(CHAIN_PARENT.begin(), CHAIN_PARENT.end());
         for (int i = 0; i < CHAIN; i++) {
@@ -489,6 +487,11 @@ int main(int argc, char **argv) {
         int unmodelled = 0;
         int messages = 0;
         int replayed = 0;
+        // only Hub z's change flag reaches physics, so z stays fixed; z moves every frame after the opening's holds
+        int opening_end = 0;
+        for (int j = 1; j < frames; j++) {
+            opening_end = same(xs[j][2].now.pos.z, xs[j - 1][2].now.pos.z) ? j : opening_end;
+        }
         std::vector<SideRecord> records;
         std::vector<LoggedCall> calls;
         std::vector<std::pair<char, goi::Collision>> got;
@@ -609,13 +612,15 @@ int main(int argc, char **argv) {
                     goi::write_back(h, i, body[i]->GetPosition().x, body[i]->GetPosition().y, body[i]->GetAngle());
                 }
             }
-            // the cursor's Rigidbody2D interpolates, at t = 0 with one step per frame, so Update shows its pose before
-            // the step; PlayerControl.Update puts it 1 in front of the tip, then PoseControl's LateUpdate sets Hub
+            // the cursor interpolates at t = 0, so Update shows its pre-step pose; Update puts it 1 in front of the tip
             goi::set_position(h, 0, {cursor_before.x, cursor_before.y, goi::world_position(h, 6).z - 1.0F, 0.0F});
             const goi::F4 hub_at = goi::world_position(h, 2);
-            const bool hub_moved = goi::set_position(h, 2, {hub_at.x, hub_at.y, xs[k + 1][2].now.pos.z, 0.0F});
+            const bool hub_z_moved = k + 1 > opening_end || !same(xs[k + 1][2].now.pos.z, xs[k][2].now.pos.z);
+            const bool hub_moved =
+                goi::set_position(h, 2, {hub_at.x, hub_at.y, xs[0][2].now.pos.z, 0.0F}) || hub_z_moved;
             for (int i = 0; i < CHAIN; i++) {
-                if (!same(h.local[i], xs[k + 1][i].now)) {
+                // the cursor's z follows the tip, so neither it nor Hub carries the game's z
+                if (!same(h.local[i], xs[k + 1][i].now, i != 0 && i != 2)) {
                     const goi::Local &a = h.local[i];
                     const goi::Local &g = xs[k + 1][i].now;
                     std::printf(
@@ -654,8 +659,8 @@ int main(int argc, char **argv) {
         }
         std::printf(
             "%d of %d frames match, %d script messages, %d stale impulse points replayed; %d non-chain transform "
-            "changes not modelled\n",
-            k, frames - 1, messages, replayed, unmodelled);
+            "changes not modelled; Hub z change flags from the game on %d opening frames\n",
+            k, frames - 1, messages, replayed, unmodelled, opening_end);
         return k + 1 == frames ? 0 : 1;
     } catch (const std::exception &e) {
         std::fprintf(stderr, "frame_gate: %s\n", e.what());
