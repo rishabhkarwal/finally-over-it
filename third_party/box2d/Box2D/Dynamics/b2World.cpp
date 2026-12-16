@@ -649,11 +649,8 @@ void b2World::SolveTOI(const b2TimeStep& step)
 					continue;
 				}
 
-				bool collideA = bA->IsBullet() || typeA != b2_dynamicBody;
-				bool collideB = bB->IsBullet() || typeB != b2_dynamicBody;
-
-				// Are these two non-bullet dynamic bodies?
-				if (collideA == false && collideB == false)
+				// game: continuous collision only when a body is a bullet, whatever the other's type
+				if (bA->IsBullet() == false && bB->IsBullet() == false)
 				{
 					continue;
 				}
