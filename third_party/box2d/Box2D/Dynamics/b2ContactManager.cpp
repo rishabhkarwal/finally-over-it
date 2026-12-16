@@ -285,11 +285,29 @@ void b2ContactManager::AddPair(void* proxyUserDataA, void* proxyUserDataB)
 	}
 	bodyB->m_contactList = &c->m_nodeB;
 
-	// Wake up the bodies
-	if (fixtureA->IsSensor() == false && fixtureB->IsSensor() == false)
+	c->m_flags |= b2Contact::e_addPairFlag;
+
+	// game: Unity's wake rule, written as its branches run, so it is not symmetric
+	bool wake;
+	if (fixtureA->IsSensor())
 	{
-		bodyA->SetAwake(true);
-		bodyB->SetAwake(true);
+		wake = bodyA->m_type == b2_staticBody || (fixtureB->IsSensor() && bodyB->m_type == b2_staticBody);
+	}
+	else
+	{
+		wake = fixtureB->IsSensor() == false || bodyB->m_type == b2_staticBody;
+	}
+	if (wake)
+	{
+		// game: Unity skips a body whose flags have 0x400
+		if ((bodyA->m_flags & 0x0400) == 0)
+		{
+			bodyA->SetAwake(true);
+		}
+		if ((bodyB->m_flags & 0x0400) == 0)
+		{
+			bodyB->SetAwake(true);
+		}
 	}
 
 	++m_contactCount;
