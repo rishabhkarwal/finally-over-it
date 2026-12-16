@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import struct
+import sys
 
 _loader = importlib.machinery.SourceFileLoader("goi", os.path.join(os.path.dirname(os.path.abspath(__file__)), "goi"))
 goi = importlib.util.module_from_spec(importlib.util.spec_from_loader("goi", _loader))
@@ -135,11 +136,11 @@ class Dumper:
             self.g.call(FUNCTIONS["world_step"] + self.slide, ints=(world, 300, 30), floats=(self.g.dt,))
             self.snap(f"{out}/s{i}.bin", False)
 
-    def frames(self, out, warm, count, seed):
+    def frames(self, out, warm, count, seed, extra=None):
         """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog, its side stream, CraneMove inputs and contact script state"""
         g = self.g
         os.makedirs(out, exist_ok=True)
-        acts = goi.schedule(warm + count, seed)
+        acts = goi.schedule(warm, seed) + extra if extra else goi.schedule(warm + count, seed)
         for dx, dy in acts[:warm]:
             g.step(dx, dy)
         self.snap(f"{out}/f0.bin", True)
@@ -195,10 +196,17 @@ def main():
     p.add_argument("--steps", type=int, default=60)
     p.add_argument("--segments", type=int, default=12)
     p.add_argument("--frames", type=int, default=0, help="record one whole-frame segment of this many frames instead")
+    p.add_argument("--actions", help="with --frames: a file of float32 (dx, dy) pairs played after the warm frames")
     a = p.parse_args()
     d = Dumper(a.port)
     if a.frames:
-        d.frames(a.out, a.warm, a.frames, 1)
+        extra = None
+        if a.actions:
+            b = open(a.actions, "rb").read()
+            extra = [struct.unpack_from("<ff", b, i) for i in range(0, len(b), 8)]
+            if len(extra) != a.frames:
+                sys.exit(f"{a.actions} holds {len(extra)} actions, not --frames {a.frames}")
+        d.frames(a.out, a.warm, a.frames, 1, extra)
         return
     for seg in range(a.segments):
         d.segment(f"{a.out}/seg{seg}", a.warm, a.steps, seg + 1)
