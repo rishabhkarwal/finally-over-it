@@ -26,6 +26,7 @@ namespace Goi
     //   'M' i32 n          send u64 address of n new zeroed bytes, never freed
     //   'C' u64 fn, 6 u64 integer args, 4 f32 float args, u8 float result   call fn under SysV;
     //                 send u64 rax and f32 xmm0, the one not asked for as 0
+    //   'P'                send u64 native pointers of PlayerControl's mouseCurve, trackpadCurve, stickCurve
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -158,6 +159,14 @@ namespace Goi
                     break;
                 case (byte)'F':
                     FloatProbe();
+                    break;
+                case (byte)'P':
+                    var ptr = typeof(AnimationCurve).GetField("m_Ptr", BindingFlags.NonPublic | BindingFlags.Instance);
+                    foreach (var curve in new[] { pc.mouseCurve, pc.trackpadCurve, pc.stickCurve })
+                    {
+                        wr.Write(((IntPtr)ptr.GetValue(curve)).ToInt64());
+                    }
+                    wr.Flush();
                     break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
