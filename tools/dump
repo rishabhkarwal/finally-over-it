@@ -125,7 +125,7 @@ class Dumper:
             self.snap(f"{out}/s{i}.bin", False)
 
     def frames(self, out, warm, count, seed):
-        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog and CraneMove inputs"""
+        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog, its side stream and CraneMove inputs"""
         g = self.g
         os.makedirs(out, exist_ok=True)
         acts = goi.schedule(warm + count, seed)
@@ -144,6 +144,8 @@ class Dumper:
         log = g.read(struct.unpack("<i", g.read(4))[0])
         with open(f"{out}/log.bin", "wb") as f:
             f.write(log)
+        with open(f"{out}/side.bin", "wb") as f:
+            f.write(g.read(struct.unpack("<i", g.read(4))[0]))
         with open(f"{out}/x.bin", "wb") as f:
             f.write(struct.pack("<ii", len(xs), len(g.bodies)) + b"".join(xs))
         g.sock.sendall(b"Q")
