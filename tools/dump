@@ -117,6 +117,34 @@ class Dumper:
             self.g.call(FUNCTIONS["world_step"] + self.slide, ints=(world, 300, 30), floats=(self.g.dt,))
             self.snap(f"{out}/s{i}.bin", False)
 
+    def frames(self, out, warm, count, seed):
+        """play `warm` frames, then snapshot each whole game frame with its X records and the FrameLog"""
+        g = self.g
+        os.makedirs(out, exist_ok=True)
+        acts = goi.schedule(warm + count, seed)
+        for dx, dy in acts[:warm]:
+            g.step(dx, dy)
+        self.snap(f"{out}/f0.bin", True)
+        xs = [self.transforms()]
+        g.sock.sendall(b"T\x01")
+        for i, (dx, dy) in enumerate(acts[warm:], 1):
+            g.step(dx, dy)
+            self.snap(f"{out}/f{i}.bin", False)
+            xs.append(self.transforms())
+        g.sock.sendall(b"T\x00")
+        log = g.read(struct.unpack("<i", g.read(4))[0])
+        with open(f"{out}/log.bin", "wb") as f:
+            f.write(log)
+        with open(f"{out}/x.bin", "wb") as f:
+            f.write(struct.pack("<ii", len(xs), len(g.bodies)) + b"".join(xs))
+        with open(f"{out}/actions.bin", "wb") as f:
+            f.write(b"".join(struct.pack("<ff", dx, dy) for dx, dy in acts[warm:]))
+
+    def transforms(self):
+        """the plugin's 'X' records: per body the Rigidbody2D pointer, then 96 bytes of locals and raw pose"""
+        self.g.sock.sendall(b"X")
+        return b"".join(self.g.read(8) + self.g.read(96) for _ in self.g.bodies)
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -125,8 +153,12 @@ def main():
     p.add_argument("--warm", type=int, default=240, help="game frames played before each segment")
     p.add_argument("--steps", type=int, default=60)
     p.add_argument("--segments", type=int, default=12)
+    p.add_argument("--frames", type=int, default=0, help="record one whole-frame segment of this many frames instead")
     a = p.parse_args()
     d = Dumper(a.port)
+    if a.frames:
+        d.frames(a.out, a.warm, a.frames, 1)
+        return
     for seg in range(a.segments):
         d.segment(f"{a.out}/seg{seg}", a.warm, a.steps, seg + 1)
         print("seg", seg, "done", flush=True)
