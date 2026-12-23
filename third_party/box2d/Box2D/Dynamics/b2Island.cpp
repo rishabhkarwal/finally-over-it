@@ -18,6 +18,10 @@
 
 #include <Box2D/Collision/b2Distance.h>
 #include <Box2D/Dynamics/b2Island.h>
+#include <Box2D/Dynamics/b2FlatSolver.h>
+#include <Box2D/Dynamics/Joints/b2PrismaticJoint.h>
+#include <Box2D/Dynamics/Joints/b2RevoluteJoint.h>
+#include <Box2D/Dynamics/Joints/b2WeldJoint.h>
 #include <Box2D/Dynamics/b2Body.h>
 #include <Box2D/Dynamics/b2Fixture.h>
 #include <Box2D/Dynamics/b2World.h>
@@ -257,15 +261,53 @@ void b2Island::Solve(b2Profile* profile, const b2TimeStep& step, const b2Vec2& g
 
 	// Solve velocity constraints
 	timer.Reset();
+	// goi: the game's joints are all revolute, prismatic or weld, so the iterations run flat; any other joint type
+	// falls back to the virtual calls
+	b2FlatJoint* flat = (b2FlatJoint*)m_allocator->Allocate(m_jointCount * sizeof(b2FlatJoint));
+	bool allFlat = true;
+	for (int32 j = 0; j < m_jointCount; ++j)
+	{
+		b2Joint* joint = m_joints[j];
+		switch (joint->GetType())
+		{
+		case e_revoluteJoint: static_cast<b2RevoluteJoint*>(joint)->ToFlat(flat + j, step); break;
+		case e_prismaticJoint: static_cast<b2PrismaticJoint*>(joint)->ToFlat(flat + j, step); break;
+		case e_weldJoint: static_cast<b2WeldJoint*>(joint)->ToFlat(flat + j, step); break;
+		default: allFlat = false; break;
+		}
+	}
+
 	for (int32 i = 0; i < step.velocityIterations; ++i)
 	{
 		for (int32 j = 0; j < m_jointCount; ++j)
 		{
-			m_joints[j]->SolveVelocityConstraints(solverData);
+			if (allFlat)
+			{
+				b2FlatSolveJoint(flat[j], m_velocities);
+			}
+			else
+			{
+				m_joints[j]->SolveVelocityConstraints(solverData);
+			}
 		}
 
-		contactSolver.SolveVelocityConstraints();
+		b2FlatSolveContacts(contactSolver.m_velocityConstraints, contactSolver.m_count, m_velocities);
 	}
+
+	if (allFlat)
+	{
+		for (int32 j = 0; j < m_jointCount; ++j)
+		{
+			b2Joint* joint = m_joints[j];
+			switch (joint->GetType())
+			{
+			case e_revoluteJoint: static_cast<b2RevoluteJoint*>(joint)->FromFlat(flat[j]); break;
+			case e_prismaticJoint: static_cast<b2PrismaticJoint*>(joint)->FromFlat(flat[j]); break;
+			default: static_cast<b2WeldJoint*>(joint)->FromFlat(flat[j]); break;
+			}
+		}
+	}
+	m_allocator->Free(flat);
 
 	// Store impulses for warm starting
 	contactSolver.StoreImpulses();

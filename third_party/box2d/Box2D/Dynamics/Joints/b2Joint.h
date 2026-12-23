@@ -24,6 +24,8 @@
 class b2Body;
 class b2Joint;
 struct b2SolverData;
+struct b2FlatJoint;
+struct b2TimeStep;
 class b2BlockAllocator;
 
 enum b2JointType

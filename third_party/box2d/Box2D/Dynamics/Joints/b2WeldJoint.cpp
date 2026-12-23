@@ -19,6 +19,7 @@
 #include <Box2D/Dynamics/Joints/b2WeldJoint.h>
 #include <Box2D/Dynamics/b2Body.h>
 #include <Box2D/Dynamics/b2TimeStep.h>
+#include <Box2D/Dynamics/b2FlatSolver.h>
 
 // Point-to-point constraint
 // C = p2 - p1
@@ -160,62 +161,36 @@ void b2WeldJoint::InitVelocityConstraints(const b2SolverData& data)
 	data.velocities[m_indexB].w = wB;
 }
 
+void b2WeldJoint::ToFlat(b2FlatJoint* f, const b2TimeStep& step) const
+{
+	B2_NOT_USED(step);
+	f->type = e_weldJoint;
+	f->indexA = m_indexA;
+	f->indexB = m_indexB;
+	f->mA = m_invMassA;
+	f->mB = m_invMassB;
+	f->iA = m_invIA;
+	f->iB = m_invIB;
+	f->impulse = m_impulse;
+	f->frequencyHz = m_frequencyHz;
+	f->mass = m_mass;
+	f->bias = m_bias;
+	f->gamma = m_gamma;
+	f->rA = m_rA;
+	f->rB = m_rB;
+}
+
+void b2WeldJoint::FromFlat(const b2FlatJoint& f)
+{
+	m_impulse = f.impulse;
+}
+
 void b2WeldJoint::SolveVelocityConstraints(const b2SolverData& data)
 {
-	b2Vec2 vA = data.velocities[m_indexA].v;
-	float32 wA = data.velocities[m_indexA].w;
-	b2Vec2 vB = data.velocities[m_indexB].v;
-	float32 wB = data.velocities[m_indexB].w;
-
-	float32 mA = m_invMassA, mB = m_invMassB;
-	float32 iA = m_invIA, iB = m_invIB;
-
-	if (m_frequencyHz > 0.0f)
-	{
-		float32 Cdot2 = wB - wA;
-
-		float32 impulse2 = -m_mass.ez.z * (Cdot2 + m_bias + m_gamma * m_impulse.z);
-		m_impulse.z += impulse2;
-
-		wA -= iA * impulse2;
-		wB += iB * impulse2;
-
-		b2Vec2 Cdot1 = vB + b2Cross(wB, m_rB) - vA - b2Cross(wA, m_rA);
-
-		b2Vec2 impulse1 = -b2Mul22(m_mass, Cdot1);
-		m_impulse.x += impulse1.x;
-		m_impulse.y += impulse1.y;
-
-		b2Vec2 P = impulse1;
-
-		vA -= mA * P;
-		wA -= iA * b2Cross(m_rA, P);
-
-		vB += mB * P;
-		wB += iB * b2Cross(m_rB, P);
-	}
-	else
-	{
-		b2Vec2 Cdot1 = vB + b2Cross(wB, m_rB) - vA - b2Cross(wA, m_rA);
-		float32 Cdot2 = wB - wA;
-		b2Vec3 Cdot(Cdot1.x, Cdot1.y, Cdot2);
-
-		b2Vec3 impulse = -b2Mul(m_mass, Cdot);
-		m_impulse += impulse;
-
-		b2Vec2 P(impulse.x, impulse.y);
-
-		vA -= mA * P;
-		wA -= iA * (b2Cross(m_rA, P) + impulse.z);
-
-		vB += mB * P;
-		wB += iB * (b2Cross(m_rB, P) + impulse.z);
-	}
-
-	data.velocities[m_indexA].v = vA;
-	data.velocities[m_indexA].w = wA;
-	data.velocities[m_indexB].v = vB;
-	data.velocities[m_indexB].w = wB;
+	b2FlatJoint f;
+	ToFlat(&f, data.step);
+	b2FlatSolveWeld(f, data.velocities);
+	FromFlat(f);
 }
 
 bool b2WeldJoint::SolvePositionConstraints(const b2SolverData& data)

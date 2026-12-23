@@ -88,6 +88,10 @@ public:
 	/// Dump to b2Log
 	void Dump();
 
+	/// goi: copy out the velocity state for b2FlatSolver, and take back its impulses
+	void ToFlat(b2FlatJoint* f, const b2TimeStep& step) const;
+	void FromFlat(const b2FlatJoint& f);
+
 protected:
 
 	friend class b2Joint;
