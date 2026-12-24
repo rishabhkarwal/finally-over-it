@@ -118,8 +118,13 @@ inline float atan2(float y, float x) {
     return r4(std::atan2(double(y), double(x)));
 }
 
-inline float pow(float f, float p) {
-    return r4(std::pow(double(f), double(p)));
+// Mathf.Pow(f, 2) and Mathf.Pow(f, 4): the same bits as std::pow for every float32 in [-2, 2] on ARM and x86_64
+inline float square(float f) {
+    return r4(double(f) * f);
+}
+
+inline float fourth(float f) {
+    return r4((double(f) * f) * (double(f) * f));
 }
 
 } // namespace mono
@@ -228,10 +233,10 @@ inline PlayerCommand fixed_update(PlayerControl &pc, const PlayerView &w, float 
     float num4 = r4(-double(delta_angle(current, w.joint_angle)));
     num4 = r4(double(sign(num4)) * max(std::fabs(r4(double(num4) / 2.0f)), std::fabs(r4(double(num4) * num4))));
     num4 = r4(double(num4) * clamp01(r4(double(std::fabs(num4)) / pc.angle_epsilon)));
-    const float reach = pow(clamp01(r4(double(magnitude(v7)) / pc.deadzone)), 2.0f);
+    const float reach = square(clamp01(r4(double(magnitude(v7)) / pc.deadzone)));
     cmd.hinge_speed = clamp(r4((double(num4) * 3.0f + (double(num4) - pc.old_angle) * 0.0f) * reach), -800.0f, 800.0f);
     const float num5 = r4(16.0f - double(max(r4(double(w.slider_reaction_torque) * 0.001f), 5.0f)));
-    const float num6 = pow(num2, 4.0f);
+    const float num6 = fourth(num2);
     cmd.slider_speed = clamp(r4(-double(num) * std::fabs(num) * num5 * num6), -50.0f, 50.0f);
     pc.old_angle = num4;
     return cmd;
