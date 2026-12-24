@@ -21,6 +21,7 @@
 
 #include <Box2D/Common/b2Settings.h>
 #include <math.h>
+#include "sincosf.hpp"
 
 /// This function is used to ensure that a floating point number is not a NaN or infinity.
 inline bool b2IsValid(float32 x)
@@ -303,17 +304,16 @@ struct b2Rot
 	/// Initialize from an angle in radians
 	explicit b2Rot(float32 angle)
 	{
-		/// TODO_ERIN optimize
-		s = sinf(angle);
-		c = cosf(angle);
+		Set(angle);
 	}
 
 	/// Set using an angle in radians.
 	void Set(float32 angle)
 	{
-		/// TODO_ERIN optimize
-		s = sinf(angle);
-		c = cosf(angle);
+		// game: x86_64 libm's __sincosf_stret, which arm64 libm misses on 26,808 inputs and Linux and CUDA lack
+		const goi::SinCos r = goi::sincosf(angle);
+		s = r.sin;
+		c = r.cos;
 	}
 
 	/// Set to the identity rotation

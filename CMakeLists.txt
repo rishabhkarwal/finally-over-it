@@ -43,6 +43,7 @@ add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:s
 file(GLOB_RECURSE BOX2D_SOURCES CONFIGURE_DEPENDS third_party/box2d/Box2D/*.cpp)
 add_library(box2d STATIC ${BOX2D_SOURCES})
 target_include_directories(box2d SYSTEM PUBLIC third_party/box2d)
+target_link_libraries(box2d PUBLIC goi_sim)
 target_compile_options(box2d PRIVATE -Wno-error)
 set_target_properties(box2d PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
