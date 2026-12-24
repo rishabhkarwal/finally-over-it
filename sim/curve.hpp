@@ -3,7 +3,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 
 // Unity 2017.4 AnimationCurveTpl<float>::Evaluate in float32, op for op; the cache changes which
 // polynomial origin a clamped evaluation uses, so it is part of the state
@@ -126,7 +125,7 @@ inline float cubic(const CurveCache &c, float t) {
 }
 
 [[noreturn]] inline void unported_wrap() {
-    std::abort();
+    __builtin_trap();
 }
 
 } // namespace curve_detail

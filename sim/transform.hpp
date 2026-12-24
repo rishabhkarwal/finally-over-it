@@ -2,7 +2,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <vector>
 
 #include "atan2f.hpp"
@@ -20,6 +19,7 @@ struct Local {
     F4 pos, rot, scale;
 };
 
+// the functions below take any type with these two members, so a GPU can use fixed arrays
 struct Hierarchy {
     std::vector<Local> local;
     std::vector<int32_t> parent; // -1 at a root
@@ -59,20 +59,27 @@ inline F4 conj(F4 q) {
 // scales
 inline void require_unit_scale(const Local &l) {
     if (l.scale.x != 1.0F || l.scale.y != 1.0F || l.scale.z != 1.0F) {
-        std::abort();
+        __builtin_trap();
     }
 }
 
 // InverseTransformPositionAndRotation: from the root down to `node`, world into node's local space
-inline void inverse(const Hierarchy &h, int32_t node, F4 &pos, F4 &rot) {
-    if (h.parent[node] >= 0) {
-        inverse(h, h.parent[node], pos, rot);
+template <class H> inline void inverse(const H &h, int32_t node, F4 &pos, F4 &rot) {
+    int32_t depth = 0;
+    for (int32_t p = h.parent[node]; p >= 0; p = h.parent[p]) {
+        ++depth;
     }
-    const Local &l = h.local[node];
-    require_unit_scale(l);
-    const F4 d = {pos.x - l.pos.x, pos.y - l.pos.y, pos.z - l.pos.z, pos.w - l.pos.w};
-    pos = rotate(conj(l.rot), d);
-    rot = mul(conj(l.rot), rot);
+    for (; depth >= 0; --depth) {
+        int32_t at = node;
+        for (int32_t k = 0; k < depth; ++k) {
+            at = h.parent[at];
+        }
+        const Local &l = h.local[at];
+        require_unit_scale(l);
+        const F4 d = {pos.x - l.pos.x, pos.y - l.pos.y, pos.z - l.pos.z, pos.w - l.pos.w};
+        pos = rotate(conj(l.rot), d);
+        rot = mul(conj(l.rot), rot);
+    }
 }
 
 inline F4 add(F4 a, F4 b) {
@@ -128,7 +135,7 @@ inline Rows scaled(const Local &l) {
 } // namespace transform_detail
 
 // Transform::GetWorldScaleLossy: diagonal of the world rotation-scale times the inverse world rotation
-inline F4 world_scale_lossy(const Hierarchy &h, int32_t i) {
+template <class H> inline F4 world_scale_lossy(const H &h, int32_t i) {
     using namespace transform_detail;
     F4 q = h.local[i].rot;
     for (int32_t p = h.parent[i]; p >= 0; p = h.parent[p]) {
@@ -149,7 +156,7 @@ inline F4 world_scale_lossy(const Hierarchy &h, int32_t i) {
 }
 
 // Transform::GetPosition
-inline F4 world_position(const Hierarchy &h, int32_t i) {
+template <class H> inline F4 world_position(const H &h, int32_t i) {
     using namespace transform_detail;
     F4 v = h.local[i].pos;
     for (int32_t p = h.parent[i]; p >= 0; p = h.parent[p]) {
@@ -162,7 +169,7 @@ inline F4 world_position(const Hierarchy &h, int32_t i) {
 }
 
 // Transform::GetRotation; positive scales flip no signs
-inline F4 world_rotation(const Hierarchy &h, int32_t i) {
+template <class H> inline F4 world_rotation(const H &h, int32_t i) {
     F4 q = h.local[i].rot;
     for (int32_t p = h.parent[i]; p >= 0; p = h.parent[p]) {
         q = transform_detail::mul(h.local[p].rot, q);
@@ -171,7 +178,7 @@ inline F4 world_rotation(const Hierarchy &h, int32_t i) {
 }
 
 // Transform::SetPositionAndRotation: store in parent space, rotation normalised
-inline void set_position_and_rotation(Hierarchy &h, int32_t i, F4 pos, F4 rot) {
+template <class H> inline void set_position_and_rotation(H &h, int32_t i, F4 pos, F4 rot) {
     if (h.parent[i] >= 0) {
         transform_detail::inverse(h, h.parent[i], pos, rot);
     }
@@ -183,7 +190,7 @@ inline void set_position_and_rotation(Hierarchy &h, int32_t i, F4 pos, F4 rot) {
 }
 
 // Transform::SetPosition; true when x, y or z changed, which queues the pre-step sync to bodies
-inline bool set_position(Hierarchy &h, int32_t i, F4 pos) {
+template <class H> inline bool set_position(H &h, int32_t i, F4 pos) {
     F4 unused = {0.0F, 0.0F, 0.0F, 1.0F};
     if (h.parent[i] >= 0) {
         transform_detail::inverse(h, h.parent[i], pos, unused);
@@ -195,7 +202,7 @@ inline bool set_position(Hierarchy &h, int32_t i, F4 pos) {
 }
 
 // Simulate's write-back of one awake or ancestor-driven body: new z twist from the body angle, tilt and z kept
-inline void write_back(Hierarchy &h, int32_t i, float body_x, float body_y, float angle) {
+template <class H> inline void write_back(H &h, int32_t i, float body_x, float body_y, float angle) {
     F4 pos = world_position(h, i);
     pos.x = body_x;
     pos.y = body_y;
