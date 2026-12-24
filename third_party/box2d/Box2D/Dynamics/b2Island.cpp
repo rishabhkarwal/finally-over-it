@@ -30,6 +30,7 @@
 #include <Box2D/Dynamics/Joints/b2Joint.h>
 #include <Box2D/Common/b2StackAllocator.h>
 #include <Box2D/Common/b2Timer.h>
+#include <string.h>
 
 /*
 Position Correction Notes
@@ -277,8 +278,26 @@ void b2Island::Solve(b2Profile* profile, const b2TimeStep& step, const b2Vec2& g
 		}
 	}
 
+	// goi: with no contacts the state often starts to repeat, mostly with a period dividing 12, so whole cycles can go
+	const int32 cycle = 12;
+	int32 flatSize = m_jointCount * sizeof(b2FlatJoint), velocitySize = m_bodyCount * sizeof(b2Velocity);
+	char* saved = (char*)m_allocator->Allocate(flatSize + velocitySize);
 	for (int32 i = 0; i < step.velocityIterations; ++i)
 	{
+		if (allFlat && m_contactCount == 0 && i % cycle == 0)
+		{
+			if (i > 0 && memcmp(saved, flat, flatSize) == 0 && memcmp(saved + flatSize, m_velocities, velocitySize) == 0)
+			{
+				i += (step.velocityIterations - i) / cycle * cycle;
+				if (i == step.velocityIterations)
+				{
+					break;
+				}
+			}
+			memcpy(saved, flat, flatSize);
+			memcpy(saved + flatSize, m_velocities, velocitySize);
+		}
+
 		for (int32 j = 0; j < m_jointCount; ++j)
 		{
 			if (allFlat)
@@ -307,6 +326,7 @@ void b2Island::Solve(b2Profile* profile, const b2TimeStep& step, const b2Vec2& g
 			}
 		}
 	}
+	m_allocator->Free(saved);
 	m_allocator->Free(flat);
 
 	// Store impulses for warm starting
