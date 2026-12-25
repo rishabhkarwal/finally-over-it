@@ -1,0 +1,431 @@
+#pragma once
+
+// PPO on the CPU: Gaussian policy and value MLPs over BLAS, the reference later GPU learners are checked against
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <numbers>
+#include <numeric>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#ifdef __APPLE__
+#include <Accelerate/Accelerate.h>
+#else
+#include <cblas.h>
+#endif
+
+namespace goi {
+
+struct PpoConfig {
+    int inputs;
+    int actions;
+    int hidden = 256;
+    int epochs = 4;
+    int minibatch = 16384;
+    float learning_rate = 3e-4F;
+    float gamma = 0.995F;
+    float lambda = 0.95F;
+    float clip = 0.2F;
+    float entropy = 1e-3F;
+    float value_weight = 0.5F;
+    float max_grad_norm = 0.5F;
+    float target_kl = 0.03F;
+};
+
+// two ReLU layers and a linear head; the parameters live in one flat array owned by the caller
+struct Mlp {
+    int in;
+    int hidden;
+    int out;
+
+    struct Work {
+        std::vector<float> h1, h2, y, d1, d2;
+    };
+
+    [[nodiscard]] std::size_t size() const {
+        return area(in + 1, hidden) + area(hidden + 1, hidden) + area(hidden + 1, out);
+    }
+
+    void init(float *p, std::mt19937_64 &rng, float head_gain) const {
+        const auto layer = [&](int from, int to, float gain) {
+            std::normal_distribution<float> normal(0.0F, gain / std::sqrt(static_cast<float>(from)));
+            std::generate_n(p, area(from, to), [&] { return normal(rng); });
+            std::fill_n(p + area(from, to), to, 0.0F);
+            p += area(from + 1, to);
+        };
+        layer(in, hidden, std::numbers::sqrt2_v<float>);
+        layer(hidden, hidden, std::numbers::sqrt2_v<float>);
+        layer(hidden, out, head_gain);
+    }
+
+    void forward(const float *p, const float *x, int n, Work &w) const {
+        const float *second = p + area(in + 1, hidden);
+        affine(p, x, n, in, hidden, w.h1);
+        relu(w.h1);
+        affine(second, w.h1.data(), n, hidden, hidden, w.h2);
+        relu(w.h2);
+        affine(second + area(hidden + 1, hidden), w.h2.data(), n, hidden, out, w.y);
+    }
+
+    // adds the gradient of a loss whose derivative by the outputs is dy
+    void backward(const float *p, const float *x, const float *dy, int n, Work &w, float *grad) const {
+        const std::size_t second = area(in + 1, hidden);
+        const std::size_t head = second + area(hidden + 1, hidden);
+        add_layer_grad(w.h2.data(), dy, n, hidden, out, grad + head);
+        pull_back(p + head, dy, n, hidden, out, w.h2, w.d2);
+        add_layer_grad(w.h1.data(), w.d2.data(), n, hidden, hidden, grad + second);
+        pull_back(p + second, w.d2.data(), n, hidden, hidden, w.h1, w.d1);
+        add_layer_grad(x, w.d1.data(), n, in, hidden, grad);
+    }
+
+  private:
+    static std::size_t area(int a, int b) { return static_cast<std::size_t>(a) * b; }
+    static void relu(std::vector<float> &h) {
+        for (float &v : h) {
+            v = std::max(v, 0.0F);
+        }
+    }
+    static void affine(const float *p, const float *x, int n, int from, int to, std::vector<float> &y) {
+        y.resize(area(n, to));
+        for (int i = 0; i < n; i++) {
+            std::copy_n(p + area(from, to), to, y.data() + area(i, to));
+        }
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, to, from, 1.0F, x, from, p, to, 1.0F, y.data(), to);
+    }
+    static void add_layer_grad(const float *x, const float *dy, int n, int from, int to, float *grad) {
+        cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, from, to, n, 1.0F, x, from, dy, to, 1.0F, grad, to);
+        // row by row through BLAS: the compiler cannot vectorise this loop while grad may alias dy
+        for (int i = 0; i < n; i++) {
+            cblas_saxpy(to, 1.0F, dy + area(i, to), 1, grad + area(from, to), 1);
+        }
+    }
+    static void pull_back(const float *p, const float *dy, int n, int from, int to, const std::vector<float> &h,
+                          std::vector<float> &dx) {
+        dx.resize(area(n, from));
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, from, to, 1.0F, dy, to, p, to, 0.0F, dx.data(), from);
+        // a product, because a choice here compiles to a branch the CPU mispredicts for half the units
+        std::transform(dx.begin(), dx.end(), h.begin(), dx.begin(),
+                       [](float d, float v) { return d * static_cast<float>(v > 0.0F); });
+    }
+};
+
+// steps × envs samples, step-major; `next_value` is what follows a step inside its episode, 0 when it ended for good
+struct Rollout {
+    int steps;
+    int envs;
+    std::vector<float> x, action, logp, value, reward, next_value;
+    std::vector<std::uint8_t> done;
+
+    Rollout(int step_count, int env_count, const PpoConfig &c) : steps(step_count), envs(env_count) {
+        const std::size_t n = static_cast<std::size_t>(steps) * envs;
+        x.resize(n * c.inputs);
+        action.resize(n * c.actions);
+        for (auto *v : {&logp, &value, &reward, &next_value}) {
+            v->resize(n);
+        }
+        done.resize(n);
+    }
+};
+
+struct PpoStats {
+    float policy_loss = 0;
+    float value_loss = 0;
+    float kl = 0;
+    float clipped = 0;
+    int updates = 0;
+};
+
+class Ppo {
+  public:
+    PpoConfig config;
+    Mlp policy;
+    Mlp critic;
+    std::vector<float> params; // policy, critic, then the log standard deviations
+    std::mt19937_64 rng;
+
+    Ppo(const PpoConfig &c, std::uint64_t seed)
+        : config(c), policy{c.inputs, c.hidden, c.actions}, critic{c.inputs, c.hidden, 1}, rng(seed),
+          mean_(c.inputs, 0.0), square_(c.inputs, 1.0) {
+        params.resize(policy.size() + critic.size() + c.actions);
+        policy.init(params.data(), rng, 0.01F);
+        critic.init(params.data() + policy.size(), rng, 1.0F);
+        moment_.resize(params.size());
+        variance_.resize(params.size());
+    }
+
+    [[nodiscard]] std::span<float> log_std() {
+        return std::span(params).last(static_cast<std::size_t>(config.actions));
+    }
+
+    // running mean and spread of the raw inputs, kept with the network since it only makes sense with them
+    void observe(const float *raw, int n) {
+        const auto inputs = static_cast<std::size_t>(config.inputs);
+        std::vector<double> sum(inputs), squares(inputs);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * inputs; i++) {
+            sum[i % inputs] += raw[i];
+            squares[i % inputs] += double(raw[i]) * raw[i];
+        }
+        seen_ += n;
+        const double share = n / seen_;
+        for (std::size_t k = 0; k < inputs; k++) {
+            mean_[k] += (sum[k] / n - mean_[k]) * share;
+            square_[k] += (squares[k] / n - square_[k]) * share;
+        }
+    }
+    void normalise(const float *raw, int n, float *x) const {
+        const auto inputs = static_cast<std::size_t>(config.inputs);
+        std::vector<float> centre(inputs), scale(inputs);
+        for (std::size_t k = 0; k < inputs; k++) {
+            centre[k] = static_cast<float>(mean_[k]);
+            const double spread = std::max(square_[k] - mean_[k] * mean_[k], 0.0);
+            scale[k] = static_cast<float>(1.0 / std::sqrt(spread + 1e-4));
+        }
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n); i++) {
+            for (std::size_t k = 0; k < inputs; k++) {
+                x[i * inputs + k] = std::clamp((raw[i * inputs + k] - centre[k]) * scale[k], -10.0F, 10.0F);
+            }
+        }
+    }
+
+    // samples actions for n normalised inputs, or takes the mean when `greedy`
+    void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
+        policy.forward(params.data(), x, n, policy_work_);
+        std::normal_distribution<float> normal;
+        const auto spread = log_std();
+        for (int i = 0; i < n; i++) {
+            float lp = 0;
+            for (int a = 0; a < config.actions; a++) {
+                const float z = greedy ? 0.0F : normal(rng);
+                action[i * config.actions + a] =
+                    policy_work_.y[static_cast<std::size_t>(i) * config.actions + a] + z * std::exp(spread[a]);
+                lp -= 0.5F * z * z + spread[a] + HALF_LOG_TWO_PI;
+            }
+            logp[i] = lp;
+        }
+        values(x, n, value);
+    }
+    void values(const float *x, int n, float *value) {
+        critic.forward(params.data() + policy.size(), x, n, critic_work_);
+        std::copy_n(critic_work_.y.data(), n, value);
+    }
+
+    PpoStats update(const Rollout &r) {
+        const int n = r.steps * r.envs;
+        std::vector<float> advantage(n), target(n);
+        for (int e = 0; e < r.envs; e++) {
+            float carry = 0;
+            for (int t = r.steps - 1; t >= 0; t--) {
+                const int i = t * r.envs + e;
+                const float delta = r.reward[i] + config.gamma * r.next_value[i] - r.value[i];
+                carry = delta + (r.done[i] != 0 ? 0.0F : config.gamma * config.lambda * carry);
+                advantage[i] = carry;
+                target[i] = carry + r.value[i];
+            }
+        }
+        std::vector<int> order(n);
+        std::iota(order.begin(), order.end(), 0);
+        PpoStats total;
+        std::vector<float> grad(params.size());
+        for (int epoch = 0; epoch < config.epochs; epoch++) {
+            std::shuffle(order.begin(), order.end(), rng);
+            for (int at = 0; at + config.minibatch <= n; at += config.minibatch) {
+                gather(r, advantage, target, std::span(order).subspan(at, config.minibatch));
+                std::fill(grad.begin(), grad.end(), 0.0F);
+                PpoStats s;
+                loss(batch_, &s, grad.data());
+                // the policy has moved too far from the data to trust this rollout further
+                if (s.kl > config.target_kl) {
+                    return mean_of(total);
+                }
+                adam(grad);
+                total.policy_loss += s.policy_loss;
+                total.value_loss += s.value_loss;
+                total.kl += s.kl;
+                total.clipped += s.clipped;
+                total.updates++;
+            }
+        }
+        return mean_of(total);
+    }
+
+    struct Batch {
+        int n;
+        std::vector<float> x, action, logp, advantage, target;
+    };
+    // the mean loss over a batch, and its gradient if `grad` is given
+    double loss(const Batch &b, PpoStats *stats, float *grad) {
+        const int actions = config.actions;
+        const auto spread = log_std();
+        policy.forward(params.data(), b.x.data(), b.n, policy_work_);
+        critic.forward(params.data() + policy.size(), b.x.data(), b.n, critic_work_);
+        std::vector<float> dmean(static_cast<std::size_t>(b.n) * actions), dvalue(b.n);
+        std::vector<double> dspread(actions);
+        double policy_loss = 0;
+        double value_loss = 0;
+        double kl = 0;
+        double clipped = 0;
+        for (int i = 0; i < b.n; i++) {
+            float lp = 0;
+            for (int a = 0; a < actions; a++) {
+                const float z = (b.action[i * actions + a] - policy_work_.y[i * actions + a]) * std::exp(-spread[a]);
+                lp -= 0.5F * z * z + spread[a] + HALF_LOG_TWO_PI;
+            }
+            const float log_ratio = lp - b.logp[i];
+            const float ratio = std::exp(log_ratio);
+            const float free = ratio * b.advantage[i];
+            const float held = std::clamp(ratio, 1.0F - config.clip, 1.0F + config.clip) * b.advantage[i];
+            policy_loss -= std::min(free, held);
+            kl += ratio - 1.0F - log_ratio;
+            clipped += std::abs(ratio - 1.0F) > config.clip ? 1.0 : 0.0;
+            const float dlp = free <= held ? -free : 0.0F;
+            for (int a = 0; a < actions; a++) {
+                const float inverse = std::exp(-spread[a]);
+                const float z = (b.action[i * actions + a] - policy_work_.y[i * actions + a]) * inverse;
+                dmean[i * actions + a] = dlp * z * inverse / static_cast<float>(b.n);
+                dspread[a] += dlp * (z * z - 1.0F);
+            }
+            const float error = critic_work_.y[i] - b.target[i];
+            value_loss += 0.5F * error * error;
+            dvalue[i] = config.value_weight * error / static_cast<float>(b.n);
+        }
+        if (grad != nullptr) {
+            policy.backward(params.data(), b.x.data(), dmean.data(), b.n, policy_work_, grad);
+            critic.backward(params.data() + policy.size(), b.x.data(), dvalue.data(), b.n, critic_work_,
+                            grad + policy.size());
+            for (int a = 0; a < actions; a++) {
+                grad[params.size() - actions + a] += static_cast<float>(dspread[a] / b.n) - config.entropy;
+            }
+        }
+        if (stats != nullptr) {
+            *stats = {static_cast<float>(policy_loss / b.n), static_cast<float>(value_loss / b.n),
+                      static_cast<float>(kl / b.n), static_cast<float>(clipped / b.n), 1};
+        }
+        const double entropy = std::accumulate(spread.begin(), spread.end(), 0.0);
+        return (policy_loss + config.value_weight * value_loss) / b.n - config.entropy * entropy;
+    }
+
+    // written beside the target and renamed, so a crash never leaves half a checkpoint
+    void save(const std::string &path) {
+        const std::string part = path + ".part";
+        {
+            const File f = open(part, "wb");
+            each([&](void *p, std::size_t bytes) { check(std::fwrite(p, 1, bytes, f.get()) == bytes, part); });
+            check(std::fflush(f.get()) == 0, part);
+        }
+        check(std::rename(part.c_str(), path.c_str()) == 0, path);
+    }
+    void load(const std::string &path) {
+        const File f = open(path, "rb");
+        const Header mine = header_;
+        each([&](void *p, std::size_t bytes) {
+            check(std::fread(p, 1, bytes, f.get()) == bytes, path);
+            check(header_ == mine, path + ": a checkpoint of another network");
+        });
+        check(std::fgetc(f.get()) == EOF, path + ": longer than its network");
+    }
+
+  private:
+    static constexpr float HALF_LOG_TWO_PI = 0.918938533F;
+    struct Close {
+        void operator()(std::FILE *f) const { std::fclose(f); }
+    };
+    using File = std::unique_ptr<std::FILE, Close>;
+    struct Header {
+        std::int32_t version, inputs, actions, hidden;
+        bool operator==(const Header &) const = default;
+    };
+
+    std::vector<double> mean_, square_;
+    double seen_ = 0;
+    std::vector<float> moment_, variance_;
+    std::int64_t step_ = 0;
+    Header header_{1, config.inputs, config.actions, config.hidden};
+    Mlp::Work policy_work_, critic_work_;
+    Batch batch_;
+
+    static void check(bool ok, const std::string &what) {
+        if (!ok) {
+            throw std::runtime_error("ppo checkpoint " + what);
+        }
+    }
+    static File open(const std::string &path, const char *mode) {
+        File f(std::fopen(path.c_str(), mode));
+        check(f != nullptr, path + ": cannot open");
+        return f;
+    }
+    // every number a run needs to go on, in file order; the header comes first and is checked before the rest is read
+    template <class F> void each(const F &f) {
+        f(&header_, sizeof header_);
+        f(&step_, sizeof step_);
+        f(&seen_, sizeof seen_);
+        f(mean_.data(), mean_.size() * sizeof(double));
+        f(square_.data(), square_.size() * sizeof(double));
+        for (auto *v : {&params, &moment_, &variance_}) {
+            f(v->data(), v->size() * sizeof(float));
+        }
+    }
+    static PpoStats mean_of(PpoStats s) {
+        const auto n = static_cast<float>(std::max(s.updates, 1));
+        return {s.policy_loss / n, s.value_loss / n, s.kl / n, s.clipped / n, s.updates};
+    }
+
+    void gather(const Rollout &r, const std::vector<float> &advantage, const std::vector<float> &target,
+                std::span<const int> pick) {
+        const int n = static_cast<int>(pick.size());
+        batch_.n = n;
+        batch_.x.resize(static_cast<std::size_t>(n) * config.inputs);
+        batch_.action.resize(static_cast<std::size_t>(n) * config.actions);
+        for (auto *v : {&batch_.logp, &batch_.advantage, &batch_.target}) {
+            v->resize(n);
+        }
+        double sum = 0;
+        double squares = 0;
+        for (int i = 0; i < n; i++) {
+            const auto from = static_cast<std::size_t>(pick[i]);
+            std::copy_n(&r.x[from * config.inputs], config.inputs,
+                        &batch_.x[static_cast<std::size_t>(i) * config.inputs]);
+            std::copy_n(&r.action[from * config.actions], config.actions,
+                        &batch_.action[static_cast<std::size_t>(i) * config.actions]);
+            batch_.logp[i] = r.logp[from];
+            batch_.target[i] = target[from];
+            batch_.advantage[i] = advantage[from];
+            sum += advantage[from];
+            squares += double(advantage[from]) * advantage[from];
+        }
+        const double mean = sum / n;
+        const double scale = 1.0 / std::sqrt(std::max(squares / n - mean * mean, 0.0) + 1e-8);
+        for (float &a : batch_.advantage) {
+            a = static_cast<float>((a - mean) * scale);
+        }
+    }
+
+    void adam(std::vector<float> &grad) {
+        double norm = 0;
+        for (const float g : grad) {
+            norm += double(g) * g;
+        }
+        norm = std::sqrt(norm);
+        if (!std::isfinite(norm)) {
+            throw std::runtime_error("ppo: the gradient is not finite");
+        }
+        const auto shrink = static_cast<float>(std::min(1.0, config.max_grad_norm / (norm + 1e-6)));
+        step_++;
+        const float first = 1.0F - std::pow(0.9F, static_cast<float>(step_));
+        const float second = 1.0F - std::pow(0.999F, static_cast<float>(step_));
+        for (std::size_t i = 0; i < params.size(); i++) {
+            const float g = grad[i] * shrink;
+            moment_[i] += 0.1F * (g - moment_[i]);
+            variance_[i] += 0.001F * (g * g - variance_[i]);
+            params[i] -= config.learning_rate * (moment_[i] / first) / (std::sqrt(variance_[i] / second) + 1e-5F);
+        }
+    }
+};
+
+} // namespace goi
