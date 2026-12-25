@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef __APPLE__
@@ -197,9 +198,14 @@ class Ppo {
     // samples actions for n normalised inputs, or takes the mean when `greedy`
     void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
         policy.forward(params.data(), x, n, policy_work_);
+        sample(policy_work_.y.data(), n, action, logp, greedy);
+        values(x, n, value);
+    }
+    // draws actions from n rows of policy outputs
+    void sample(const float *outputs, int n, float *action, float *logp, bool greedy) {
         std::normal_distribution<float> normal;
         for (int i = 0; i < n; i++) {
-            const float *y = policy_work_.y.data() + static_cast<std::size_t>(i) * policy.out;
+            const float *y = outputs + static_cast<std::size_t>(i) * policy.out;
             float lp = 0;
             for (int a = 0; a < config.actions; a++) {
                 const float z = greedy ? 0.0F : normal(rng);
@@ -209,16 +215,16 @@ class Ppo {
             }
             logp[i] = lp;
         }
-        values(x, n, value);
     }
     void values(const float *x, int n, float *value) {
         critic.forward(params.data() + policy.size(), x, n, critic_work_);
         std::copy_n(critic_work_.y.data(), n, value);
     }
 
-    PpoStats update(const Rollout &r) {
-        const int n = r.steps * r.envs;
-        std::vector<float> advantage(n), target(n);
+    // generalised advantage estimates, and the returns the critic learns
+    void advantages(const Rollout &r, std::vector<float> &advantage, std::vector<float> &target) const {
+        advantage.resize(r.value.size());
+        target.resize(r.value.size());
         for (int e = 0; e < r.envs; e++) {
             float carry = 0;
             for (int t = r.steps - 1; t >= 0; t--) {
@@ -229,6 +235,12 @@ class Ppo {
                 target[i] = carry + r.value[i];
             }
         }
+    }
+
+    PpoStats update(const Rollout &r) {
+        const int n = r.steps * r.envs;
+        std::vector<float> advantage, target;
+        advantages(r, advantage, target);
         std::vector<int> order(n);
         std::iota(order.begin(), order.end(), 0);
         PpoStats total;
@@ -245,12 +257,7 @@ class Ppo {
                     return mean_of(total);
                 }
                 adam(grad);
-                total.policy_loss += s.policy_loss;
-                total.value_loss += s.value_loss;
-                total.kl += s.kl;
-                total.clipped += s.clipped;
-                total.log_std += s.log_std;
-                total.updates++;
+                add(total, s);
             }
         }
         return mean_of(total);
@@ -260,6 +267,39 @@ class Ppo {
         int n;
         std::vector<float> x, action, logp, advantage, target;
     };
+    struct Loss {
+        float policy, value, kl, clipped, entropy;
+    };
+    // one sample of a batch of n: losses, then d/dy and d/dvalue; no allocation, so a GPU kernel can run it
+    static Loss sample_loss(const PpoConfig &c, int n, const float *y, float value, const float *action, float logp,
+                            float advantage, float target, float *dy, float &dvalue) {
+        float lp = 0;
+        float entropy = 0;
+        for (int a = 0; a < c.actions; a++) {
+            const float spread = log_std(y[c.actions + a]);
+            const float z = (action[a] - y[a]) * std::exp(-spread);
+            lp -= 0.5F * z * z + spread + HALF_LOG_TWO_PI;
+            entropy += spread;
+        }
+        const float log_ratio = lp - logp;
+        const float ratio = std::exp(log_ratio);
+        const float free = ratio * advantage;
+        const float held = std::clamp(ratio, 1.0F - c.clip, 1.0F + c.clip) * advantage;
+        const float dlp = free <= held ? -free : 0.0F;
+        const auto count = static_cast<float>(n);
+        for (int a = 0; a < c.actions; a++) {
+            const float inverse = std::exp(-log_std(y[c.actions + a]));
+            const float z = (action[a] - y[a]) * inverse;
+            const float bend = std::tanh(y[c.actions + a]);
+            dy[a] = dlp * z * inverse / count;
+            dy[c.actions + a] = (dlp * (z * z - 1.0F) - c.entropy) * SPREAD_REACH * (1.0F - bend * bend) / count;
+        }
+        const float error = value - target;
+        dvalue = c.value_weight * error / count;
+        return {-std::min(free, held), 0.5F * error * error, ratio - 1.0F - log_ratio,
+                std::abs(ratio - 1.0F) > c.clip ? 1.0F : 0.0F, entropy};
+    }
+
     // the mean loss over a batch, and its gradient if `grad` is given
     double loss(const Batch &b, PpoStats *stats, float *grad) {
         const int actions = config.actions;
@@ -272,34 +312,15 @@ class Ppo {
         double clipped = 0;
         double entropy = 0;
         for (int i = 0; i < b.n; i++) {
-            const float *y = policy_work_.y.data() + static_cast<std::size_t>(i) * policy.out;
-            float *dy = dpolicy.data() + static_cast<std::size_t>(i) * policy.out;
-            float lp = 0;
-            for (int a = 0; a < actions; a++) {
-                const float spread = log_std(y[actions + a]);
-                const float z = (b.action[i * actions + a] - y[a]) * std::exp(-spread);
-                lp -= 0.5F * z * z + spread + HALF_LOG_TWO_PI;
-                entropy += spread;
-            }
-            const float log_ratio = lp - b.logp[i];
-            const float ratio = std::exp(log_ratio);
-            const float free = ratio * b.advantage[i];
-            const float held = std::clamp(ratio, 1.0F - config.clip, 1.0F + config.clip) * b.advantage[i];
-            policy_loss -= std::min(free, held);
-            kl += ratio - 1.0F - log_ratio;
-            clipped += std::abs(ratio - 1.0F) > config.clip ? 1.0 : 0.0;
-            const float dlp = free <= held ? -free : 0.0F;
-            for (int a = 0; a < actions; a++) {
-                const float inverse = std::exp(-log_std(y[actions + a]));
-                const float z = (b.action[i * actions + a] - y[a]) * inverse;
-                const float bend = std::tanh(y[actions + a]);
-                dy[a] = dlp * z * inverse / static_cast<float>(b.n);
-                dy[actions + a] = (dlp * (z * z - 1.0F) - config.entropy) * SPREAD_REACH * (1.0F - bend * bend) /
-                                  static_cast<float>(b.n);
-            }
-            const float error = critic_work_.y[i] - b.target[i];
-            value_loss += 0.5F * error * error;
-            dvalue[i] = config.value_weight * error / static_cast<float>(b.n);
+            const auto at = static_cast<std::size_t>(i);
+            const Loss s =
+                sample_loss(config, b.n, &policy_work_.y[at * policy.out], critic_work_.y[at], &b.action[at * actions],
+                            b.logp[at], b.advantage[at], b.target[at], &dpolicy[at * policy.out], dvalue[at]);
+            policy_loss += s.policy;
+            value_loss += s.value;
+            kl += s.kl;
+            clipped += s.clipped;
+            entropy += s.entropy;
         }
         if (grad != nullptr) {
             policy.backward(params.data(), b.x.data(), dpolicy.data(), b.n, policy_work_, grad);
@@ -337,7 +358,7 @@ class Ppo {
         check(std::fgetc(f.get()) == EOF, path + ": longer than its network");
     }
 
-  private:
+  protected:
     static constexpr float HALF_LOG_TWO_PI = 0.918938533F;
     // spread per state (e^-3 to e^0.5), so precise stretches do not stop exploration at hard ones
     static constexpr float SPREAD_CENTRE = -1.25F;
@@ -382,6 +403,14 @@ class Ppo {
             f(v->data(), v->size() * sizeof(float));
         }
     }
+    static void add(PpoStats &total, const PpoStats &s) {
+        total.policy_loss += s.policy_loss;
+        total.value_loss += s.value_loss;
+        total.kl += s.kl;
+        total.clipped += s.clipped;
+        total.log_std += s.log_std;
+        total.updates++;
+    }
     static PpoStats mean_of(PpoStats s) {
         const auto n = static_cast<float>(std::max(s.updates, 1));
         return {s.policy_loss / n, s.value_loss / n, s.kl / n, s.clipped / n, s.log_std / n, s.updates};
@@ -396,8 +425,7 @@ class Ppo {
         for (auto *v : {&batch_.logp, &batch_.advantage, &batch_.target}) {
             v->resize(n);
         }
-        double sum = 0;
-        double squares = 0;
+        const auto [mean, scale] = spread_of(advantage, pick);
         for (int i = 0; i < n; i++) {
             const auto from = static_cast<std::size_t>(pick[i]);
             std::copy_n(&r.x[from * config.inputs], config.inputs,
@@ -406,15 +434,20 @@ class Ppo {
                         &batch_.action[static_cast<std::size_t>(i) * config.actions]);
             batch_.logp[i] = r.logp[from];
             batch_.target[i] = target[from];
-            batch_.advantage[i] = advantage[from];
-            sum += advantage[from];
-            squares += double(advantage[from]) * advantage[from];
+            batch_.advantage[i] = static_cast<float>((advantage[from] - mean) * scale);
         }
+    }
+    // the mean of the picked advantages, and one over their standard deviation
+    static std::pair<double, double> spread_of(const std::vector<float> &advantage, std::span<const int> pick) {
+        double sum = 0;
+        double squares = 0;
+        for (const int i : pick) {
+            sum += advantage[i];
+            squares += double(advantage[i]) * advantage[i];
+        }
+        const auto n = static_cast<double>(pick.size());
         const double mean = sum / n;
-        const double scale = 1.0 / std::sqrt(std::max(squares / n - mean * mean, 0.0) + 1e-8);
-        for (float &a : batch_.advantage) {
-            a = static_cast<float>((a - mean) * scale);
-        }
+        return {mean, 1.0 / std::sqrt(std::max(squares / n - mean * mean, 0.0) + 1e-8)};
     }
 
     void adam(std::vector<float> &grad) {
@@ -422,20 +455,29 @@ class Ppo {
         for (const float g : grad) {
             norm += double(g) * g;
         }
-        norm = std::sqrt(norm);
+        const AdamStep step = next_step(std::sqrt(norm));
+        for (std::size_t i = 0; i < params.size(); i++) {
+            step.apply(params[i], moment_[i], variance_[i], grad[i]);
+        }
+    }
+    struct AdamStep {
+        float rate, shrink, first, second;
+        void apply(float &p, float &moment, float &variance, float grad) const {
+            const float g = grad * shrink;
+            moment += 0.1F * (g - moment);
+            variance += 0.001F * (g * g - variance);
+            p -= rate * (moment / first) / (std::sqrt(variance / second) + 1e-5F);
+        }
+    };
+    // counts a step and clips by the gradient's norm
+    AdamStep next_step(double norm) {
         if (!std::isfinite(norm)) {
             throw std::runtime_error("ppo: the gradient is not finite");
         }
-        const auto shrink = static_cast<float>(std::min(1.0, config.max_grad_norm / (norm + 1e-6)));
         step_++;
-        const float first = 1.0F - std::pow(0.9F, static_cast<float>(step_));
-        const float second = 1.0F - std::pow(0.999F, static_cast<float>(step_));
-        for (std::size_t i = 0; i < params.size(); i++) {
-            const float g = grad[i] * shrink;
-            moment_[i] += 0.1F * (g - moment_[i]);
-            variance_[i] += 0.001F * (g * g - variance_[i]);
-            params[i] -= config.learning_rate * (moment_[i] / first) / (std::sqrt(variance_[i] / second) + 1e-5F);
-        }
+        const auto steps = static_cast<float>(step_);
+        return {config.learning_rate, static_cast<float>(std::min(1.0, config.max_grad_norm / (norm + 1e-6))),
+                1.0F - std::pow(0.9F, steps), 1.0F - std::pow(0.999F, steps)};
     }
 };
 
