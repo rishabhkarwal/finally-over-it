@@ -13,20 +13,10 @@
 #include <vector>
 
 #include "contacts.hpp"
-#include "player_control.hpp"
 #include "transform.hpp"
+#include "wells.hpp"
 
 namespace goi {
-
-// GravityControl.gravityWells in order, as world positions from the level1 scene
-constexpr std::array<Vec2, 5> GRAVITY_WELLS = {{{0x1.fc766cp+5F, 0x1.a7ee2cp+8F},
-                                                {0x1.4b6e68p+6F, 0x1.b93af8p+8F},
-                                                {0x1.266666p+6F, 0x1.87c51ep+8F},
-                                                {0x1.4edcd2p+5F, 0x1.9587c6p+8F},
-                                                {0x1.50766cp+5F, 0x1.bd07c6p+8F}}};
-
-// the Teleporter transforms' world x, right then left; each sends the player to the other's
-constexpr std::array<float, 2> TELEPORTER_X = {0x1.9dc74cp+6F, 0x1.68b6ccp+4F};
 
 struct Teleporter {
     const ContactCollider *collider = nullptr;
@@ -87,12 +77,6 @@ inline void set_gravity(b2World &w, b2Vec2 gravity) {
     }
 }
 
-// one well's pull on a body: 2500f / gvec.sqrMagnitude * gvec.normalized
-inline Vec2 well_force(Vec2 well, Vec2 body) {
-    const Vec2 gvec = mono::sub(well, body);
-    return mono::mul(mono::normalized(gvec), mono::r4(2500.0 / static_cast<double>(mono::sqr_magnitude(gvec))));
-}
-
 // GravityControl's OnTrigger messages; each collider of a body pulls it again
 inline void zone_message(Ending &e, b2World &w, std::uint32_t state, const ContactCollider &other) {
     b2Body *b = other.rb_body;
@@ -101,8 +85,11 @@ inline void zone_message(Ending &e, b2World &w, std::uint32_t state, const Conta
     } else if (b == nullptr) {
         return;
     } else if (state != 2) {
-        for (std::size_t i = 0; i < GRAVITY_WELLS.size() && !e.won; ++i) {
-            const Vec2 f = well_force(GRAVITY_WELLS[i], {b->GetPosition().x, b->GetPosition().y});
+        if (e.won) {
+            return;
+        }
+        for (const Vec2 well : GRAVITY_WELLS) {
+            const Vec2 f = well_force(well, {b->GetPosition().x, b->GetPosition().y});
             b->ApplyForceToCenter({f.x, f.y}, true);
         }
     } else if (!(static_cast<double>(b->GetPosition().y) > static_cast<double>(e.zone_top) - 5.0)) {
@@ -147,7 +134,7 @@ inline bool teleport(Ending &e, Hierarchy &h) {
         }
         e.teleporters.at(1 - i).enabled = false;
         const F4 player = h.local[1].pos, cursor = h.local[0].pos;
-        const float x = TELEPORTER_X.at(1 - i);
+        const float x = TELEPORTER_X[1 - i];
         set_position(h, 1, {x, player.y, player.z, 0.0F});
         set_position(
             h, 0,
