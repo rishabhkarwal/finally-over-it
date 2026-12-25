@@ -18,7 +18,10 @@
 #ifdef __APPLE__
 #include <Accelerate/Accelerate.h>
 #else
+// some distributions ship a cblas.h with no C++ guard
+extern "C" {
 #include <cblas.h>
+}
 #endif
 
 namespace goi {
