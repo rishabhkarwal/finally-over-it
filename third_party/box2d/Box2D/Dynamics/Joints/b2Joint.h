@@ -24,7 +24,9 @@
 class b2Body;
 class b2Joint;
 struct b2SolverData;
-struct b2FlatJoint;
+struct b2Mat33;
+template <class Mass> struct b2FlatJointOf;
+using b2FlatJoint = b2FlatJointOf<b2Mat33>;
 struct b2TimeStep;
 class b2BlockAllocator;
 

@@ -8,7 +8,8 @@
 #include <Box2D/Dynamics/Joints/b2Joint.h>
 #include <Box2D/Dynamics/b2TimeStep.h>
 
-struct b2FlatJoint
+// Mass: b2Mat33, or a type that keeps its determinants between iterations
+template <class Mass> struct b2FlatJointOf
 {
 	b2JointType type;
 	int32 indexA, indexB;
@@ -17,14 +18,15 @@ struct b2FlatJoint
 	b2LimitState limitState;
 	float32 motorSpeed, motorMass, maxMotorImpulse, motorImpulse;
 	b2Vec3 impulse;
-	b2Mat33 mass; // revolute and weld m_mass, prismatic m_K
+	Mass mass; // revolute and weld m_mass, prismatic m_K
 	b2Vec2 rA, rB; // revolute and weld
 	b2Vec2 axis, perp; // prismatic
 	float32 a1, a2, s1, s2; // prismatic
 	float32 frequencyHz, bias, gamma; // weld
 };
+using b2FlatJoint = b2FlatJointOf<b2Mat33>;
 
-inline void b2FlatSolveRevolute(b2FlatJoint& j, b2Velocity* velocities)
+template <class Mass> inline void b2FlatSolveRevolute(b2FlatJointOf<Mass>& j, b2Velocity* velocities)
 {
 	b2Vec2 vA = velocities[j.indexA].v;
 	float32 wA = velocities[j.indexA].w;
@@ -93,7 +95,7 @@ inline void b2FlatSolveRevolute(b2FlatJoint& j, b2Velocity* velocities)
 	velocities[j.indexB].w = wB;
 }
 
-inline void b2FlatSolvePrismatic(b2FlatJoint& j, b2Velocity* velocities)
+template <class Mass> inline void b2FlatSolvePrismatic(b2FlatJointOf<Mass>& j, b2Velocity* velocities)
 {
 	b2Vec2 vA = velocities[j.indexA].v;
 	float32 wA = velocities[j.indexA].w;
@@ -171,7 +173,7 @@ inline void b2FlatSolvePrismatic(b2FlatJoint& j, b2Velocity* velocities)
 	velocities[j.indexB].w = wB;
 }
 
-inline void b2FlatSolveWeld(b2FlatJoint& j, b2Velocity* velocities)
+template <class Mass> inline void b2FlatSolveWeld(b2FlatJointOf<Mass>& j, b2Velocity* velocities)
 {
 	b2Vec2 vA = velocities[j.indexA].v;
 	float32 wA = velocities[j.indexA].w;
@@ -217,7 +219,7 @@ inline void b2FlatSolveWeld(b2FlatJoint& j, b2Velocity* velocities)
 	velocities[j.indexB].w = wB;
 }
 
-inline void b2FlatSolveJoint(b2FlatJoint& j, b2Velocity* velocities)
+template <class Mass> inline void b2FlatSolveJoint(b2FlatJointOf<Mass>& j, b2Velocity* velocities)
 {
 	switch (j.type)
 	{
