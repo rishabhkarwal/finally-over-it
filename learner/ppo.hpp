@@ -212,17 +212,17 @@ class Ppo {
     // samples actions for n normalised inputs, or takes the mean when `greedy`
     void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
         policy.forward(params.data(), x, n, policy_work_);
-        sample(policy_work_.y.data(), n, action, logp, greedy);
+        sample(policy_work_.y.data(), n, action, logp, greedy, rng);
         values(x, n, value);
     }
     // draws actions from n rows of policy outputs
-    void sample(const float *outputs, int n, float *action, float *logp, bool greedy) {
+    void sample(const float *outputs, int n, float *action, float *logp, bool greedy, std::mt19937_64 &random) const {
         std::normal_distribution<float> normal;
         for (int i = 0; i < n; i++) {
             const float *y = outputs + static_cast<std::size_t>(i) * policy.out;
             float lp = 0;
             for (int a = 0; a < config.actions; a++) {
-                const float z = greedy ? 0.0F : normal(rng);
+                const float z = greedy ? 0.0F : normal(random);
                 const float spread = log_std(y[config.actions + a]);
                 action[i * config.actions + a] = y[a] + z * std::exp(spread);
                 lp -= 0.5F * z * z + spread + HALF_LOG_TWO_PI;
