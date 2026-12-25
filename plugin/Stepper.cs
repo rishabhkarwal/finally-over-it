@@ -35,6 +35,8 @@ namespace Goi
     //                      and sweep.a as 4 raw u32 (all 0 before the first step)
     //   'Q'                i32 n, then per CraneMove: i64 native Rigidbody2D pointer, f32 initialPos x y
     //   'K'                PotSounds then HammerCollisions contact state (WriteContactScripts), then i32 Terrain layer
+    //   'A'                send what an agent needs beyond the state, from PlayerControl: 9 f32 mouseSnap, inputsToSkip,
+    //                      pauseInputTimer, mouseVelocityAverage, oldAngle, oldMouse xy, mw xy
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -209,6 +211,9 @@ namespace Goi
                     break;
                 case (byte)'K':
                     WriteContactScripts();
+                    break;
+                case (byte)'A':
+                    WriteControl();
                     break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
@@ -429,6 +434,23 @@ namespace Goi
                 new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z }.CopyTo(v, 10 * i);
             }
             return v;
+        }
+
+        void WriteControl()
+        {
+            var control = Traverse.Create(pc);
+            var oldMouse = control.Field<Vector2>("oldMouse").Value;
+            var mw = control.Field<Vector2>("mw").Value;
+            wr.Write(control.Field<bool>("mouseSnap").Value ? 1f : 0f);
+            wr.Write((float)control.Field<int>("inputsToSkip").Value);
+            wr.Write(control.Field<float>("pauseInputTimer").Value);
+            wr.Write(control.Field<float>("mouseVelocityAverage").Value);
+            wr.Write(control.Field<float>("oldAngle").Value);
+            wr.Write(oldMouse.x);
+            wr.Write(oldMouse.y);
+            wr.Write(mw.x);
+            wr.Write(mw.y);
+            wr.Flush();
         }
 
         void WriteCranes()
