@@ -83,6 +83,13 @@ target_link_libraries(level_start_gate PRIVATE goi_sim box2d)
 add_test(NAME level_start_gate COMMAND level_start_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
 set_tests_properties(level_start_gate PROPERTIES SKIP_RETURN_CODE 77)
 
+# reads the bodies' private accumulated force
+add_executable(ending_gate tests/ending_gate.cpp)
+target_compile_options(ending_gate PRIVATE -fno-access-control)
+target_link_libraries(ending_gate PRIVATE goi_sim box2d)
+add_test(NAME ending_gate COMMAND ending_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
+set_tests_properties(ending_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 find_package(Threads REQUIRED)
 add_library(goi_env SHARED env/goi_env.cpp)
 target_include_directories(goi_env PUBLIC env)

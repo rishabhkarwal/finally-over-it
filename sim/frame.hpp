@@ -17,6 +17,7 @@
 #include "../recs/native.hpp"
 #include "contacts.hpp"
 #include "dump_reader.hpp"
+#include "ending.hpp"
 #include "import.hpp"
 #include "player_control.hpp"
 #include "rigidbody.hpp"
@@ -54,6 +55,7 @@ struct Game {
     std::vector<ContactScript> scripts;
     std::vector<std::vector<b2Fixture *>> script_fixtures;
     int terrain = 0;
+    Ending ending;
     long frame = 0;
     int hammer_snaps = 0;
     b2Vec2 snap_target{};
@@ -159,6 +161,7 @@ inline std::unique_ptr<Game> load_game(const std::string &dir) {
     }
     import_contact_map(s0, w, g->colliders, g->listener.map);
     w.world->SetContactListener(&g->listener);
+    g->ending = find_ending(*w.world, g->listener);
     DumpReader sc = open_or_throw(dir + "/scripts.bin");
     for (const char kind : {'P', 'H'}) {
         ContactScript s{};
@@ -287,10 +290,13 @@ inline void physics_step(Game &g) {
 
 // ProcessContacts and SendContactCallbacks; `log`, if given, gets every Collision a script received
 inline void contact_callbacks(Game &g, std::vector<std::pair<char, Collision>> *log) {
-    send_contact_callbacks(process_contacts(g.listener.map), g.listener.map, g.scripts, g.terrain, log);
+    const std::vector<ContactEvent> events = process_contacts(g.listener.map);
+    send_contact_callbacks(events, g.listener.map, g.scripts, g.terrain, log);
+    send_trigger_callbacks(events, g.ending, *g.w.world, g.body[1]);
 }
 
-// Simulate's write-back, Update (CraneMove, cursor), LateUpdate (Hub); Mecanim moves Hub z after the opening
+// Simulate's write-back, Update (CraneMove, cursor), LateUpdate (Teleporter, Hub); Mecanim moves Hub z after the
+// opening
 inline void late_update(Game &g, bool hub_z_moved = true) {
     ++g.frame;
     const double sine = static_cast<float>(std::sin(static_cast<double>(time_at(g.frame))));
@@ -315,10 +321,14 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
     }
     // the cursor interpolates at t = 0, so Update shows its pre-step pose; Update puts it 1 in front of the tip
     set_position(g.h, 0, {g.cursor_before.x, g.cursor_before.y, world_position(g.h, 6).z - 1.0F, 0.0F});
+    const bool teleported = teleport(g.ending, g.h);
+    if (teleported) {
+        sync_position(g.body[0], {g.h.local[0].pos.x, g.h.local[0].pos.y});
+    }
     const F4 hub_at = world_position(g.h, 2);
     const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, g.hub_z, 0.0F}) || hub_z_moved;
-    // SyncTransforms: the bodies under Hub take their world xy when LateUpdate moved it
-    for (int i = 2; i < CHAIN && hub_moved; i++) {
+    // SyncTransforms: the bodies under the transform LateUpdate moved take their world xy
+    for (int i = teleported ? 1 : 2; i < CHAIN && (teleported || hub_moved); i++) {
         const F4 p = world_position(g.h, i);
         sync_position(g.body.at(i), {p.x, p.y});
         // RecreateJoints walks the body's joint edges, reading each next edge first
