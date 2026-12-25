@@ -208,26 +208,28 @@ std::string compare_calls(const std::vector<LoggedCall> &want,
 }
 
 // the game fills a point the block solver dropped with stack bytes left by rendering, audio and AppKit, so give such
-// points the impulses the game logged at the same contact point; returns how many it set
+// points the impulses the game logged at the same place in the message; returns how many it set
 int replay_stale_impulses(const std::vector<LoggedCall> &calls, goi::ContactMap &m) {
     int n = 0;
     for (goi::ContactBucket &b : m.buckets) {
         if (b.hash >= goi::ContactMap::GONE) {
             continue;
         }
+        // two records can share a point, so its coordinates alone do not name it
+        std::size_t first = 0;
         for (goi::ContactRecord &r : b.value.records) {
             for (int i = r.solved_count; i < r.point_count; ++i) {
                 const goi::Vec2 p = r.point.at(i);
+                const std::size_t at = first + static_cast<std::size_t>(i);
                 for (const LoggedCall &c : calls) {
-                    for (const std::array<float, 9> &v : c.contacts) {
-                        if (same(v[0], p.x) && same(v[1], p.y)) {
-                            r.normal_impulse.at(i) = v[7];
-                            r.tangent_impulse.at(i) = v[8];
-                            ++n;
-                        }
+                    if (at < c.contacts.size() && same(c.contacts[at][0], p.x) && same(c.contacts[at][1], p.y)) {
+                        r.normal_impulse.at(i) = c.contacts[at][7];
+                        r.tangent_impulse.at(i) = c.contacts[at][8];
+                        ++n;
                     }
                 }
             }
+            first += static_cast<std::size_t>(r.point_count);
         }
     }
     return n;
@@ -290,7 +292,7 @@ int main(int argc, char **argv) {
         int messages = 0;
         int replayed = 0;
         int snaps = 0;
-        // only Hub z's change flag reaches physics, so z stays fixed; z moves every frame after the opening's holds
+        // Mecanim is not ported, so Hub z comes from the game; it moves every frame after the opening's holds
         int opening_end = 0;
         for (int j = 1; j < frames; j++) {
             opening_end = same(xs[j][2].now.pos.z, xs[j - 1][2].now.pos.z) ? j : opening_end;
@@ -370,6 +372,10 @@ int main(int argc, char **argv) {
             }
             const bool hub_z_moved = k + 1 > opening_end || !same(xs[k + 1][2].now.pos.z, xs[k][2].now.pos.z);
             const int snaps_before = g.hammer_snaps;
+            goi::Hierarchy want = g.h;
+            want.local[1] = xs[k + 1][1].now;
+            want.local[2] = xs[k + 1][2].now;
+            g.hub_z = goi::world_position(want, 2).z;
             goi::late_update(g, hub_z_moved);
             if (g.hammer_snaps - snaps_before != static_cast<int>(snaps_want.size()) ||
                 std::any_of(snaps_want.begin(), snaps_want.end(),
@@ -385,8 +391,8 @@ int main(int argc, char **argv) {
                 return 1;
             }
             for (int i = 0; i < goi::CHAIN; i++) {
-                // the cursor's z follows the tip, so neither it nor Hub carries the game's z
-                if (!same(g.h.local[i], xs[k + 1][i].now, i != 0 && i != 2)) {
+                // the cursor's z follows the tip
+                if (!same(g.h.local[i], xs[k + 1][i].now, i != 0)) {
                     const goi::Local &a = g.h.local[i];
                     const goi::Local &w = xs[k + 1][i].now;
                     std::printf(

@@ -74,6 +74,9 @@ set_tests_properties(frame_gate PROPERTIES SKIP_RETURN_CODE 77)
 # seg4 runs seg3's opening, then seed 33 mouse moves that make HammerReturn snap the cursor 3 times
 add_test(NAME frame_gate_snap COMMAND frame_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg4 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
 set_tests_properties(frame_gate_snap PROPERTIES SKIP_RETURN_CODE 77)
+# a learned climb: 2,588 policy frames, to s = 147 on the route
+add_test(NAME frame_gate_climb COMMAND frame_gate ${CMAKE_SOURCE_DIR}/recs/frames/policy2 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
+set_tests_properties(frame_gate_climb PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(level_start_gate tests/level_start_gate.cpp)
 target_link_libraries(level_start_gate PRIVATE goi_sim box2d)
