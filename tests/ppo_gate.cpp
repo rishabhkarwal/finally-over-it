@@ -38,7 +38,7 @@ void gradient() {
     double size = 0;
     for (std::size_t i = 0; i < grad.size(); i++) {
         const float old = ppo.params[i];
-        const float step = 2e-3F;
+        const float step = 5e-4F;
         ppo.params[i] = old + step;
         const double up = ppo.loss(b, nullptr, nullptr);
         ppo.params[i] = old - step;
@@ -48,7 +48,7 @@ void gradient() {
         error += (wanted - grad[i]) * (wanted - grad[i]);
         size += wanted * wanted;
     }
-    expect(std::sqrt(error / size) < 0.02, "relative gradient error", std::sqrt(error / size));
+    expect(std::sqrt(error / size) < 0.002, "relative gradient error", std::sqrt(error / size));
 }
 
 // a point on a line must be pushed to 0 and held there; doing nothing scores about -1 a step
