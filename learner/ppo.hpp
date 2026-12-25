@@ -169,25 +169,39 @@ class Ppo {
     void observe(const float *raw, int n) {
         const auto inputs = static_cast<std::size_t>(config.inputs);
         std::vector<double> sum(inputs), squares(inputs);
-        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * inputs; i++) {
-            sum[i % inputs] += raw[i];
-            squares[i % inputs] += double(raw[i]) * raw[i];
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n); i++) {
+            for (std::size_t k = 0; k < inputs; k++) {
+                const double q = raw[i * inputs + k];
+                sum[k] += q;
+                squares[k] += q * q;
+            }
         }
+        absorb(sum, squares, n);
+    }
+
+    // takes in n samples from each input's sum and sum of squares
+    void absorb(std::span<const double> sum, std::span<const double> squares, int n) {
         seen_ += n;
         const double share = n / seen_;
-        for (std::size_t k = 0; k < inputs; k++) {
+        for (std::size_t k = 0; k < sum.size(); k++) {
             mean_[k] += (sum[k] / n - mean_[k]) * share;
             square_[k] += (squares[k] / n - square_[k]) * share;
         }
     }
-    void normalise(const float *raw, int n, float *x) const {
-        const auto inputs = static_cast<std::size_t>(config.inputs);
-        std::vector<float> centre(inputs), scale(inputs);
-        for (std::size_t k = 0; k < inputs; k++) {
+    // each input's mean, and one over its spread
+    std::pair<std::vector<float>, std::vector<float>> scaling() const {
+        std::vector<float> centre(mean_.size()), scale(mean_.size());
+        for (std::size_t k = 0; k < centre.size(); k++) {
             centre[k] = static_cast<float>(mean_[k]);
             const double spread = std::max(square_[k] - mean_[k] * mean_[k], 0.0);
             scale[k] = static_cast<float>(1.0 / std::sqrt(spread + 1e-4));
         }
+        return {centre, scale};
+    }
+
+    void normalise(const float *raw, int n, float *x) const {
+        const auto inputs = static_cast<std::size_t>(config.inputs);
+        const auto [centre, scale] = scaling();
         for (std::size_t i = 0; i < static_cast<std::size_t>(n); i++) {
             for (std::size_t k = 0; k < inputs; k++) {
                 x[i * inputs + k] = std::clamp((raw[i * inputs + k] - centre[k]) * scale[k], -10.0F, 10.0F);
@@ -225,14 +239,13 @@ class Ppo {
     void advantages(const Rollout &r, std::vector<float> &advantage, std::vector<float> &target) const {
         advantage.resize(r.value.size());
         target.resize(r.value.size());
-        for (int e = 0; e < r.envs; e++) {
-            float carry = 0;
-            for (int t = r.steps - 1; t >= 0; t--) {
+        for (int t = r.steps - 1; t >= 0; t--) {
+            for (int e = 0; e < r.envs; e++) {
                 const int i = t * r.envs + e;
+                const float later = t + 1 == r.steps || r.done[i] != 0 ? 0.0F : advantage[i + r.envs];
                 const float delta = r.reward[i] + config.gamma * r.next_value[i] - r.value[i];
-                carry = delta + (r.done[i] != 0 ? 0.0F : config.gamma * config.lambda * carry);
-                advantage[i] = carry;
-                target[i] = carry + r.value[i];
+                advantage[i] = delta + config.gamma * config.lambda * later;
+                target[i] = advantage[i] + r.value[i];
             }
         }
     }
