@@ -18,10 +18,8 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../recs/nati
     _native = json.load(_f)
 FUNCTIONS = _native["functions"]
 AT = _native["at"]
-# b2World fields after its block and stack allocators, the part a snapshot records
-WORLD_TAIL = AT["world"]["tail"]
-# allocation size of each Unity b2Joint subtype, by b2JointType
-JOINT_SIZE = {int(k): size for k, size in AT["joint_end"].items()}
+GONE = 0xFFFFFFFE  # a map bucket's hash from here up marks it as empty or deleted
+JOINT_FIELDS = {1: "hinge2d", 2: "slider2d", 8: "weld2d"}
 
 
 def u64(b, o):
@@ -32,98 +30,154 @@ def i32(b, o):
     return struct.unpack_from("<i", b, o)[0]
 
 
+def field(kind, name, b, start=0):
+    return u64(b, start + AT[kind][name])
+
+
+def count(kind, name, b, start=0):
+    return i32(b, start + AT[kind][name])
+
+
+def joint_settings(kind, swapped, c):
+    """JointSettings of sim/rigidbody.hpp from a Joint2D component's bytes"""
+    base, own = AT["joint2d"], AT[JOINT_FIELDS[kind]] if kind in JOINT_FIELDS else {}
+    real = ("motor_speed", "max_motor", "lower", "upper", "angle", "damping", "frequency")
+    return (
+        c[base["anchor"] : base["anchor"] + 8]
+        + c[base["connected_anchor"] : base["connected_anchor"] + 8]
+        + b"".join(c[own[k] : own[k] + 4] if k in own else bytes(4) for k in real)
+        + bytes([swapped != 0, c[base["auto_anchor"]] != 0, "auto_angle" in own and c[own["auto_angle"]] != 0])
+        + bytes([c[base["collide_connected"]] != 0])
+        + bytes(k in own and c[own[k]] != 0 for k in ("use_motor", "use_limits"))
+        + bytes(2)
+    )
+
+
+def ignored_pairs(table):
+    """the live collider pairs of Unity's IgnoreCollision table"""
+    a, out = AT["ignored"], b""
+    for e in range(0, len(table), a["end"]):
+        if struct.unpack_from("<I", table, e + a["hash"])[0] < GONE:
+            out += table[e + a["pair"] : e + a["pair"] + 16]
+    return out
+
+
+def contact_map(head, buckets, records):
+    """the collision callback map as import_contact_map in sim/frame.hpp reads it; records(e) reads bucket e's"""
+    m, b, r = AT["map"], AT["bucket"], AT["record"]
+    out = b"".join(head[m[k] : m[k] + 4] for k in ("mask", "count", "free"))
+    for e in range(0, len(buckets), b["end"]):
+        part = lambda name, n: buckets[e + b[name] : e + b[name] + n]
+        out += part("hash", 4)
+        if struct.unpack("<I", part("hash", 4))[0] >= GONE:
+            continue
+        n = field("bucket", "record_count", buckets, e)
+        out += part("pair", 16) + part("colliders", 16) + part("rigidbodies", 16) + part("state", 4) + part("live", 4)
+        out += part("flags", 3) + struct.pack("<I", n)
+        rows = records(e) if n else b""
+        for o in range(0, n * r["end"], r["end"]):
+            out += rows[o + r["fixtures"] : o + r["fixtures"] + 16] + rows[o + r["values"] : o + r["values_end"]]
+            out += rows[o + r["flags"] : o + r["flags"] + 2]
+    return out
+
+
 class Dumper:
     def __init__(self, port):
         self.g = goi.Game(port)
         self.slide = self.g.header() - 0x100000000
 
+    def native(self, name, **args):
+        return self.g.call(FUNCTIONS[name] + self.slide, **args)
+
+    def read(self, kind, addr, n=1):
+        return self.g.peek(addr, AT[kind]["end"] * n)
+
+    def follow(self, kind, name, addr):
+        """the pointer a field of the object at `addr` holds"""
+        return self.pointer(addr + AT[kind][name])
+
+    def method(self, name, obj):
+        """the result byte of a virtual method that takes only the object"""
+        return self.g.call(self.pointer(self.pointer(obj) + AT["method"][name]), ints=(obj,)) & 0xFF
+
+    def pointer(self, addr):
+        return u64(self.g.peek(addr, 8), 0)
+
     def world(self):
-        return u64(self.g.peek(self.g.call(FUNCTIONS["physics_manager"] + self.slide) + AT["manager"]["world"], 8), 0)
+        return self.follow("manager", "world", self.native("physics_manager"))
+
+    def chain(self, kind, addr):
+        while addr:
+            b = self.read(kind, addr)
+            yield addr, b
+            addr = field(kind, "next", b)
 
     def snap(self, path, with_filter):
         """write every Box2D block of the world as (tag, address, bytes) records"""
-        g, recs = self.g, []
+        recs = []
 
         def add(tag, addr, data):
             recs.append(struct.pack("<cQI", tag, addr, len(data)) + data)
 
-        world = self.world()
-        W = g.peek(world + WORLD_TAIL, AT["tail"]["end"])
-        add(b"W", world + WORLD_TAIL, W)
-        tail = AT["tail"]
-        add(b"N", u64(W, tail["nodes"]), g.peek(u64(W, tail["nodes"]), i32(W, tail["node_count"]) * AT["node"]["end"]))
-        if i32(W, tail["move_count"]):
-            add(b"M", u64(W, tail["moves"]), g.peek(u64(W, tail["moves"]), i32(W, tail["move_count"]) * 4))
-        b = u64(W, tail["bodies"])
-        while b:
-            B = g.peek(b, AT["body"]["end"])
+        tail = self.world() + AT["world"]["tail"]
+        W = self.read("tail", tail)
+        add(b"W", tail, W)
+        nodes = field("tail", "nodes", W)
+        add(b"N", nodes, self.read("node", nodes, count("tail", "node_count", W)))
+        if moves := count("tail", "move_count", W):
+            add(b"M", field("tail", "moves", W), self.g.peek(field("tail", "moves", W), moves * 4))
+        for b, B in self.chain("body", field("tail", "bodies", W)):
             add(b"B", b, B)
-            f = u64(B, AT["body"]["fixtures"])
-            while f:
-                F = g.peek(f, AT["fixture"]["end"])
+            for f, F in self.chain("fixture", field("body", "fixtures", B)):
                 add(b"F", f, F)
-                add(b"S", u64(F, AT["fixture"]["shape"]), g.peek(u64(F, AT["fixture"]["shape"]), AT["shape"]["end"]))
-                if i32(F, AT["fixture"]["proxy_count"]):
-                    add(b"P", u64(F, AT["fixture"]["proxies"]), g.peek(u64(F, AT["fixture"]["proxies"]), i32(F, AT["fixture"]["proxy_count"]) * AT["proxy"]["end"]))
-                f = u64(F, AT["fixture"]["next"])
-            b = u64(B, AT["body"]["next"])
-        c = u64(W, tail["contacts"])
-        while c:
-            C = g.peek(c, AT["contact"]["end"])
+                add(b"S", field("fixture", "shape", F), self.read("shape", field("fixture", "shape", F)))
+                if n := count("fixture", "proxy_count", F):
+                    add(b"P", field("fixture", "proxies", F), self.read("proxy", field("fixture", "proxies", F), n))
+        for c, C in self.chain("contact", field("tail", "contacts", W)):
             add(b"C", c, C)
-            c = u64(C, AT["contact"]["next"])
-        j = u64(W, tail["joints"])
-        while j:
-            J = g.peek(j, JOINT_SIZE[i32(g.peek(j + AT["joint"]["type"], 4), 0)])
-            add(b"J", j, J)
-            j = u64(J, AT["joint"]["next"])
+        for j, J in self.chain("joint", field("tail", "joints", W)):
+            add(b"J", j, self.g.peek(j, AT["joint_end"][str(count("joint", "type", J))]))
         if with_filter:
-            self.filter_records(add, world)
+            self.filter_records(add, W)
         with open(path, "wb") as out:
-            out.write(b"GOIW" + struct.pack("<fI", g.dt, len(recs)) + b"".join(recs))
+            out.write(b"GOIW" + struct.pack("<fI", self.g.dt, len(recs)) + b"".join(recs))
 
-    def filter_records(self, add, world):
-        """Unity state Box2D lacks: per fixture its Collider2D, per joint its Joint2D bytes, the layer matrix and ignore table"""
+    def filter_records(self, add, W):
+        """Unity state Box2D lacks: per fixture its Collider2D, per joint its settings, and three tables"""
         g = self.g
-        b = u64(g.peek(world + WORLD_TAIL + AT["tail"]["bodies"], 8), 0)
-        while b:
-            B = g.peek(b, AT["body"]["end"])
-            rb = u64(B, AT["body"]["component"])
+        layer = lambda obj: i32(g.peek(obj + AT["object"]["layer"], 4), 0)
+        for _, B in self.chain("body", field("tail", "bodies", W)):
+            rb = field("body", "component", B)
             full_kinematic = g.peek(rb + AT["rigidbody"]["full_kinematic"], 1)[0] if rb else 0
-            f = u64(B, AT["body"]["fixtures"])
-            while f:
-                F = g.peek(f, AT["fixture"]["end"])
-                col = u64(F, AT["fixture"]["collider"])
-                enabled = g.call(u64(g.peek(u64(g.peek(col, 8), 0) + AT["method"]["collider_enabled"], 8), 0), ints=(col,)) & 0xFF
-                C = g.peek(col, AT["collider"]["end"])
-                layer = i32(g.peek(u64(C, AT["component"]["object"]) + AT["object"]["layer"], 4), 0)
-                effector = 1 if C[AT["collider"]["used_by_effector"]] and u64(C, AT["collider"]["effector"]) and g.peek(u64(C, AT["collider"]["effector"]) + AT["effector"]["enabled"], 1)[0] else 0
-                rb_go = u64(g.peek(rb + AT["component"]["object"], 8), 0) if rb else 0
-                rb_layer = i32(g.peek(rb_go + AT["object"]["layer"], 4), 0) if rb else 0
-                add(b"U", f, struct.pack("<QiiBBBQQi", col, i32(C, AT["component"]["id"]), layer, enabled, effector, full_kinematic,
-                                         u64(C, AT["component"]["object"]), rb_go, rb_layer))
-                f = u64(F, AT["fixture"]["next"])
-            b = u64(B, AT["body"]["next"])
-        j = u64(g.peek(world + WORLD_TAIL + AT["tail"]["joints"], 8), 0)
-        while j:
-            J = g.peek(j, AT["joint"]["end"])
-            comp = u64(J, AT["joint"]["component"])
-            swap = g.call(u64(g.peek(u64(g.peek(comp, 8), 0) + AT["method"]["joint_swapped"], 8), 0), ints=(comp,)) & 0xFF
-            add(b"K", j, bytes([swap]) + g.peek(comp, AT["joint2d"]["end"]))
-            j = u64(J, AT["joint"]["next"])
-        ps = g.call(FUNCTIONS["physics_settings"] + self.slide)
-        add(b"L", ps, g.peek(u64(g.peek(ps + AT["settings"]["layer_matrix"], 8), 0), 128))
-        pm = g.call(FUNCTIONS["physics_manager"] + self.slide)
-        H = g.peek(pm, AT["manager"]["end"])
-        add(b"I", pm, g.peek(u64(H, AT["manager"]["ignored"]), struct.unpack_from("<I", H, AT["manager"]["ignored_mask"])[0] + AT["ignored"]["end"]))
-        # the collision callback map: header, buckets, and each live entry's records
-        bucket = AT["bucket"]
-        M = g.peek(pm + AT["manager"]["contact_map"], AT["map"]["end"])
-        buckets = g.peek(u64(M, AT["map"]["buckets"]), (i32(M, AT["map"]["mask"]) // 16 + 1) * bucket["end"])
-        add(b"H", u64(M, AT["map"]["buckets"]), M + buckets)
-        for e in range(0, len(buckets), bucket["end"]):
-            if struct.unpack_from("<I", buckets, e + bucket["hash"])[0] < 0xFFFFFFFE and u64(buckets, e + bucket["record_count"]):
-                add(b"R", u64(M, AT["map"]["buckets"]) + e, g.peek(u64(buckets, e + bucket["records"]), u64(buckets, e + bucket["record_count"]) * AT["record"]["end"]))
+            rb_go = self.follow("component", "object", rb) if rb else 0
+            for f, F in self.chain("fixture", field("body", "fixtures", B)):
+                col = field("fixture", "collider", F)
+                enabled = self.method("collider_enabled", col)
+                C = self.read("collider", col)
+                go, effector = field("component", "object", C), field("collider", "effector", C)
+                active = C[AT["collider"]["used_by_effector"]] and effector
+                active = 1 if active and g.peek(effector + AT["effector"]["enabled"], 1)[0] else 0
+                add(b"U", f, struct.pack("<QiiBBBQQi", col, count("component", "id", C), layer(go), enabled, active,
+                                         full_kinematic, go, rb_go, layer(rb_go) if rb else 0))
+        for j, J in self.chain("joint", field("tail", "joints", W)):
+            comp = field("joint", "component", J)
+            swapped = self.method("joint_swapped", comp)
+            add(b"K", j, joint_settings(count("joint", "type", J), swapped, self.read("joint2d", comp)))
+        ps = self.native("physics_settings")
+        add(b"L", ps, g.peek(self.follow("settings", "layer_matrix", ps), 128))
+        pm = self.native("physics_manager")
+        H = self.read("manager", pm)
+        table = g.peek(field("manager", "ignored", H), count("manager", "ignored_mask", H) + AT["ignored"]["end"])
+        add(b"I", pm, ignored_pairs(table))
+        head = self.read("map", pm + AT["manager"]["contact_map"])
+        at = field("map", "buckets", head)
+        buckets = self.read("bucket", at, count("map", "mask", head) // 16 + 1)
+
+        def records(e):
+            n = field("bucket", "record_count", buckets, e)
+            return self.read("record", field("bucket", "records", buckets, e), n)
+
+        add(b"H", at, contact_map(head, buckets, records))
 
     def segment(self, out, warm, steps, seed):
         """play `warm` frames of goi.schedule, then record s0.bin and one snapshot per world step"""
@@ -133,11 +187,11 @@ class Dumper:
         world = self.world()
         self.snap(f"{out}/s0.bin", True)
         for i in range(1, steps + 1):
-            self.g.call(FUNCTIONS["world_step"] + self.slide, ints=(world, 300, 30), floats=(self.g.dt,))
+            self.native("world_step", ints=(world, 300, 30), floats=(self.g.dt,))
             self.snap(f"{out}/s{i}.bin", False)
 
     def frames(self, out, warm, count, seed, extra=None):
-        """play `warm` frames, then snapshot each whole game frame with its X records, the FrameLog, its side stream, CraneMove inputs and contact script state"""
+        """play `warm` frames, then snapshot each whole game frame with its side files"""
         g = self.g
         os.makedirs(out, exist_ok=True)
         acts = goi.schedule(warm, seed) + extra if extra else goi.schedule(warm + count, seed)

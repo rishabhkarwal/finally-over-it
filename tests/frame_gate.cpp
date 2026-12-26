@@ -11,7 +11,6 @@
 #include <string>
 #include <vector>
 
-#include "../recs/native.hpp"
 #include "level_start.hpp"
 
 namespace {
@@ -333,8 +332,8 @@ int main(int argc, char **argv) {
                 sim_calls.push_back({'M', cmd.move_target.x, cmd.move_target.y});
                 sim_calls.push_back({'V', cmd.velocity.x, cmd.velocity.y});
             }
-            sim_calls.push_back({'H', cmd.hinge_speed, g.hinge->at(native::hinge2d::max_motor)});
-            sim_calls.push_back({'S', cmd.slider_speed, g.slider->at(native::slider2d::max_motor)});
+            sim_calls.push_back({'H', cmd.hinge_speed, g.hinge->set.max_motor});
+            sim_calls.push_back({'S', cmd.slider_speed, g.slider->set.max_motor});
             if (const std::string d = compare_update(logged, sim_calls, g.pc); !d.empty()) {
                 std::printf("frame %d: FixedUpdate %s\n", k, d.c_str());
                 break;

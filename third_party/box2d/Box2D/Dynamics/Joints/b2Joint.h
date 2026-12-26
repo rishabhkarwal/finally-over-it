@@ -15,7 +15,7 @@
 * misrepresented as being the original software.
 * 3. This notice may not be removed or altered from any source distribution.
 */
-// goi: altered from Box2D 2.3.0; forward declarations for b2FlatSolver.h
+// goi: altered from Box2D 2.3.0; forward declarations for b2FlatSolver.h, a friend for sim/import.hpp
 
 #ifndef B2_JOINT_H
 #define B2_JOINT_H
@@ -159,6 +159,8 @@ protected:
 	friend class b2Body;
 	friend class b2Island;
 	friend class b2GearJoint;
+	// game: sim/import.hpp rebuilds a world from a snapshot of the game
+	friend struct GoiImport;
 
 	static b2Joint* Create(const b2JointDef* def, b2BlockAllocator* allocator);
 	static void Destroy(b2Joint* joint, b2BlockAllocator* allocator);

@@ -2,7 +2,6 @@
 #pragma once
 #include <map>
 #include <vector>
-#include "../recs/native.hpp"
 #include "env.hpp"
 #include "frame_compare.hpp"
 #include "world_import.hpp"
@@ -91,11 +90,12 @@ inline void import_frame_level(goi::Game &g, const LevelStore &level, FrameStore
             if (n == CHAIN_JOINTS) {
                 refuse("more chain joints than expected", n);
             }
+            const goi::JointSettings &set = u.set;
             fl.joint[n++] = {k,
                              u.own,
                              u.connected,
-                             {u.at(native::joint2d::anchor), u.at(native::joint2d::anchor_y)},
-                             {u.at(native::joint2d::connected_anchor), u.at(native::joint2d::connected_anchor_y)}};
+                             {set.anchor[0], set.anchor[1]},
+                             {set.connected_anchor[0], set.connected_anchor[1]}};
             if (&u == g.hinge) {
                 fl.hinge = k;
             }
@@ -107,8 +107,8 @@ inline void import_frame_level(goi::Game &g, const LevelStore &level, FrameStore
     if (n != CHAIN_JOINTS) {
         refuse("chain joints", n);
     }
-    fl.hingeTorque = goi::clamp_torque(g.hinge->at(native::hinge2d::max_motor)),
-    fl.sliderForce = goi::clamp_torque(g.slider->at(native::slider2d::max_motor));
+    fl.hingeTorque = goi::clamp_torque(g.hinge->set.max_motor);
+    fl.sliderForce = goi::clamp_torque(g.slider->set.max_motor);
     for (long f = 0; f <= g.frame + frames; ++f) {
         const double sine = float(std::sin(double(goi::time_at(f))));
         s.craneX.push_back(float(g.crane_x + sine * 0.01F));

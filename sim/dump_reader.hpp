@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../recs/native.hpp"
 #include "curve.hpp"
 
 #include <cstdio>
@@ -49,19 +48,17 @@ struct CurveRecord {
     std::vector<float> want;
 };
 
-// one curve of the curve probe's dump: i32 n, the native header, n keys, i32 count, inputs, outputs
+// one curve of the probe's dump: i32 n, the evaluation cache, two wrap modes, n keys, i32 count, inputs, outputs
 inline CurveRecord read_curve(DumpReader &r) {
     const auto n = r.get<int32_t>();
-    unsigned char header[native::curve::end];
-    r.take(header, sizeof header);
+    CurveRecord c{};
+    c.curve.cache = r.get<goi::CurveCache>();
+    c.curve.pre_wrap = r.get<int32_t>();
+    c.curve.post_wrap = r.get<int32_t>();
     if (n < 0 || n > goi::Curve::MAX_KEYS) {
         std::fprintf(stderr, "curve with %d keys, the port holds at most %d\n", n, goi::Curve::MAX_KEYS);
         std::exit(1);
     }
-    CurveRecord c{};
-    std::memcpy(&c.curve.cache, header, sizeof c.curve.cache);
-    std::memcpy(&c.curve.pre_wrap, header + native::curve::pre_wrap, 4);
-    std::memcpy(&c.curve.post_wrap, header + native::curve::post_wrap, 4);
     c.curve.count = n;
     r.take(c.curve.keys, sizeof(goi::Key) * static_cast<std::size_t>(n));
     const auto count = static_cast<std::size_t>(r.get<int32_t>());

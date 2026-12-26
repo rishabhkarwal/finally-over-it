@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "../recs/native.hpp"
 #include "contacts.hpp"
 #include "dump_reader.hpp"
 #include "ending.hpp"
@@ -69,57 +68,54 @@ struct Game {
     Game &operator=(const Game &) = delete;
 };
 
-// the f0 contact map from its H (header and buckets) and R (records per bucket) records
+// the f0 contact map from its H record, field by field in the order tools/dump writes them
 inline void import_contact_map(const Snapshot &s0, const GoiImport::World &w,
                                const std::map<std::uint64_t, ContactCollider> &colliders, ContactMap &m) {
-    const auto &[base, H] = *s0.recs.at('H').begin();
-    m.mask = rd<std::uint32_t>(H, native::map::mask);
-    m.count = rd<std::uint32_t>(H, native::map::count);
-    m.free = rd<std::uint32_t>(H, native::map::free);
+    const auto &H = s0.recs.at('H').begin()->second;
+    DumpReader r;
+    r.bytes.assign(H.begin(), H.end());
+    const auto collider = [&] { return &colliders.at(r.get<std::uint64_t>()); };
+    m.mask = r.get<std::uint32_t>();
+    m.count = r.get<std::uint32_t>();
+    m.free = r.get<std::uint32_t>();
     m.buckets.assign(m.mask / 16 + 1, {});
-    for (std::size_t i = 0; i < m.buckets.size(); ++i) {
-        const std::size_t o = native::map::end + i * native::bucket::end;
-        ContactBucket &b = m.buckets[i];
-        b.hash = rd<std::uint32_t>(H, o);
+    for (ContactBucket &b : m.buckets) {
+        b.hash = r.get<std::uint32_t>();
         if (b.hash >= ContactMap::GONE) {
             continue;
         }
-        b.lo = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_lo));
-        b.hi = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_hi));
+        b.lo = collider();
+        b.hi = collider();
         ContactEntry &e = b.value;
-        e.state = rd<std::uint32_t>(H, o + native::bucket::state);
-        e.live = rd<int32_t>(H, o + native::bucket::live);
-        e.col_a = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_a));
-        e.col_b = &colliders.at(rd<std::uint64_t>(H, o + native::bucket::collider_b));
-        e.enabled = H.at(o + native::bucket::enabled) != 0;
-        e.trigger = H.at(o + native::bucket::trigger) != 0;
-        e.pending = H.at(o + native::bucket::pending) != 0;
-        if (rd<std::uint64_t>(H, o + native::bucket::rigidbody_a) != e.col_a->rb ||
-            rd<std::uint64_t>(H, o + native::bucket::rigidbody_b) != e.col_b->rb) {
+        e.col_a = collider();
+        e.col_b = collider();
+        if (r.get<std::uint64_t>() != e.col_a->rb || r.get<std::uint64_t>() != e.col_b->rb) {
             throw std::runtime_error("a contact entry's rigidbodies are not its colliders' attached ones");
         }
-        const auto n = rd<std::uint64_t>(H, o + native::bucket::record_count);
-        const auto &R = n != 0 ? s0.at('R', base + i * native::bucket::end) : H;
-        for (std::size_t k = 0; k < n; ++k) {
-            const std::size_t r = k * native::record::end;
-            ContactRecord &c = e.records.emplace_back();
-            const auto v2 = [&](std::size_t off) { return Vec2{rd<float>(R, r + off), rd<float>(R, r + off + 4)}; };
-            c.drop = R.at(r) != 0;
-            c.enabled = R.at(r + 1) != 0;
-            c.fix_lo = w.maps.fixture.at(rd<std::uint64_t>(R, r + native::record::fixture_lo));
-            c.fix_hi = w.maps.fixture.at(rd<std::uint64_t>(R, r + native::record::fixture_hi));
-            c.child_lo = rd<int32_t>(R, r + native::record::child_lo);
-            c.child_hi = rd<int32_t>(R, r + native::record::child_hi);
-            c.point_count = rd<int32_t>(R, r + native::record::point_count);
-            c.normal = v2(native::record::normal);
-            for (std::size_t j = 0; j < 2; ++j) {
-                c.point.at(j) = v2(native::record::points + j * 8);
-                c.rel_vel.at(j) = v2(native::record::relative_velocities + j * 8);
-                c.separation.at(j) = rd<float>(R, r + native::record::separations + j * 4);
-                c.normal_impulse.at(j) = rd<float>(R, r + native::record::normal_impulses + j * 4);
-                c.tangent_impulse.at(j) = rd<float>(R, r + native::record::tangent_impulses + j * 4);
-            }
+        e.state = r.get<std::uint32_t>();
+        e.live = r.get<int32_t>();
+        e.enabled = r.get<bool>();
+        e.trigger = r.get<bool>();
+        e.pending = r.get<bool>();
+        e.records.resize(r.get<std::uint32_t>());
+        for (ContactRecord &c : e.records) {
+            c.fix_lo = w.maps.fixture.at(r.get<std::uint64_t>());
+            c.fix_hi = w.maps.fixture.at(r.get<std::uint64_t>());
+            c.child_lo = r.get<int32_t>();
+            c.child_hi = r.get<int32_t>();
+            c.point_count = r.get<int32_t>();
+            c.normal = r.get<Vec2>();
+            c.point = r.get<std::array<Vec2, 2>>();
+            c.rel_vel = r.get<std::array<Vec2, 2>>();
+            c.separation = r.get<std::array<float, 2>>();
+            c.normal_impulse = r.get<std::array<float, 2>>();
+            c.tangent_impulse = r.get<std::array<float, 2>>();
+            c.drop = r.get<bool>();
+            c.enabled = r.get<bool>();
         }
+    }
+    if (!r.done()) {
+        throw std::runtime_error("the contact map record is longer than its buckets; dump the snapshot again");
     }
 }
 
@@ -138,7 +134,7 @@ inline std::unique_ptr<Game> load_game(const std::string &dir) {
     GoiImport::World &w = g->w;
     g->dt = s0.dt;
     for (const auto &[addr, b] : w.maps.body) {
-        g->by_rb[rd<std::uint64_t>(s0.at('B', addr), native::body::component)] = b;
+        g->by_rb[GoiImport::address(GoiImport::as<b2Body>(s0.at('B', addr)).GetUserData())] = b;
     }
     std::map<const b2Body *, std::uint64_t> rb_of;
     for (const auto &[rb, b] : g->by_rb) {
@@ -199,8 +195,7 @@ inline std::unique_ptr<Game> load_game(const std::string &dir) {
     }
     g->hub_z = g->h.local[2].pos.z;
     // each chain joint with its Joint2D component, in world list order; hj and the slider take motor calls
-    const auto addrs =
-        GoiImport::chain(s0, 'J', rd<std::uint64_t>(s0.world(), native::tail::joints), native::joint::next);
+    const auto addrs = GoiImport::joints(s0, *w.world);
     std::size_t ji = 0;
     for (b2Joint *j = w.world->GetJointList(); j != nullptr; j = j->GetNext(), ++ji) {
         Joint2D u;
@@ -213,10 +208,13 @@ inline std::unique_ptr<Game> load_game(const std::string &dir) {
             continue;
         }
         const auto &K = s0.at('K', addrs.at(ji));
-        if (K.at(0) != 0) {
+        if (K.size() != sizeof(JointSettings)) {
+            throw std::runtime_error("a joint record of another size; dump the snapshot again");
+        }
+        u.set = rd<JointSettings>(K, 0);
+        if (u.set.swapped) {
             throw std::runtime_error("a chain joint swaps its bodies, which is not ported");
         }
-        std::copy(K.begin() + 1, K.end(), u.comp.begin());
         g->joints.push_back(u);
     }
     for (Joint2D &u : g->joints) {
@@ -274,8 +272,8 @@ inline PlayerCommand fixed_update(Game &g, float mouse_x, float mouse_y) {
         move_position(g.body[0], g.cursor, {cmd.move_target.x, cmd.move_target.y}, g.dt);
         set_velocity(g.body[0], g.cursor, {cmd.velocity.x, cmd.velocity.y});
     }
-    set_hinge_motor(*g.hinge, cmd.hinge_speed, g.hinge->at(native::hinge2d::max_motor));
-    set_slider_motor(*g.slider, cmd.slider_speed, g.slider->at(native::slider2d::max_motor));
+    set_hinge_motor(*g.hinge, cmd.hinge_speed, g.hinge->set.max_motor);
+    set_slider_motor(*g.slider, cmd.slider_speed, g.slider->set.max_motor);
     for (std::size_t i = 0; i < g.scripts.size(); ++i) {
         const auto m = g.scripts[i].material();
         set_material(g.script_fixtures[i], m[0], m[1]);

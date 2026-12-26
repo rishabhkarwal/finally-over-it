@@ -67,7 +67,7 @@ struct ContactBucket {
     ContactEntry value;
 };
 
-// core::hash_map over (lower instance id collider, higher); bucket i holds index i * 0x10, as in the game
+// core::hash_map over (lower instance id collider, higher); an index counts in steps of 16, as in the game
 // do
 struct ContactMap {
     static constexpr std::uint32_t EMPTY = 0xffffffffU;
