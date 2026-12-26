@@ -23,7 +23,7 @@ constexpr float
 constexpr float LOST =
     10.0f; // this far off the route its nearest point means nothing: the ground right of the mountain reads as s = 194
 constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, which costs what was still to come
-constexpr float GAIN = 12.0f; // progress that makes a practice start a success
+constexpr float GAIN = 12.0f; // progress that makes a practice start a success, as a win does
 constexpr int BINS_KEPT = 256, PER_BIN = 8;
 #include "clock.hpp"
 
@@ -331,13 +331,13 @@ template <class Learner> int train(int argc, char **argv) {
                     if (!r.done[at + i]) {
                         continue;
                     }
-                    if (fromStart[i] && age[i] >= 0) {
+                    if (fromStart[i]) {
                         reached.push_back(best[i]);
                         if (reached.size() > 500) {
                             reached.pop_front();
                         }
                         if (!staggered[i]) {
-                            climbs.push_back(won[i] ? age[i] : 0);
+                            climbs.push_back(won[i] ? age[i] + 1 : 0); // a win ends before its action is counted
                         }
                         if (climbs.size() > 2000) {
                             climbs.pop_front();
@@ -345,7 +345,7 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                     if (startBin[i] >= 0) {
                         rate[size_t(startBin[i])] +=
-                            0.01f * (float(best[i] > startAt[i] + GAIN) - rate[size_t(startBin[i])]);
+                            0.01f * (float(won[i] || best[i] > startAt[i] + GAIN) - rate[size_t(startBin[i])]);
                     }
                     begin_at(t, 0, restart), staggered[i] = 0;
                 }
