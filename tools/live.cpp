@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -197,7 +198,8 @@ int main(int argc, char **argv) {
     if ((moves == nullptr) || (pots == nullptr) || (bodies == nullptr) || (xs == nullptr) || (ns == nullptr)) {
         throw std::runtime_error("cannot write the climb");
     }
-    std::printf("game clock %.4f s, frame %ld\n", double(game.clock), std::lround(double(game.clock) * RATE));
+    const long start = std::lround(double(game.clock) * RATE);
+    std::printf("game clock %.4f s, frame %ld\n", double(game.clock), start);
     game.oracle(xs, ns);
     float top = 0.0f;
     for (int s = 0; s < LONGEST / HOLD; ++s) {
@@ -243,8 +245,20 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 10 * RATE; ++k) {
                 play(b2Vec2(0.0f, 0.0f));
             }
-            return static_cast<int>((std::fclose(moves) != 0) || (std::fclose(pots) != 0) ||
-                                    (std::fclose(bodies) != 0) || (std::fclose(xs) != 0) || (std::fclose(ns)) != 0);
+            if ((std::fclose(moves) != 0) || (std::fclose(pots) != 0) || (std::fclose(bodies) != 0) ||
+                (std::fclose(xs) != 0) || (std::fclose(ns) != 0)) {
+                throw std::runtime_error("cannot write the climb");
+            }
+            // the next run overwrites live_*, so every win is kept for REPLAY
+            char name[80];
+            std::snprintf(name, sizeof name, "run_logs/show/wins/%.2f_clock%ld", double(s + 1) * HOLD / RATE, start);
+            std::filesystem::create_directories("run_logs/show/wins");
+            for (const auto &[from, to] : {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"}}) {
+                std::filesystem::copy_file(std::string("run_logs/show/live_") + from, std::string(name) + to,
+                                           std::filesystem::copy_options::overwrite_existing);
+            }
+            std::printf("kept as %s.moves\n", name);
+            return 0;
         }
     }
     std::printf("no win in %d s; highest pot y %.2f; %.2f ms a decision\n", LONGEST / RATE, double(top),
