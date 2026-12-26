@@ -127,3 +127,6 @@ foreach(pattern RANGE 13)
     add_test(NAME frame_world_gate_${pattern} COMMAND frame_world_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin ${pattern})
     set_tests_properties(frame_world_gate_${pattern} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 endforeach()
+
+add_executable(clip_check tools/clip_check.cpp)
+target_link_libraries(clip_check PRIVATE goi_compact)
