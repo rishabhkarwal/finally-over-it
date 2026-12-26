@@ -210,7 +210,7 @@ template <class Learner> int train(int argc, char **argv) {
     std::vector<char> timed(size_t(n), 0);
     const auto weight = [&](int b) {
         const float p = rate[size_t(b)];
-        return archive.bin[size_t(b)].empty()
+        return archive.bin[size_t(b)].empty() && raced.bin[size_t(b)].empty()
                    ? 0.0f
                    : p * (1 - p) + 0.03f + 0.02f * std::clamp(behind[size_t(b)], 0.0f, 20.0f);
     };
@@ -232,7 +232,8 @@ template <class Learner> int train(int argc, char **argv) {
             float pick = (place - 0.25f) / 0.75f * total;
             for (int b = 0; b < BINS_KEPT; ++b) {
                 const auto &fast = raced.bin[size_t(b)];
-                const auto &have = !fast.empty() && ppo.rng() % 2 ? fast : archive.bin[size_t(b)];
+                const auto &own = archive.bin[size_t(b)];
+                const auto &have = own.empty() || (!fast.empty() && ppo.rng() % 2) ? fast : own;
                 if (weight(b) == 0) {
                     continue;
                 }
