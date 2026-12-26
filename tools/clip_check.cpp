@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
                     "most movement beyond speed %.4f m at step %d\n",
                     argv[file], won, w.overflow | fr.overflow, solids, double(deepest), deep_step, deep_step / 120.0,
                     sunk, buried, double(furthest), far_step);
-        clean &= won > 0 && (buried == 0);
+        clean &= won > 0 && buried == 0 && sunk == 0 && !(w.overflow | fr.overflow);
     }
     return clean ? 0 : 1;
 }
