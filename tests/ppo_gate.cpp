@@ -97,6 +97,34 @@ double train_point(goi::Ppo &ppo, int rounds) {
     return score / static_cast<double>(ENVS * STEPS);
 }
 
+// a net loaded into a bigger one must answer the same, whatever the added input holds, and still learn
+void grows(goi::Ppo &small, const std::string &path) {
+    small.save(path);
+    goi::Ppo big({.inputs = 3, .actions = 1, .hidden = 48, .minibatch = 2048}, 9);
+    big.load(path);
+    constexpr int N = 500;
+    std::normal_distribution<float> normal;
+    std::vector<float> raw(N * 2), wide(N * 3), x(N * 2), y(N * 3), a(N), b(N), logp(N), logq(N), v(N), u(N);
+    for (std::size_t i = 0; i < N; i++) {
+        wide[i * 3] = raw[i * 2] = normal(small.rng);
+        wide[i * 3 + 1] = raw[i * 2 + 1] = normal(small.rng);
+        wide[i * 3 + 2] = 5.0F * normal(small.rng);
+    }
+    small.normalise(raw.data(), N, x.data());
+    small.act(x.data(), N, a.data(), logp.data(), v.data(), true);
+    big.normalise(wide.data(), N, y.data());
+    big.act(y.data(), N, b.data(), logq.data(), u.data(), true);
+    float apart = 0;
+    for (std::size_t i = 0; i < N; i++) {
+        apart = std::max({apart, std::abs(a[i] - b[i]), std::abs(logp[i] - logq[i]), std::abs(v[i] - u[i])});
+    }
+    expect(apart < 1e-4F, "a grown net answers the same", apart);
+    std::vector<float> grad(big.params.size());
+    big.loss({N, y, b, logq, std::vector<float>(N, 1.0F), std::vector<float>(N, 1.0F)}, nullptr, grad.data());
+    expect(std::any_of(grad.begin() + 96, grad.begin() + 128, [](float g) { return g != 0.0F; }),
+           "and learns from its added input", 1);
+}
+
 void learns() {
     const goi::PpoConfig c{.inputs = 2, .actions = 1, .hidden = 32, .minibatch = 2048, .learning_rate = 1e-3F};
     goi::Ppo ppo(c, 7);
@@ -115,11 +143,12 @@ void learns() {
     expect(other.params == ppo.params, "a loaded run goes on exactly", 1);
     bool refused = false;
     try {
-        goi::Ppo({.inputs = 3, .actions = 1, .hidden = 32}, 1).load(path);
+        goi::Ppo({.inputs = 2, .actions = 1, .hidden = 16}, 1).load(path);
     } catch (const std::runtime_error &) {
         refused = true;
     }
-    expect(refused, "refuses another network's checkpoint", refused ? 1 : 0);
+    expect(refused, "refuses a wider network's checkpoint", refused ? 1 : 0);
+    grows(ppo, path);
     std::filesystem::remove(path);
 }
 

@@ -89,6 +89,22 @@ struct Mlp {
         add_layer_grad(x, w.d1.data(), n, in, hidden, grad);
     }
 
+    // writes a smaller net's numbers into this one's; the weights from added inputs and nodes to its nodes become 0
+    void graft(const Mlp &small, const float *from, float *to) const {
+        const auto layer = [&](int old_in, int old_out, int now_in, int now_out) {
+            for (int i = 0; i < now_in; i++) {
+                float *row = to + area(i, now_out);
+                i < old_in ? std::copy_n(from + area(i, old_out), old_out, row) : std::fill_n(row, old_out, 0.0F);
+            }
+            std::copy_n(from + area(old_in, old_out), old_out, to + area(now_in, now_out)); // the biases
+            from += area(old_in + 1, old_out);
+            to += area(now_in + 1, now_out);
+        };
+        layer(small.in, small.hidden, in, hidden);
+        layer(small.hidden, small.hidden, hidden, hidden);
+        layer(small.hidden, small.out, hidden, out);
+    }
+
   private:
     static std::size_t area(int a, int b) { return static_cast<std::size_t>(a) * b; }
     static void relu(std::vector<float> &h) {
@@ -157,7 +173,7 @@ class Ppo {
 
     Ppo(const PpoConfig &c, std::uint64_t seed)
         : config(c), policy{c.inputs, c.hidden, 2 * c.actions}, critic{c.inputs, c.hidden, 1}, rng(seed),
-          mean_(c.inputs, 0.0), square_(c.inputs, 1.0) {
+          seen_(c.inputs, 0.0), mean_(c.inputs, 0.0), square_(c.inputs, 1.0) {
         params.resize(policy.size() + critic.size());
         policy.init(params.data(), rng, 0.01F);
         critic.init(params.data() + policy.size(), rng, 1.0F);
@@ -181,9 +197,9 @@ class Ppo {
 
     // takes in n samples from each input's sum and sum of squares
     void absorb(std::span<const double> sum, std::span<const double> squares, int n) {
-        seen_ += n;
-        const double share = n / seen_;
         for (std::size_t k = 0; k < sum.size(); k++) {
+            seen_[k] += n;
+            const double share = n / seen_[k];
             mean_[k] += (sum[k] / n - mean_[k]) * share;
             square_[k] += (squares[k] / n - square_[k]) * share;
         }
@@ -390,13 +406,35 @@ class Ppo {
         }
         check(std::rename(part.c_str(), path.c_str()) == 0, path);
     }
+    // a net with fewer inputs or narrower layers also loads: what this one has more of starts with no effect
     void load(const std::string &path) {
         const File f = open(path, "rb");
-        const Header mine = header_;
-        each([&](void *p, std::size_t bytes) {
-            check(std::fread(p, 1, bytes, f.get()) == bytes, path);
-            check(header_ == mine, path + ": a checkpoint of another network");
-        });
+        const auto read = [&](void *p, std::size_t bytes) { check(std::fread(p, 1, bytes, f.get()) == bytes, path); };
+        Header h{};
+        read(&h, sizeof h);
+        check((h.version == 2 || h.version == 3) && h.actions == config.actions && h.inputs > 0 &&
+                  h.inputs <= config.inputs && h.hidden > 0 && h.hidden <= config.hidden,
+              path + ": a checkpoint of another network");
+        const auto inputs = static_cast<std::size_t>(h.inputs);
+        read(&step_, sizeof step_);
+        // version 2 kept one count for all inputs
+        read(seen_.data(), (h.version == 2 ? 1 : inputs) * sizeof(double));
+        if (h.version == 2) {
+            std::fill_n(seen_.begin(), inputs, seen_[0]);
+        }
+        read(mean_.data(), inputs * sizeof(double));
+        read(square_.data(), inputs * sizeof(double));
+        const Mlp small_policy{h.inputs, h.hidden, policy.out};
+        const Mlp small_critic{h.inputs, h.hidden, 1};
+        std::vector<float> small(small_policy.size() + small_critic.size());
+        for (auto *v : {&params, &moment_, &variance_}) {
+            read(small.data(), small.size() * sizeof(float));
+            if (v != &params) {
+                std::fill(v->begin(), v->end(), 0.0F);
+            }
+            policy.graft(small_policy, small.data(), v->data());
+            critic.graft(small_critic, small.data() + small_policy.size(), v->data() + policy.size());
+        }
         check(std::fgetc(f.get()) == EOF, path + ": longer than its network");
     }
 
@@ -413,14 +451,12 @@ class Ppo {
     using File = std::unique_ptr<std::FILE, Close>;
     struct Header {
         std::int32_t version, inputs, actions, hidden;
-        bool operator==(const Header &) const = default;
     };
 
-    std::vector<double> mean_, square_;
-    double seen_ = 0;
+    std::vector<double> seen_, mean_, square_; // samples behind each input's mean and mean square
     std::vector<float> moment_, variance_;
     std::int64_t step_ = 0;
-    Header header_{2, config.inputs, config.actions, config.hidden};
+    Header header_{3, config.inputs, config.actions, config.hidden};
     Mlp::Work policy_work_, critic_work_;
     Batch batch_;
     std::vector<float> demo_raw_, demo_action_;
@@ -436,13 +472,13 @@ class Ppo {
         check(f != nullptr, path + ": cannot open");
         return f;
     }
-    // every number a run needs to go on, in file order; the header comes first and is checked before the rest is read
+    // every number a run needs to go on, in file order
     template <class F> void each(const F &f) {
         f(&header_, sizeof header_);
         f(&step_, sizeof step_);
-        f(&seen_, sizeof seen_);
-        f(mean_.data(), mean_.size() * sizeof(double));
-        f(square_.data(), square_.size() * sizeof(double));
+        for (auto *v : {&seen_, &mean_, &square_}) {
+            f(v->data(), v->size() * sizeof(double));
+        }
         for (auto *v : {&params, &moment_, &variance_}) {
             f(v->data(), v->size() * sizeof(float));
         }
