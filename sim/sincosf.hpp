@@ -68,7 +68,7 @@ inline int32_t truncate_to_int(double v) {
 
 } // namespace sincosf_detail
 
-// bit-exact copy of the SSE4.1 variant of x86_64 libsystem_m __sincosf_stret, the one Rosetta selects for the game
+// same bits as x86_64 macOS's __sincosf_stret with SSE4.1, the variant the game gets under Rosetta
 [[nodiscard]] inline SinCos sincosf(float x) {
     using namespace sincosf_detail;
     const uint32_t abs_bits = std::bit_cast<uint32_t>(x) & 0x7fffffffU;
