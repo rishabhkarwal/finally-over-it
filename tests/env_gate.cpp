@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <string>
 #include <vector>
 
 #include "env.hpp"
@@ -55,6 +57,10 @@ int main(int argc, char **argv) {
     if (argc != 3) {
         std::fprintf(stderr, "usage: env_gate recs/frames/seg3 recs/curves.bin\n");
         return 2;
+    }
+    if (!std::filesystem::exists(std::string(argv[1]) + "/f0.bin")) {
+        std::fprintf(stderr, "env_gate: no recordings in %s\n", argv[1]);
+        return 77;
     }
     const std::vector<float> one = run(argv[1], argv[2], 1);
     const std::vector<float> many = run(argv[1], argv[2], 4);
