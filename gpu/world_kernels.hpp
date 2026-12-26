@@ -528,6 +528,17 @@ inline void make_pipeline(Pipeline &p, int n) {
     }
 }
 
+inline void free_pipeline(const Pipeline &p) {
+    // frame lies inside world
+    for (void *d : std::initializer_list<void *>{p.world, p.islands, p.place, p.count, p.any, p.pairs, p.struck, p.hit,
+                                                 p.tally, p.late}) {
+        CK(cudaFree(d));
+    }
+    for (auto *q : p.queue) {
+        CK(cudaFree(q));
+    }
+}
+
 // a chain stage takes the islands with from to to contacts
 struct Stage {
     int kind;

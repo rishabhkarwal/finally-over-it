@@ -137,6 +137,30 @@ struct Env {
         for (const auto &[name, s] : stages) {
             std::printf("stage %-22s %7.4f us\n", name.c_str(), s * 1e6 / (double(steps - warm) * 4 * n));
         }
+        // a program that replays every climb it finds makes one of these each time, 67 MB for 64 worlds
+        CK(cudaDeviceSynchronize());
+        const FrameLevel &fl = part[0].fl;
+        for (const void *d : std::initializer_list<const void *>{lv.shapes, lv.proxy, lv.collide, lv.nodes, fl.collider,
+                                                                 fl.info, fl.craneX, fl.hand.animation, fl.hand.breath,
+                                                                 route, at_, packed_, over_, views_, fresh_}) {
+            CK(cudaFree(const_cast<void *>(d)));
+        }
+        for (const Pipeline &p : part) {
+            free_pipeline(p);
+            CK(cudaFree(p.mouse));
+            CK(cudaStreamDestroy(p.line));
+            CK(cudaEventDestroy(p.ready));
+            for (const cudaStream_t s : p.lane) {
+                CK(cudaStreamDestroy(s));
+            }
+            for (const cudaEvent_t event : p.done) {
+                CK(cudaEventDestroy(event));
+            }
+        }
+        for (const Late &x : late) {
+            CK(cudaFree(x.packed));
+            CK(cudaFreeHost(x.here));
+        }
     }
     Env(const Env &) = delete;
     Env &operator=(const Env &) = delete;
