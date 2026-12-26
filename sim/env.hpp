@@ -38,7 +38,7 @@ inline void observe(const Game &g, float *out) {
     // PlayerControl's state carried between frames, which the next FixedUpdate reads
     const PlayerControl &c = g.pc;
     for (const float v : {static_cast<float>(c.tip_snapped), static_cast<float>(c.moves_to_skip), c.wait, c.hand_speed,
-                          c.last_drive, c.last_mouse.x, c.last_mouse.y, c.anchor.x, c.anchor.y}) {
+                          c.last_drive, c.mouse.x, c.mouse.y, c.anchor.x, c.anchor.y}) {
         *out++ = v;
     }
 }

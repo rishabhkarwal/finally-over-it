@@ -743,8 +743,8 @@ inline void observe(const FrameLevel &fl, const World &w, const Frame &f, Observ
         out.v[at++] = b.xf.p.x - p.x, out.v[at++] = b.xf.p.y - p.y, out.v[at++] = b.a, out.v[at++] = b.v.x,
         out.v[at++] = b.v.y, out.v[at++] = b.w;
     }
-    out.v[at++] = float32(f.pc.tip_snapped), out.v[at++] = float32(f.pc.moves_to_skip),
-    out.v[at++] = f.pc.wait, out.v[at++] = f.pc.hand_speed, out.v[at++] = f.pc.last_drive;
-    out.v[at++] = f.pc.last_mouse.x, out.v[at++] = f.pc.last_mouse.y;
+    out.v[at++] = float32(f.pc.tip_snapped), out.v[at++] = float32(f.pc.moves_to_skip), out.v[at++] = f.pc.wait,
+    out.v[at++] = f.pc.hand_speed, out.v[at++] = f.pc.last_drive;
+    out.v[at++] = f.pc.mouse.x, out.v[at++] = f.pc.mouse.y;
     out.v[at++] = f.pc.anchor.x, out.v[at++] = f.pc.anchor.y;
 }

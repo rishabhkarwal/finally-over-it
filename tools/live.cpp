@@ -123,7 +123,7 @@ void read_game(Game &game, const FrameLevel &fl, World &w, Frame &f) {
     float v[9];
     game.control(v);
     f.pc.tip_snapped = v[0] != 0.0f, f.pc.moves_to_skip = int(v[1]), f.pc.wait = v[2], f.pc.hand_speed = v[3];
-    f.pc.last_drive = v[4], f.pc.last_mouse = {v[5], v[6]}, f.pc.anchor = {v[7], v[8]};
+    f.pc.last_drive = v[4], f.pc.mouse = {v[5], v[6]}, f.pc.anchor = {v[7], v[8]};
 }
 
 int main(int argc, char **argv) {

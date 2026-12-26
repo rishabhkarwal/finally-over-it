@@ -36,7 +36,7 @@ namespace Goi
     //   'Q'                i32 n, then per CraneMove: i64 native Rigidbody2D pointer, f32 initialPos x y
     //   'K'                PotSounds then HammerCollisions contact state (WriteContactScripts), then i32 Terrain layer
     //   'A'                send what an agent needs beyond the state, from PlayerControl: 9 f32 mouseSnap, inputsToSkip,
-    //                      pauseInputTimer, mouseVelocityAverage, oldAngle, oldMouse xy, mw xy
+    //                      pauseInputTimer, mouseVelocityAverage, oldAngle, mouseInput xy, mw xy
     //   'N'                the hand animation that sets the Hub's z, as the last LateUpdate left it (WritePose)
     //   'O' f32 angle f32 extension f32 dt   set the Animator's two parameters, update it by dt, then as 'N'; no hand IK has run yet
     //   'B' i32 length + UTF-8 table   show the splits against this table (Hud)
@@ -476,15 +476,15 @@ namespace Goi
         void WriteControl()
         {
             var control = Traverse.Create(pc);
-            var oldMouse = control.Field<Vector2>("oldMouse").Value;
+            var mouse = control.Field<Vector2>("mouseInput").Value;
             var mw = control.Field<Vector2>("mw").Value;
             wr.Write(control.Field<bool>("mouseSnap").Value ? 1f : 0f);
             wr.Write((float)control.Field<int>("inputsToSkip").Value);
             wr.Write(control.Field<float>("pauseInputTimer").Value);
             wr.Write(control.Field<float>("mouseVelocityAverage").Value);
             wr.Write(control.Field<float>("oldAngle").Value);
-            wr.Write(oldMouse.x);
-            wr.Write(oldMouse.y);
+            wr.Write(mouse.x);
+            wr.Write(mouse.y);
             wr.Write(mw.x);
             wr.Write(mw.y);
             wr.Flush();
