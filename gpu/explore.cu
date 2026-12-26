@@ -115,6 +115,7 @@ int main(int argc, char **argv) {
             const View &v = env.views()[0];
             path.push_back(b2Vec2(v.v[0], v.v[1]));
             if (v.offRoute < 0.0f) {
+                best = s; // the file may go on after the win
                 break;
             }
             const uint64_t key = cell_of(v, SPEED);
