@@ -87,6 +87,13 @@ namespace Goi
         void Continue()
         {
             var loader = FindObjectOfType<Loader>();
+            var load = loader == null ? null : Traverse.Create(loader).Field<AsyncOperation>("async").Value;
+            if (load != null && load.progress < 0.9f)
+            {
+                // the menu accepts clicks at 81% loaded; slow frames let the load finish before CONTINUE_AT
+                System.Threading.Thread.Sleep(50);
+                return;
+            }
             if (Time.frameCount < CONTINUE_AT || loader == null || !Traverse.Create(loader).Field<bool>("safeToClick").Value ||
                 !Traverse.Create(loader).Field<bool>("loadFinished").Value)
             {
