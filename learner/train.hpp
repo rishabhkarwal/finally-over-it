@@ -16,7 +16,6 @@
 constexpr int HOLD = HOLD_FRAMES, STEPS = 32; // frames an action, actions a rollout
 constexpr int EPISODE = 12000 / HOLD,
               PRACTICE = 800 / HOLD; // actions before a cut-off from the level start and from the archive
-constexpr float DRILL_LOW = 245.0f, DRILL_HIGH = 283.0f; // Bucket Jump, where the net loses about 4 s to the record
 constexpr float
     MOUSE = 12.0f,
     ZONE_Y = 358.0f,
@@ -26,6 +25,7 @@ constexpr float LOST =
 constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, which costs what was still to come
 constexpr float GAIN = 12.0f; // progress that makes a practice start a success
 constexpr int BINS_KEPT = 256, PER_BIN = 8;
+#include "clock.hpp"
 
 struct Archive {
     std::vector<std::vector<Start>> bin{BINS_KEPT};
@@ -105,6 +105,38 @@ template <class Learner> struct Eyes {
     }
 };
 
+// play a climb's moves: the action at which it first reached each metre of the route, and its states as starts
+inline std::vector<float> follow(const Captures &c, const Start &first, const char *path, Archive &starts) {
+    Env env(c, 64);
+    std::vector<float> reached;
+    std::vector<std::pair<int, const Start *>> all;
+    for (int t = 0; t < env.n; ++t) {
+        all.push_back({t, &first});
+    }
+    env.restore(all), env.step(0);
+    std::FILE *f = std::fopen(path, "rb");
+    b2Vec2 frame[HOLD];
+    int s = 0;
+    bool won = false;
+    float best = 0.0f;
+    for (; f && !won && std::fread(frame, sizeof frame, 1, f) == 1; ++s) {
+        std::fill_n(env.mouse(), env.n, frame[0]), env.step(HOLD);
+        const View &v = env.views()[0];
+        won = v.offRoute < 0.0f, best = std::max(best, v.progress);
+        while (float(reached.size()) <= best) {
+            reached.push_back(float(s + 1));
+        }
+        auto &keep = starts.bin[size_t(std::clamp(int(v.progress / BIN), 0, BINS_KEPT - 1))];
+        if (!won && keep.size() < PER_BIN) {
+            env.save({{0, &keep.emplace_back()}});
+        }
+    }
+    if (!f || std::fclose(f) || !won) {
+        throw std::runtime_error(std::string(path) + " is missing or does not win");
+    }
+    return reached;
+}
+
 template <class Learner> int train(int argc, char **argv) {
     if (argc < 5) {
         return std::puts("usage: train <run dir> <minutes> <worlds> <frames.bin>..."), 2;
@@ -114,6 +146,12 @@ template <class Learner> int train(int argc, char **argv) {
     const int n = std::atoi(argv[3]);
     std::filesystem::create_directories(dir);
     Captures c(argv + 4);
+    if (std::getenv("CLIMB")) {
+        if (!std::getenv("CLOCK") || !std::getenv("BREATH_AT")) {
+            throw std::runtime_error("CLIMB needs the CLOCK and BREATH_AT it was made for");
+        }
+        start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
+    }
     Env env(c, n);
     Learner ppo({.inputs = VIEW,
                  .actions = 2,
@@ -152,14 +190,26 @@ template <class Learner> int train(int argc, char **argv) {
     std::deque<int> climbs;                    // actions each of the last full climbs took to finish, 0 if it did not
     std::vector<char> staggered(size_t(n), 1); // begun part-way through its clock, so its time means nothing
     float total = 0;
-    // DRILL=8 gives Bucket Jump 8 times the practice starts and makes each action there cost 4 times as much
-    const float drill = std::getenv("DRILL") ? float(std::atof(std::getenv("DRILL"))) : 1.0f;
-    const auto in_drill = [](const View &v) { return v.v[1] > DRILL_LOW && v.v[1] < DRILL_HIGH; };
+    // CLIMB=<moves> with CLOCK and BREATH_AT: races a known climb; ground pays the time that climb took to cover it,
+    // its states are starts too, and the sections where the net loses most time to it get the most practice
+    std::vector<float> pace; // actions the climb took to reach each metre of the route
+    Archive raced;
+    if (const char *path = std::getenv("CLIMB")) {
+        pace = follow(c, first, path, raced);
+        std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
+    }
+    const auto pace_at = [&](float s) {
+        const float at = std::clamp(s, 0.0f, float(pace.size() - 1));
+        const size_t k = std::min(size_t(at), pace.size() - 2);
+        return pace[k] + (pace[k + 1] - pace[k]) * (at - float(k));
+    };
+    std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
+    std::vector<char> timed(size_t(n), 0);
     const auto weight = [&](int b) {
         const float p = rate[size_t(b)];
         return archive.bin[size_t(b)].empty()
                    ? 0.0f
-                   : (p * (1 - p) + 0.03f) * (in_drill(archive.bin[size_t(b)][0].v) ? drill : 1.0f);
+                   : p * (1 - p) + 0.03f + 0.02f * std::clamp(behind[size_t(b)], 0.0f, 20.0f);
     };
     const auto weigh = [&] {
         total = 0;
@@ -179,8 +229,9 @@ template <class Learner> int train(int argc, char **argv) {
         if (total > 0 && place >= 0.25f) {
             float pick = (place - 0.25f) / 0.75f * total;
             for (int b = 0; b < BINS_KEPT; ++b) {
-                const auto &have = archive.bin[size_t(b)];
-                if (have.empty()) {
+                const auto &fast = raced.bin[size_t(b)];
+                const auto &have = !fast.empty() && ppo.rng() % 2 ? fast : archive.bin[size_t(b)];
+                if (weight(b) == 0) {
                     continue;
                 }
                 // what is left of the draw picks the start in its bin, so neighbours share that too
@@ -190,7 +241,7 @@ template <class Learner> int train(int argc, char **argv) {
                 }
             }
         }
-        startAt[i] = best[i] = from->v.progress, age[i] = old, fromStart[i] = from == &first;
+        startAt[i] = best[i] = from->v.progress, age[i] = old, fromStart[i] = from == &first, timed[i] = old != 0;
         restart.push_back({t, from});
     };
     // staggered ages, so the cut-offs do not all land in one rollout
@@ -240,14 +291,20 @@ template <class Learner> int train(int argc, char **argv) {
                     // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
                     const bool gone = !bad && !finished && !floating && v.offRoute > LOST;
                     const bool fell = !bad && !finished && !floating && v.progress < best[i] - FALL;
-                    r.reward[at + i] = bad ? 0.0f
-                                           : (gone ? 0.0f : std::max(0.0f, v.progress - best[i])) * 0.1f -
-                                                 (drill > 1 && in_drill(v) ? 0.008f : 0.002f) * float(HOLD) / 4 +
-                                                 (finished ? 5.0f : 0.0f);
+                    const float ground = gone ? 0.0f : std::max(0.0f, v.progress - best[i]);
+                    const float paid =
+                        pace.empty() ? ground * 0.1f - 0.002f * float(HOLD) / 4
+                                     : 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f) - 0.01f;
+                    r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
                     rewards += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
                     if (fresh) {
                         best[i] = v.progress;
+                    }
+                    if (!pace.empty() && startBin[i] >= 0 && !timed[i] && best[i] > startAt[i] + GAIN) {
+                        float &late = behind[size_t(startBin[i])];
+                        timed[i] = 1,
+                        late += 0.01f * (float(age[i] + 1) - pace_at(best[i]) + pace_at(startAt[i]) - late);
                     }
                     const bool over =
                         bad || finished || gone || fell || ++age[i] >= (fromStart[i] ? EPISODE : PRACTICE);
