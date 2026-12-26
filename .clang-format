@@ -5,3 +5,5 @@ InsertBraces: true
 AllowShortFunctionsOnASingleLine: Inline
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
+SortIncludes: Never
+ReflowComments: Never
