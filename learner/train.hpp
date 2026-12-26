@@ -219,8 +219,7 @@ template <class Learner> int train(int argc, char **argv) {
     };
     // a quarter of the worlds climb from the level start; the rest practise where success is neither sure nor hopeless
     // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
-    const bool mixed = std::getenv("MIXED");
-    const auto share = [&](int t) { return mixed ? int(long(t % env.each) * 7919 % env.each) : t % env.each; };
+    const auto share = [&](int t) { return t % env.each; };
     const auto begin_at = [&](int t, int old, std::vector<std::pair<int, const Start *>> &restart) {
         const size_t i = size_t(t);
         const float place = (float(share(t)) + std::uniform_real_distribution<float>()(ppo.rng)) / float(env.each);
