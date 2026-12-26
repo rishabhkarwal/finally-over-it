@@ -1,4 +1,5 @@
 // velocity phase for the game's two island shapes: constant indices keep joints, masses and velocities in registers
+// altered from Box2D 2.3.0, copyright (c) 2006-2011 Erin Catto; zlib licence in third_party/box2d/License.txt
 #pragma once
 #include "compact.hpp"
 

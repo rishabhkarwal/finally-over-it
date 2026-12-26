@@ -1,4 +1,5 @@
 // narrow phase of one contact or time of impact, on Box2D's own code over a shared table of raw shapes
+// altered from Box2D 2.3.0, copyright (c) 2006-2011 Erin Catto; zlib licence in third_party/box2d/License.txt
 #pragma once
 #include <Box2D/Collision/Shapes/b2ChainShape.h>
 #include <Box2D/Collision/Shapes/b2CircleShape.h>

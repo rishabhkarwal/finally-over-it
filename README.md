@@ -79,6 +79,6 @@ Needs your own copy of the game, BepInEx 5 and the .NET SDK. `tools/install-inst
 
 ## Licence
 
-[MIT](LICENSE) for this project's own code. Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt). The rewritten game scripts follow the originals and hold constants from them, and the rights in the originals belong to their owners. No game files are included.
+[MIT](LICENSE) for this project's own code. Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt), and the solver and collision code in `gpu/` and `metal/` is altered from it. The rewritten game scripts follow the originals and hold constants from them, and the rights in the originals belong to their owners. No game files are included.
 
 Unofficial, and not affiliated with or endorsed by Bennett Foddy.

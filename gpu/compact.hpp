@@ -1,5 +1,6 @@
 // one island's velocity phase in the fewest bytes: inputs and impulses only, the masses rebuilt each iteration
 // the rebuild repeats the stock InitVelocityConstraints expressions, so it gives the same bits as the stored masses
+// altered from Box2D 2.3.0, copyright (c) 2006-2011 Erin Catto; zlib licence in third_party/box2d/License.txt
 #pragma once
 #include "flat_record.hpp"
 

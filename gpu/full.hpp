@@ -1,5 +1,6 @@
 // all of b2Island::Solve for the game's island shapes, over plain words so one source serves the CPU and the GPU
 // every expression keeps the stock order, which keeps results bit for bit; warm starting is assumed on
+// altered from Box2D 2.3.0, copyright (c) 2006-2011 Erin Catto; zlib licence in third_party/box2d/License.txt
 #pragma once
 #include "fixed.hpp"
 #include <Box2D/Collision/b2Collision.h>

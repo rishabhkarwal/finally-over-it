@@ -1,5 +1,6 @@
 // b2World::Step on one compact world with no allocation, so the same source runs on the CPU and the GPU
 // bodies keep the game's body list order; terrain, shapes and constant body data live once in a shared Level
+// altered from Box2D 2.3.0, copyright (c) 2006-2011 Erin Catto; zlib licence in third_party/box2d/License.txt
 #pragma once
 #include "full.hpp"
 #ifndef LAP
