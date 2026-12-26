@@ -6,6 +6,7 @@
 #include "ppo_cuda.hpp"
 #include "train.hpp"
 #include "clock.hpp"
+#include "climb.hpp"
 #include <algorithm>
 #include <unordered_map>
 
@@ -105,11 +106,7 @@ int main(int argc, char **argv) {
                 if (out[size_t(t)]) {
                     continue;
                 }
-                const float *v = now[size_t(t)].v;
-                const auto part = [](float q, float size) { return uint64_t(int(std::floor(q / size)) & 1023); };
-                const uint64_t key = part(v[0], 1.0f) | part(v[1], 1.0f) << 10 | part(v[2 + 7 + 4], 4.0f) << 20 |
-                                     part(v[2 + 7 + 5], 4.0f) << 30 |
-                                     part(std::atan2(v[2 + 7 * 6 + 1], v[2 + 7 * 6]), 0.8f) << 40;
+                const uint64_t key = cell_of(now[size_t(t)], 4.0f);
                 const auto [it, fresh] = cell.try_emplace(key, t);
                 if (!fresh && score[size_t(t)] > score[size_t(it->second)]) {
                     it->second = t;
@@ -198,35 +195,7 @@ int main(int argc, char **argv) {
             t = parents[size_t(s / WINDOW) * many + size_t(t)];
         }
     }
-    // again from the start in a small batch, with nothing copied
-    Env check(c, 64);
-    all.resize(64), play_all(check, all);
-    std::FILE *file = std::fopen(argv[3], "wb"), *path = std::fopen(argv[4], "wb");
-    if (!file || !path) {
-        throw std::runtime_error("cannot write the climb");
-    }
-    int passed = 0;
-    for (int s = 0; s < actions; ++s) {
-        for (int t = 0; t < 64; ++t) {
-            check.mouse()[t] = moves[size_t(s)];
-        }
-        check.step(HOLD);
-        const View &v = check.views()[0];
-        if (!passed && v.v[1] > 467.0f) {
-            passed = s + 1;
-        }
-        for (int k = 0; k < HOLD; ++k) {
-            std::fwrite(&moves[size_t(s)], sizeof(b2Vec2), 1, file);
-        }
-        std::fwrite(v.v, sizeof(b2Vec2), 1, path);
-    }
-    if (std::fclose(file) || std::fclose(path)) {
-        throw std::runtime_error("cannot write the climb");
-    }
-    const View &end = check.views()[0], &found = now[size_t(winner)];
-    if (std::memcmp(&end, &found, sizeof end) != 0) {
-        return std::puts("the climb does not repeat"), 1;
-    }
+    const int passed = write_climb(c, moves, now[size_t(winner)], argv[3], argv[4]);
     std::printf("won after %.2f s, pot past y 467 after %.2f s; repeated bit for bit\n", actions * HOLD / 120.0,
                 passed * HOLD / 120.0);
 }
