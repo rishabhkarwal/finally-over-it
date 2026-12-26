@@ -5,6 +5,7 @@
 # with REPLAY=<climb.moves> and a net it plays that climb, its .pot beside it, and the net takes over only if the pot leaves it
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
+# LIVE and REPLAY race a see-through ghost: the fastest other win, or GHOST=<win.ghost>; GHOST= shows none
 # with FULLSCREEN=1 the game fills the main display
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
@@ -57,6 +58,8 @@ grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game ne
     osascript -e 'tell application "System Events" to set frontmost of (first process whose name contains "Getting") to true' >/dev/null
 [ -n "${SHOW:-}${LIVE:-}" ] && python3 tools/splits.py >/dev/null
 if [ -n "${LIVE:-}" ]; then
+    own=$(basename "${REPLAY:-none}" .moves)
+    export GHOST="${GHOST-$(find run_logs/show/wins -name '*.ghost' ! -name "$own.ghost" | sort -t/ -k4 -n | head -1)}"
     timeout 700 build/live "$1" recs/opening.bin 9101 recs/start.bin &
 elif [ -n "${SHOW:-}" ]; then
     timeout 400 python3 tools/show.py "$W/moves.bin" "$SHOW" 9101 &

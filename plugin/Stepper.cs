@@ -40,6 +40,7 @@ namespace Goi
     //   'N'                the hand animation that sets the Hub's z, as the last LateUpdate left it (WritePose)
     //   'O' f32 angle f32 extension f32 dt   set the Animator's two parameters, update it by dt, then as 'N'; no hand IK has run yet
     //   'B' i32 length + UTF-8 table   show the splits against this table (Hud)
+    //   'Z' two of i32 length + UTF-8 path   show the first recording, if named, and record this run to the second (Ghost)
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -246,13 +247,19 @@ namespace Goi
                     break;
                 case (byte)'B':
                     log.LogInfo("game time at the first move " + narrator.timePlayedThisGame.ToString("0.0000"));
-                    hud.Begin(Encoding.UTF8.GetString(rd.ReadBytes(rd.ReadInt32())));
+                    hud.Begin(ReadText());
+                    break;
+                case (byte)'Z':
+                    string show = ReadText();
+                    gameObject.AddComponent<Ghost>().Begin(pc.transform.root, show, ReadText());
                     break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
             }
         }
+
+        string ReadText() => Encoding.UTF8.GetString(rd.ReadBytes(rd.ReadInt32()));
 
         float probeField;
 

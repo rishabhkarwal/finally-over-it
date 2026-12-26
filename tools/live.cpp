@@ -70,10 +70,8 @@ class Game {
         return head[2];
     }
     float clock = 0.0f; // Time.time at the last Update
-    void begin(const std::string &table) {
-        const int n = int(table.size());
-        give("B", 1), give(reinterpret_cast<const char *>(&n), 4), give(table.data(), table.size());
-    }
+    void begin(const std::string &table) { give("B", 1), text(table); }
+    void ghost(const std::string &show, const std::string &record) { give("Z", 1), text(show), text(record); }
     // what the port of the hand animation is checked against: op X, then op N without the bones' names
     void oracle(std::FILE *x, std::FILE *n) {
         std::vector<char> all(body.size() * 104);
@@ -116,6 +114,10 @@ class Game {
     std::vector<Body> body; // the first seven are the Player chain, in the order of FrameLevel::chain
 
   private:
+    void text(const std::string &s) {
+        const int n = int(s.size());
+        give(reinterpret_cast<const char *>(&n), 4), give(s.data(), s.size());
+    }
     void state() {
         char head[12];
         take(head, sizeof head), std::memcpy(&clock, head + 4, 4), take(body.data(), body.size() * sizeof(Body));
@@ -207,6 +209,9 @@ int main(int argc, char **argv) {
         throw std::runtime_error("run_logs/splits.tsv is missing; run tools/splits.py");
     }
     game.begin({std::istreambuf_iterator<char>(splits), {}});
+    const char *ghost = std::getenv("GHOST");
+    game.ghost(ghost != nullptr && *ghost != '\0' ? std::filesystem::absolute(ghost).string() : "",
+               std::filesystem::absolute("run_logs/show/live_ghost.bin").string());
 
     World w = c.in[0];
     Frame f = c.frameIn[0];
@@ -231,6 +236,9 @@ int main(int argc, char **argv) {
         if (s == 0) {
             for (int k = 0; k < VIEW; ++k) {
                 gap = std::max(gap, std::fabs(y.v[k] - want.v[k]));
+                if (std::fabs(y.v[k] - want.v[k]) > 1e-3f) {
+                    std::printf("input %d is %.9g, not %.9g\n", k, double(y.v[k]), double(want.v[k]));
+                }
             }
             std::printf("seed %u; first view differs from the simulator's by at most %.2g over %d inputs\n", seed,
                         double(gap), VIEW),
@@ -276,7 +284,8 @@ int main(int argc, char **argv) {
             char name[80];
             std::snprintf(name, sizeof name, "run_logs/show/wins/%.2f_clock%ld", double(s + 1) * HOLD / RATE, start);
             std::filesystem::create_directories("run_logs/show/wins");
-            for (const auto &[from, to] : {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"}}) {
+            for (const auto &[from, to] :
+                 {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"}, std::pair{"ghost.bin", ".ghost"}}) {
                 std::filesystem::copy_file(std::string("run_logs/show/live_") + from, std::string(name) + to,
                                            std::filesystem::copy_options::overwrite_existing);
             }
