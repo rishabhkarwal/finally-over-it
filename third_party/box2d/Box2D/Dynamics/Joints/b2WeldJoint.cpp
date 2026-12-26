@@ -15,6 +15,7 @@
 * misrepresented as being the original software.
 * 3. This notice may not be removed or altered from any source distribution.
 */
+// goi: altered from Box2D 2.3.0; the velocity solve moved to b2FlatSolver.h
 
 #include <Box2D/Dynamics/Joints/b2WeldJoint.h>
 #include <Box2D/Dynamics/b2Body.h>

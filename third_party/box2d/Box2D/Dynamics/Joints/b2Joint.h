@@ -15,6 +15,7 @@
 * misrepresented as being the original software.
 * 3. This notice may not be removed or altered from any source distribution.
 */
+// goi: altered from Box2D 2.3.0; forward declarations for b2FlatSolver.h
 
 #ifndef B2_JOINT_H
 #define B2_JOINT_H
