@@ -104,7 +104,7 @@ void grows(goi::Ppo &small, const std::string &path) {
     big.load(path);
     constexpr int N = 500;
     std::normal_distribution<float> normal;
-    std::vector<float> raw(N * 2), wide(N * 3), x(N * 2), y(N * 3), a(N), b(N), logp(N), logq(N), v(N), u(N);
+    std::vector<float> raw(2UL * N), wide(3UL * N), x(2UL * N), y(3UL * N), a(N), b(N), logp(N), logq(N), v(N), u(N);
     for (std::size_t i = 0; i < N; i++) {
         wide[i * 3] = raw[i * 2] = normal(small.rng);
         wide[i * 3 + 1] = raw[i * 2 + 1] = normal(small.rng);

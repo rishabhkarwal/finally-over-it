@@ -97,7 +97,7 @@ class Game {
         for (Script &g : grip) {
             char head[45]; // two pointers, slide, two materials, a pointer, the number of colliders
             take(head, sizeof head), std::memcpy(&g.keys, head + 41, 4);
-            g.slide = head[16];
+            g.slide = head[16] != 0;
             if (g.keys < 0 || g.keys > KEYS) {
                 throw std::runtime_error("the game holds on to more colliders than the simulator can");
             }
