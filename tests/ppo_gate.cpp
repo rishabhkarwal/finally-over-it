@@ -100,6 +100,7 @@ double train_point(goi::Ppo &ppo, int rounds) {
 // a net loaded into a bigger one must answer the same, whatever the added input holds, and still learn
 void grows(goi::Ppo &small, const std::string &path) {
     small.save(path);
+    expect(goi::Ppo::width_of(path) == small.config.hidden, "a checkpoint tells its width", goi::Ppo::width_of(path));
     goi::Ppo big({.inputs = 3, .actions = 1, .hidden = 48, .minibatch = 2048}, 9);
     big.load(path);
     constexpr int N = 500;

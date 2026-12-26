@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
 
     Env env(c, n);
     std::mt19937 rng(std::random_device{}());
-    PpoCuda ppo({.inputs = VIEW, .actions = 2}, rng());
+    PpoCuda ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, rng());
     ppo.load(argv[1]);
     std::vector<float> raw(many * VIEW), x(raw.size()), a(many * 2), logp(many), value(many);
     std::vector<int> node(many), time(many), kind(many);

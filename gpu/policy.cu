@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
         start_at(c, std::atoi(now), float(std::atof(breath)));
     }
     Env env(c, n);
-    PpoCuda ppo({.inputs = VIEW, .actions = 2}, std::random_device{}());
+    PpoCuda ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, std::random_device{}());
     ppo.load(argv[1]);
     const Start first{c.in[0], c.frameIn[0], {}};
     std::vector<std::pair<int, const Start *>> all;

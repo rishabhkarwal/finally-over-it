@@ -406,6 +406,12 @@ class Ppo {
         }
         check(std::rename(part.c_str(), path.c_str()) == 0, path);
     }
+    static int width_of(const std::string &path) {
+        const File f = open(path, "rb");
+        Header h{};
+        check(std::fread(&h, sizeof h, 1, f.get()) == 1, path);
+        return h.hidden;
+    }
     // a net with fewer inputs or narrower layers also loads: what this one has more of starts with no effect
     void load(const std::string &path) {
         const File f = open(path, "rb");

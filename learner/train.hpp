@@ -178,15 +178,20 @@ template <class Learner> int train(int argc, char **argv) {
         start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
     }
     Env env(c, n);
+    Archive archive;
+    const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
+    const bool resumed = std::filesystem::exists(net);
+    const char *hidden = std::getenv("HIDDEN");
     Learner ppo({.inputs = VIEW,
                  .actions = 2,
+                 .hidden = hidden    ? std::atoi(hidden)
+                           : resumed ? goi::Ppo::width_of(net)
+                                     : goi::PpoConfig{}.hidden,
                  .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
                  .gamma = std::pow(0.995f, float(HOLD) / 4),
                  .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
                 std::random_device{}());
-    Archive archive;
-    const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
-    if (std::filesystem::exists(net)) {
+    if (resumed) {
         ppo.load(net), std::printf("resumed %s\n", net.c_str());
     }
     // an archive on its own gives a new net starts along the whole route

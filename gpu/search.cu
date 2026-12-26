@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
     Env env(c, n);
     std::mt19937 rng(std::random_device{}());
-    PpoCuda ppo({.inputs = VIEW, .actions = 2}, rng());
+    PpoCuda ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, rng());
     ppo.load(argv[1]);
     const Start first{c.in[0], c.frameIn[0], {}};
     std::vector<std::pair<int, const Start *>> all;

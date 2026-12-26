@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
         throw std::runtime_error("the first capture is not the level start");
     }
     Env env(c, n);
-    goi::Ppo ppo({.inputs = VIEW, .actions = 2}, 1);
+    goi::Ppo ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, 1);
     ppo.load(argv[1]);
     for (int t = 0; t < n; ++t) {
         env.worlds()[t] = c.in[0], env.frames()[t] = c.frameIn[0], env.hold()[t] = 0;

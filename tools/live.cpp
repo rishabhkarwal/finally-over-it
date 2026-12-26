@@ -159,7 +159,7 @@ int main(int argc, char **argv) {
     c.lv.nodes = c.nodes.data(), c.lv.nodeCount = int(c.nodes.size());
     const std::vector<RoutePoint> route = load_route();
     const unsigned seed = std::random_device{}();
-    goi::Ppo ppo({.inputs = VIEW, .actions = 2}, seed);
+    goi::Ppo ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, seed);
     ppo.load(argv[1]);
     std::vector<b2Vec2> opening(LOAD_IN);
     std::FILE *file = std::fopen(argv[2], "rb");
