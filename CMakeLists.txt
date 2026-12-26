@@ -39,7 +39,7 @@ set_target_properties(atan2f_ref PROPERTIES OSX_ARCHITECTURES x86_64)
 add_test(NAME atan2f_sampled COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh atan2f $<TARGET_FILE:atan2f_ref> $<TARGET_FILE:atan2f_port>)
 add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
 
-# Box2D 2.3.0 (b2_version in the game binary reads 2.3.0) forked with Unity's changes, each marked `// game:`
+# Box2D 2.3.0 forked with Unity's changes, each marked `// game:`
 file(GLOB_RECURSE BOX2D_SOURCES CONFIGURE_DEPENDS third_party/box2d/Box2D/*.cpp)
 add_library(box2d STATIC ${BOX2D_SOURCES})
 target_include_directories(box2d SYSTEM PUBLIC third_party/box2d)
@@ -113,3 +113,17 @@ target_link_libraries(goi_learner INTERFACE BLAS::BLAS)
 add_executable(ppo_gate tests/ppo_gate.cpp)
 target_link_libraries(ppo_gate PRIVATE goi_learner)
 add_test(NAME ppo_gate COMMAND ppo_gate)
+
+# the GPU source built for the CPU, frame by frame beside stock Box2D; the pragmas and empty arrays suit CUDA
+add_library(goi_compact INTERFACE)
+target_include_directories(goi_compact INTERFACE gpu)
+target_compile_options(goi_compact INTERFACE -fno-access-control -Wno-unknown-pragmas -Wno-zero-length-array)
+target_link_libraries(goi_compact INTERFACE goi_sim box2d)
+
+# patterns 0 to 2 play, 3 to 7 throw the player about, 8 to 13 start round the zero-gravity zone
+add_executable(frame_world_gate tests/frame_world_gate.cpp)
+target_link_libraries(frame_world_gate PRIVATE goi_compact)
+foreach(pattern RANGE 13)
+    add_test(NAME frame_world_gate_${pattern} COMMAND frame_world_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin ${pattern})
+    set_tests_properties(frame_world_gate_${pattern} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
+endforeach()
