@@ -80,11 +80,14 @@ namespace Goi
             }
         }
 
+        // the level loads 22 frames after Continue, so a fixed frame gives the crane the same clock on every launch
+        const int CONTINUE_AT = 1500;
+
         // presses Continue on the title menu once it accepts clicks; LoadNewestSave is patched, so this starts a new game
         void Continue()
         {
             var loader = FindObjectOfType<Loader>();
-            if (loader == null || !Traverse.Create(loader).Field<bool>("safeToClick").Value ||
+            if (Time.frameCount < CONTINUE_AT || loader == null || !Traverse.Create(loader).Field<bool>("safeToClick").Value ||
                 !Traverse.Create(loader).Field<bool>("loadFinished").Value)
             {
                 return;
