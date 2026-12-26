@@ -101,7 +101,7 @@ double train_point(goi::Ppo &ppo, int rounds) {
 void grows(goi::Ppo &small, const std::string &path) {
     small.save(path);
     expect(goi::Ppo::width_of(path) == small.config.hidden, "a checkpoint tells its width", goi::Ppo::width_of(path));
-    goi::Ppo big({.inputs = 3, .actions = 1, .hidden = 48, .minibatch = 2048}, 9);
+    goi::Ppo big({.inputs = 3, .actions = 1, .hidden = 48, .epochs = 1, .minibatch = 500}, 9);
     big.load(path);
     constexpr int N = 500;
     std::normal_distribution<float> normal;
@@ -124,6 +124,18 @@ void grows(goi::Ppo &small, const std::string &path) {
     big.loss({N, y, b, logq, std::vector<float>(N, 1.0F), std::vector<float>(N, 1.0F)}, nullptr, grad.data());
     expect(std::any_of(grad.begin() + 96, grad.begin() + 128, [](float g) { return g != 0.0F; }),
            "and learns from its added input", 1);
+    goi::Rollout r(1, N, big.config);
+    r.x = y, r.action = b, r.logp = logq, r.value = u;
+    std::fill(r.done.begin(), r.done.end(), 1);
+    for (float &reward : r.reward) {
+        reward = normal(small.rng);
+    }
+    big.update(r);
+    float moved = 0;
+    for (std::size_t i = 96; i < 128; i++) {
+        moved = std::max(moved, std::abs(big.params[i]));
+    }
+    expect(moved > 0 && moved < big.config.learning_rate, "without a jump in its first step", moved);
 }
 
 void learns() {

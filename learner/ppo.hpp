@@ -90,14 +90,20 @@ struct Mlp {
     }
 
     // writes a smaller net's numbers into this one's; the weights from added inputs and nodes to its nodes become 0
-    void graft(const Mlp &small, const float *from, float *to) const {
+    // Adam's variances take their layer's mean there instead: from 0, every added weight would jump 3 learning rates
+    void graft(const Mlp &small, const float *from, float *to, bool variances = false) const {
         const auto layer = [&](int old_in, int old_out, int now_in, int now_out) {
+            const std::size_t olds = area(old_in + 1, old_out);
+            const float fresh = variances ? std::accumulate(from, from + olds, 0.0F) / static_cast<float>(olds) : 0.0F;
+            if (variances) {
+                std::fill_n(to, area(now_in + 1, now_out), fresh);
+            }
             for (int i = 0; i < now_in; i++) {
                 float *row = to + area(i, now_out);
-                i < old_in ? std::copy_n(from + area(i, old_out), old_out, row) : std::fill_n(row, old_out, 0.0F);
+                i < old_in ? std::copy_n(from + area(i, old_out), old_out, row) : std::fill_n(row, old_out, fresh);
             }
             std::copy_n(from + area(old_in, old_out), old_out, to + area(now_in, now_out)); // the biases
-            from += area(old_in + 1, old_out);
+            from += olds;
             to += area(now_in + 1, now_out);
         };
         layer(small.in, small.hidden, in, hidden);
@@ -438,8 +444,8 @@ class Ppo {
             if (v != &params) {
                 std::fill(v->begin(), v->end(), 0.0F);
             }
-            policy.graft(small_policy, small.data(), v->data());
-            critic.graft(small_critic, small.data() + small_policy.size(), v->data() + policy.size());
+            policy.graft(small_policy, small.data(), v->data(), v == &variance_);
+            critic.graft(small_critic, small.data() + small_policy.size(), v->data() + policy.size(), v == &variance_);
         }
         check(std::fgetc(f.get()) == EOF, path + ": longer than its network");
     }
