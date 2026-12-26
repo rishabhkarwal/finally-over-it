@@ -2,12 +2,17 @@
 # play a mouse file in the real game and record every frame; usage: tools/play <actions.bin> <segment dir>
 # with SHOW=<pot.bin> it plays in a larger window at up to real speed, records nothing and compares the pot; no segment dir
 # with LIVE=1 the first argument is a net, which plays the game itself through build/live; no segment dir
+# with REPLAY=<climb.moves> and a net it plays that climb, its .pot beside it, and the net takes over only if the pot leaves it
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
 I=$HOME/goi_instances/instance_2 W=$(mktemp -d) D=net.Foddy.GettingOverIt
 cd "$(dirname "$0")/.."
+if [ -n "${REPLAY:-}" ]; then
+    [ -f "$REPLAY" ] && [ -f "${REPLAY%.moves}.pot" ] || { echo "REPLAY needs $REPLAY and ${REPLAY%.moves}.pot"; exit 1; }
+    export REPLAY LIVE=1 PLAN=tools/play_replay.sh
+fi
 [ -f "${1:-}" ] || { echo "no file ${1:-}: give a mouse file, or a net with LIVE=1"; exit 1; }
 [ -n "${SHOW:-}${LIVE:-}${2:-}" ] || { echo "give a segment dir to record into"; exit 1; }
 pgrep -f GettingOverIt.app >/dev/null && { echo "a game is already running"; exit 1; }
