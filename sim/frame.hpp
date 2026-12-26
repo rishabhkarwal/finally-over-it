@@ -315,7 +315,7 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
         const F4 tip = world_position(g.h, 6);
         for (; s.hammer_returns > 0; --s.hammer_returns) {
             if (!(static_cast<double>(tip.y) - 0.4F < world_position(g.h, 1).y)) {
-                g.pc.mouse_snap = true;
+                g.pc.tip_snapped = true;
                 g.snap_target = {tip.x, tip.y};
                 ++g.hammer_snaps;
             }

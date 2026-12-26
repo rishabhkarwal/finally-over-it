@@ -45,7 +45,7 @@ FIX = [
     (r"j\.impulse\.SetZero\(\)", "j.impulse = b2Vec3(0.0f, 0.0f, 0.0f)"),
     (r"w\.fat\[k\]\.Contains\(box\)", "b2AABB(w.fat[k]).Contains(box)"),
     (r"const float \*(k = a\.key|s = breath\.v)", r"const device float *\1"),
-    (r"const goi::Vec2 \*stored", "const device goi::Vec2 *stored"),
+    (r"const (goi::)?Vec2 \*caught", r"const device \1Vec2 *caught"),
     (r"const float32 \*m = slide", "const constant float32 *m = slide"),
     (r"CJoint j\[S::J\];", "CJoint j[S::J ? S::J : 1];"),
     (r"inline b2(Circle|Polygon)Shape::b2\w+\(\)\s*\{[^}]*\}", ""),

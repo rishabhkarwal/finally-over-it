@@ -23,18 +23,18 @@ inline Vec2 read_vec2(DumpReader &r) {
 // PlayerControl's fields as a FrameLog record stores them before FixedUpdate, after its loadFinished flag
 inline PlayerControl read_player_control(DumpReader &r) {
     PlayerControl pc{};
-    pc.mouse_snap = r.get<bool>();
+    pc.tip_snapped = r.get<bool>();
     pc.trackpad = r.get<bool>();
-    pc.inputs_to_skip = r.get<int32_t>();
+    pc.moves_to_skip = r.get<int32_t>();
     pc.mouse_sensitivity = r.get<float>();
-    pc.pause_input_timer = r.get<float>();
-    pc.mouse_velocity_average = r.get<float>();
-    pc.old_angle = r.get<float>();
+    pc.wait = r.get<float>();
+    pc.hand_speed = r.get<float>();
+    pc.last_drive = r.get<float>();
     pc.deadzone = r.get<float>();
-    pc.angle_epsilon = r.get<float>();
-    pc.mouse_input = read_vec2(r);
-    pc.old_mouse = read_vec2(r);
-    pc.mw = read_vec2(r);
+    pc.small_drive = r.get<float>();
+    pc.mouse = read_vec2(r);
+    pc.last_mouse = read_vec2(r);
+    pc.anchor = read_vec2(r);
     return pc;
 }
 

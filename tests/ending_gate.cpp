@@ -41,8 +41,8 @@ std::unique_ptr<Game> placed(char **argv, b2Vec2 at, b2Vec2 v, float gravity) {
         b->SetLinearVelocity(v);
         b->SetAngularVelocity(0.0F);
     }
-    g->pc.mw.x += d.x;
-    g->pc.mw.y += d.y;
+    g->pc.anchor.x += d.x;
+    g->pc.anchor.y += d.y;
     g->w.world->SetGravity({0.0F, gravity});
     return g;
 }

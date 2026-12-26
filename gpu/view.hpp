@@ -105,9 +105,10 @@ inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int point
         out.v[at++] = b.xf.p.x - p.x, out.v[at++] = b.xf.p.y - p.y, out.v[at++] = b.xf.q.c, out.v[at++] = b.xf.q.s,
         out.v[at++] = b.v.x, out.v[at++] = b.v.y, out.v[at++] = b.w;
     }
-    out.v[at++] = float32(f.pc.mouse_snap), out.v[at++] = float32(f.pc.inputs_to_skip),
-    out.v[at++] = f.pc.pause_input_timer, out.v[at++] = f.pc.mouse_velocity_average, out.v[at++] = f.pc.old_angle;
-    out.v[at++] = f.pc.old_mouse.x, out.v[at++] = f.pc.old_mouse.y, out.v[at++] = f.pc.mw.x, out.v[at++] = f.pc.mw.y;
+    out.v[at++] = float32(f.pc.tip_snapped), out.v[at++] = float32(f.pc.moves_to_skip),
+    out.v[at++] = f.pc.wait, out.v[at++] = f.pc.hand_speed, out.v[at++] = f.pc.last_drive;
+    out.v[at++] = f.pc.last_mouse.x, out.v[at++] = f.pc.last_mouse.y;
+    out.v[at++] = f.pc.anchor.x, out.v[at++] = f.pc.anchor.y;
     for (int k = 0; k < RAYS; ++k) {
         out.v[at++] = 1.0f;
     }

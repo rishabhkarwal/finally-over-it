@@ -1,9 +1,9 @@
 // one whole game frame on the compact world: the scripts, the step, the contact callbacks and the write-back
 // a port of sim/frame.hpp, contacts.hpp and rigidbody.hpp with no allocation, so one source runs on the CPU and the GPU
 #pragma once
+#include "grip.hpp"
 #include "hub_pose.hpp"
 #include "world.hpp"
-#include "player_control.hpp"
 #include "transform.hpp"
 #include "wells.hpp"
 
@@ -361,41 +361,30 @@ inline bool message(const FrameLevel &fl, const World &w, Frame &f, int which, c
         if (!terrain || at < 0) {
             return false;
         }
-        const float threshold = pot ? 0.07f : 0.03f;
-        const goi::Vec2 *stored = s.point + first_point(s, at);
-        bool flag = true;
+        const GripRule rule = pot ? POT_GRIP : HAMMER_GRIP;
+        const goi::Vec2 *caught = s.point + first_point(s, at);
+        Grip grip{};
         [[maybe_unused]] bool junk = false;
-        float num2 = 0.0f;
         for (int r = 0; r < f.records; ++r) {
             const Record &c = f.record[r];
             junk |= c.entry == entry && c.junk;
             for (int i = 0; c.entry == entry && i < c.points; ++i) {
-                for (int q = 0; q < s.count[at]; ++q) {
-                    float magnitude = mono::magnitude(mono::sub(stored[q], {c.point[i].x, c.point[i].y}));
-                    double ratio = (1.0 + double(b2Abs(c.tangent[i]))) / (1.0 + double(b2Abs(c.normal[i])));
-                    num2 = mono::max(mono::r4(ratio), num2);
-                    if (magnitude < threshold) {
-                        flag = false;
-                        break;
-                    }
-                }
+                add_contact(grip, rule, caught, s.count[at], {c.point[i].x, c.point[i].y}, c.normal[i], c.tangent[i]);
             }
         }
         const WBody &rb = w.b[fl.script[which].rb];
         const float speed = mono::magnitude({rb.v.x, rb.v.y});
-        if (pot ? num2 > 6.0f && speed > 2.0f : speed > 0.3f && num2 > 5.0f) {
-            flag = true;
-        }
+        const bool slide = slides(grip, rule, speed);
 #ifdef SURE
         // the junk may make the script slide or not, so the game is no longer known from here on
-        if (junk && !flag && speed > (pot ? 2.0f : 0.3f)) {
+        if (junk && !slide && speed > rule.slip_speed) {
             f.overflow |= 64;
         }
 #endif
-        if (flag && !(fl.info[other].bits & COL_HAS_RB)) {
+        if (slide && !(fl.info[other].bits & COL_HAS_RB)) {
             drop_key(s, at), add_key(f, s, other, entry);
         }
-        s.slide = flag;
+        s.slide = slide;
         return false;
     }
     if (terrain && at >= 0) {
@@ -708,7 +697,7 @@ WORLD_INLINE void frame_end(const Level &lv, const FrameLevel &fl, World &w, Fra
     }
     const F4 tip = world_position(f.h, 6);
     if (returns && !(double(tip.y) - 0.4F < world_position(f.h, 1).y)) {
-        f.pc.mouse_snap = true;
+        f.pc.tip_snapped = true;
     }
     set_position(f.h, 0, {cursorBefore.x, cursorBefore.y, tip.z - 1.0F, 0.0F});
     const auto sync = [&](int at, float32 x, float32 y) {
@@ -754,7 +743,8 @@ inline void observe(const FrameLevel &fl, const World &w, const Frame &f, Observ
         out.v[at++] = b.xf.p.x - p.x, out.v[at++] = b.xf.p.y - p.y, out.v[at++] = b.a, out.v[at++] = b.v.x,
         out.v[at++] = b.v.y, out.v[at++] = b.w;
     }
-    out.v[at++] = float32(f.pc.mouse_snap), out.v[at++] = float32(f.pc.inputs_to_skip),
-    out.v[at++] = f.pc.pause_input_timer, out.v[at++] = f.pc.mouse_velocity_average, out.v[at++] = f.pc.old_angle;
-    out.v[at++] = f.pc.old_mouse.x, out.v[at++] = f.pc.old_mouse.y, out.v[at++] = f.pc.mw.x, out.v[at++] = f.pc.mw.y;
+    out.v[at++] = float32(f.pc.tip_snapped), out.v[at++] = float32(f.pc.moves_to_skip),
+    out.v[at++] = f.pc.wait, out.v[at++] = f.pc.hand_speed, out.v[at++] = f.pc.last_drive;
+    out.v[at++] = f.pc.last_mouse.x, out.v[at++] = f.pc.last_mouse.y;
+    out.v[at++] = f.pc.anchor.x, out.v[at++] = f.pc.anchor.y;
 }

@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "player_control.hpp"
+#include "grip.hpp"
 
 namespace goi {
 
@@ -396,28 +396,16 @@ struct ContactScript {
             if (!on_terrain || stored == points.end()) {
                 return;
             }
-            const float threshold = kind == 'P' ? 0.07F : 0.03F;
-            bool flag = true;
-            float num2 = 0.0F;
+            const GripRule &rule = kind == 'P' ? POT_GRIP : HAMMER_GRIP;
+            Grip grip{};
             for (const ContactPoint &p : c.contacts) {
-                for (const Vec2 &q : stored->second) {
-                    const float magnitude = mono::magnitude(mono::sub(q, p.point));
-                    const double ratio = (1.0 + std::abs(p.tangent_impulse)) / (1.0 + std::abs(p.normal_impulse));
-                    num2 = mono::max(mono::r4(ratio), num2);
-                    if (magnitude < threshold) {
-                        flag = false;
-                        break;
-                    }
-                }
+                add_contact(grip, rule, stored->second.data(), static_cast<int>(stored->second.size()), p.point,
+                            p.normal_impulse, p.tangent_impulse);
             }
-            const float speed = mono::magnitude({rb->GetLinearVelocity().x, rb->GetLinearVelocity().y});
-            if (kind == 'P' ? num2 > 6.0F && speed > 2.0F : speed > 0.3F && num2 > 5.0F) {
-                flag = true;
-            }
-            if (flag && c.collider->rb == 0) {
+            slide = slides(grip, rule, mono::magnitude({rb->GetLinearVelocity().x, rb->GetLinearVelocity().y}));
+            if (slide && c.collider->rb == 0) {
                 stored->second = positions(c);
             }
-            slide = flag;
         } else {
             if (on_terrain && stored != points.end()) {
                 points.erase(stored);

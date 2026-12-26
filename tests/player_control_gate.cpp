@@ -54,18 +54,18 @@ int main(int argc, char **argv) {
     for (; !r.done(); ++c.step) {
         const bool load_finished = r.get<bool>();
         goi::PlayerControl pc{};
-        pc.mouse_snap = r.get<bool>();
+        pc.tip_snapped = r.get<bool>();
         pc.trackpad = r.get<bool>();
-        pc.inputs_to_skip = r.get<int32_t>();
+        pc.moves_to_skip = r.get<int32_t>();
         pc.mouse_sensitivity = r.get<float>();
-        pc.pause_input_timer = r.get<float>();
-        pc.mouse_velocity_average = r.get<float>();
-        pc.old_angle = r.get<float>();
+        pc.wait = r.get<float>();
+        pc.hand_speed = r.get<float>();
+        pc.last_drive = r.get<float>();
         pc.deadzone = r.get<float>();
-        pc.angle_epsilon = r.get<float>();
-        pc.mouse_input = vec2(r);
-        pc.old_mouse = vec2(r);
-        pc.mw = vec2(r);
+        pc.small_drive = r.get<float>();
+        pc.mouse = vec2(r);
+        pc.last_mouse = vec2(r);
+        pc.anchor = vec2(r);
         pc.mouse_curve = mouse;
         pc.trackpad_curve = trackpad;
         goi::PlayerView w{};
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
             continue;
         }
         const goi::PlayerCommand got = goi::fixed_update(pc, w, mouse_x, mouse_y);
-        if (got.moved != want.moved || pc.mouse_snap != snap || pc.inputs_to_skip != skip) {
+        if (got.moved != want.moved || pc.tip_snapped != snap || pc.moves_to_skip != skip) {
             if (c.bad++ < 20) {
                 std::printf("step %d: moved/snap/skip differ\n", c.step);
             }
@@ -119,12 +119,12 @@ int main(int argc, char **argv) {
         c.same("velocity", want.velocity, got.velocity);
         c.same("hinge_speed", want.hinge_speed, got.hinge_speed);
         c.same("slider_speed", want.slider_speed, got.slider_speed);
-        c.same("pause_input_timer", timer, pc.pause_input_timer);
-        c.same("mouse_velocity_average", average, pc.mouse_velocity_average);
-        c.same("old_angle", angle, pc.old_angle);
-        c.same("mouse_input", input, pc.mouse_input);
-        c.same("old_mouse", old, pc.old_mouse);
-        c.same("mw", mw, pc.mw);
+        c.same("wait", timer, pc.wait);
+        c.same("hand_speed", average, pc.hand_speed);
+        c.same("last_drive", angle, pc.last_drive);
+        c.same("mouse", input, pc.mouse);
+        c.same("last_mouse", old, pc.last_mouse);
+        c.same("mw", mw, pc.anchor);
     }
     std::printf("%d steps, %d before loadFinished, %d values differ\n", c.step, skipped, c.bad);
     return c.bad == 0 ? 0 : 1;

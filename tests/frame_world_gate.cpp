@@ -21,7 +21,7 @@ static void enter_zone(goi::Game &g) {
     for (b2Body *b : g.body) {
         goi::sync_position(b, b->GetPosition() + d), b->SetLinearVelocity(v), b->SetAngularVelocity(2.0f * unit());
     }
-    g.pc.mw.x += d.x, g.pc.mw.y += d.y;
+    g.pc.anchor.x += d.x, g.pc.anchor.y += d.y;
     g.ending.won = false, g.w.world->SetGravity(b2Vec2(0.0f, s[1] < 358 ? -30.0f : 0.0f));
 }
 #ifdef __aarch64__

@@ -70,14 +70,14 @@ LoggedUpdate read_log_record(DumpReader &r) {
         u.calls.push_back({tag, a, r.get<float>()});
     }
     u.out = u.in;
-    u.out.mouse_snap = r.get<bool>();
-    u.out.inputs_to_skip = r.get<int32_t>();
-    u.out.pause_input_timer = r.get<float>();
-    u.out.mouse_velocity_average = r.get<float>();
-    u.out.old_angle = r.get<float>();
-    u.out.mouse_input = goi::read_vec2(r);
-    u.out.old_mouse = goi::read_vec2(r);
-    u.out.mw = goi::read_vec2(r);
+    u.out.tip_snapped = r.get<bool>();
+    u.out.moves_to_skip = r.get<int32_t>();
+    u.out.wait = r.get<float>();
+    u.out.hand_speed = r.get<float>();
+    u.out.last_drive = r.get<float>();
+    u.out.mouse = goi::read_vec2(r);
+    u.out.last_mouse = goi::read_vec2(r);
+    u.out.anchor = goi::read_vec2(r);
     return u;
 }
 
@@ -125,12 +125,11 @@ std::string compare_update(const LoggedUpdate &want, const std::vector<Command> 
         }
     }
     const goi::PlayerControl &o = want.out;
-    const bool ok = o.mouse_snap == pc.mouse_snap && o.inputs_to_skip == pc.inputs_to_skip &&
-                    same(o.pause_input_timer, pc.pause_input_timer) &&
-                    same(o.mouse_velocity_average, pc.mouse_velocity_average) && same(o.old_angle, pc.old_angle) &&
-                    same(o.mouse_input.x, pc.mouse_input.x) && same(o.mouse_input.y, pc.mouse_input.y) &&
-                    same(o.old_mouse.x, pc.old_mouse.x) && same(o.old_mouse.y, pc.old_mouse.y) &&
-                    same(o.mw.x, pc.mw.x) && same(o.mw.y, pc.mw.y);
+    const bool ok = o.tip_snapped == pc.tip_snapped && o.moves_to_skip == pc.moves_to_skip && same(o.wait, pc.wait) &&
+                    same(o.hand_speed, pc.hand_speed) && same(o.last_drive, pc.last_drive) &&
+                    same(o.mouse.x, pc.mouse.x) && same(o.mouse.y, pc.mouse.y) &&
+                    same(o.last_mouse.x, pc.last_mouse.x) && same(o.last_mouse.y, pc.last_mouse.y) &&
+                    same(o.anchor.x, pc.anchor.x) && same(o.anchor.y, pc.anchor.y);
     return ok ? std::string() : "PlayerControl state after FixedUpdate differs";
 }
 

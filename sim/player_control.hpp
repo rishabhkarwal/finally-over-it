@@ -130,23 +130,23 @@ inline float fourth(float f) {
 } // namespace mono
 
 struct PlayerControl {
-    bool mouse_snap;
+    bool tip_snapped; // the cursor was just put on the tip, so the mouse is ignored for one step
     bool trackpad;
-    int32_t inputs_to_skip;
+    int32_t moves_to_skip;
     float mouse_sensitivity;
-    float pause_input_timer;
-    float mouse_velocity_average;
-    float old_angle;
+    float wait; // time left before the player may move, below 0 for no end
+    float hand_speed;
+    float last_drive;
     float deadzone;
-    float angle_epsilon;
-    Vec2 mouse_input;
-    Vec2 old_mouse;
-    Vec2 mw;
+    float small_drive;
+    Vec2 mouse;
+    Vec2 last_mouse;
+    Vec2 anchor; // where the hammer is pulled to: the cursor, or the tip while held still
     Curve mouse_curve;
     Curve trackpad_curve;
 };
 
-// what FixedUpdate reads from the world: Transform and Rigidbody2D positions and the joints' state
+// what the control reads from the world: positions and the joints' state
 struct PlayerView {
     float fixed_delta_time;
     Vec3 tip;
@@ -169,76 +169,115 @@ struct PlayerCommand {
     float slider_speed;
 };
 
-// the sticks read 0 in our action space, so their branch never replaces mouseInput and is left out
-inline PlayerCommand fixed_update(PlayerControl &pc, const PlayerView &w, float mouse_x, float mouse_y) {
+// the mouse through its response curve, then averaged with the last step's to smooth it
+inline void read_mouse(PlayerControl &pc, float x, float y) {
     using namespace mono;
-    PlayerCommand cmd{};
-    float num = 0.0f;
-    float num2 = 0.0f;
-    if (pc.mouse_snap) {
-        pc.mouse_snap = false;
-    } else {
-        pc.old_mouse = pc.mouse_input;
-        pc.mouse_input = mul(Vec2{mouse_x, mouse_y}, pc.mouse_sensitivity);
-        Curve &curve = pc.trackpad ? pc.trackpad_curve : pc.mouse_curve;
-        pc.mouse_input = mul(pc.mouse_input, evaluate(curve, magnitude(pc.mouse_input)));
-        pc.mouse_input = lerp(pc.old_mouse, pc.mouse_input, 0.5f);
-        const auto snap_to_tip = [&] {
-            cmd.snapped = true;
-            cmd.snap_target = xy(w.tip);
-            pc.mouse_velocity_average = 0.0f;
-            pc.mw = xy(w.tip);
-        };
-        if (pc.pause_input_timer > 0.0f) {
-            pc.pause_input_timer = r4(double(pc.pause_input_timer) - double(w.fixed_delta_time) * 2.0f);
-            if (pc.pause_input_timer < 0.0f) {
-                pc.pause_input_timer = 0.0f;
-            }
-            const float num3 = clamp01(r4(2.0f * (1.0f - double(pc.pause_input_timer)) - 1.0f));
-            pc.old_mouse = mul(pc.old_mouse, num3);
-            pc.mouse_input = mul(pc.mouse_input, num3);
-            snap_to_tip();
-        } else if (pc.pause_input_timer < 0.0f) {
-            pc.mouse_input = mul(pc.mouse_input, 0.0f);
-            snap_to_tip();
-        } else if (pc.inputs_to_skip > 0 && sqr_magnitude(pc.mouse_input) > 0.0f) {
-            pc.mouse_input = mul(pc.mouse_input, 0.0f);
-            pc.old_mouse = Vec2{0.0f, 0.0f};
-            snap_to_tip();
-            pc.inputs_to_skip--;
-        } else {
-            pc.mw = w.cursor;
-        }
-        pc.mouse_velocity_average = r4(
-            double(lerp(pc.mouse_velocity_average, max(r4(0.1f * double(magnitude(pc.mouse_input))), 0.001f), 0.05f)) +
-            0.005f);
-        Vec2 v4 = add(w.cursor, mul(pc.mouse_input, pc.mouse_velocity_average));
-        if (magnitude(sub(xy(w.body), v4)) > 3.5f) {
-            v4 = add(xy(w.body), mul(normalized(sub(v4, xy(w.body))), 3.5f));
-        }
-        const Vec2 v5 = sub(xy(w.tip), pc.mw);
-        const Vec2 lhs = normalized_xy(
-            Vec3{r4(double(w.tip.x) - w.hinge.x), r4(double(w.tip.y) - w.hinge.y), r4(double(w.tip.z) - w.hinge.z)});
-        const Vec2 n5 = normalized(v5);
-        num2 = r4(double(lhs.x) * n5.x + double(lhs.y) * n5.y);
-        num = r4(double(magnitude(v5)) * num2);
-        const float pull = clamp(r4(0.2f - double(min(pc.mouse_velocity_average, 0.2f))), 0.0f, 0.2f);
-        v4 = add(v4, mul(mul(mul(v5, 0.05f), 10.0f), pull));
-        cmd.moved = true;
-        cmd.move_target = v4;
-        cmd.velocity = sub(v4, w.cursor);
+    const Vec2 scaled = mul(Vec2{x, y}, pc.mouse_sensitivity);
+    Curve &response = pc.trackpad ? pc.trackpad_curve : pc.mouse_curve;
+    const Vec2 shaped = mul(scaled, evaluate(response, magnitude(scaled)));
+    pc.last_mouse = pc.mouse;
+    pc.mouse = lerp(pc.last_mouse, shaped, 0.5f);
+}
+
+// true while the hammer must stay put: a wait that fades the mouse in as it ends, then the first moves after it
+inline bool hold_still(PlayerControl &pc, float dt) {
+    using namespace mono;
+    if (pc.wait > 0.0f) {
+        pc.wait = max(r4(double(pc.wait) - double(dt) * 2.0f), 0.0f);
+        const float fade = clamp01(r4(2.0f * (1.0f - double(pc.wait)) - 1.0f));
+        pc.last_mouse = mul(pc.last_mouse, fade);
+        pc.mouse = mul(pc.mouse, fade);
+        return true;
     }
-    const Vec2 v7 = sub(xy(w.hinge), pc.mw);
-    const float current = r4(57.29578f * double(atan2(v7.y, v7.x)) - 180.0f - w.reference_angle);
-    float num4 = r4(-double(delta_angle(current, w.joint_angle)));
-    num4 = r4(double(sign(num4)) * max(std::fabs(r4(double(num4) / 2.0f)), std::fabs(r4(double(num4) * num4))));
-    num4 = r4(double(num4) * clamp01(r4(double(std::fabs(num4)) / pc.angle_epsilon)));
-    const float reach = square(clamp01(r4(double(magnitude(v7)) / pc.deadzone)));
-    cmd.hinge_speed = clamp(r4((double(num4) * 3.0f + (double(num4) - pc.old_angle) * 0.0f) * reach), -800.0f, 800.0f);
-    const float num5 = r4(16.0f - double(max(r4(double(w.slider_reaction_torque) * 0.001f), 5.0f)));
-    const float num6 = fourth(num2);
-    cmd.slider_speed = clamp(r4(-double(num) * std::fabs(num) * num5 * num6), -50.0f, 50.0f);
-    pc.old_angle = num4;
+    const bool endless = pc.wait < 0.0f;
+    if (!endless && !(pc.moves_to_skip > 0 && sqr_magnitude(pc.mouse) > 0.0f)) {
+        return false;
+    }
+    pc.mouse = mul(pc.mouse, 0.0f);
+    if (!endless) {
+        pc.last_mouse = Vec2{0.0f, 0.0f};
+        pc.moves_to_skip--;
+    }
+    return true;
+}
+
+// how far the tip lags the cursor, taken along the shaft, and how well that lag lines up with the shaft
+struct Lag {
+    float along;
+    float alignment;
+};
+
+constexpr float ARM_REACH = 3.5f;
+
+// sends the cursor after the mouse, within arm's reach of the body and pulled back towards the tip when the hand is slow
+inline Lag move_cursor(PlayerControl &pc, const PlayerView &w, PlayerCommand &cmd) {
+    using namespace mono;
+    const float pace = max(r4(0.1f * double(magnitude(pc.mouse))), 0.001f);
+    pc.hand_speed = r4(double(lerp(pc.hand_speed, pace, 0.05f)) + 0.005f);
+
+    Vec2 target = add(w.cursor, mul(pc.mouse, pc.hand_speed));
+    const Vec2 arm = sub(target, xy(w.body));
+    if (magnitude(arm) > ARM_REACH) {
+        target = add(xy(w.body), mul(normalized(arm), ARM_REACH));
+    }
+
+    const Vec2 lag = sub(xy(w.tip), pc.anchor);
+    const Vec2 shaft = normalized_xy(
+        Vec3{r4(double(w.tip.x) - w.hinge.x), r4(double(w.tip.y) - w.hinge.y), r4(double(w.tip.z) - w.hinge.z)});
+    const Vec2 toward = normalized(lag);
+    const float alignment = r4(double(shaft.x) * toward.x + double(shaft.y) * toward.y);
+
+    const float slack = clamp(r4(0.2f - double(min(pc.hand_speed, 0.2f))), 0.0f, 0.2f);
+    target = add(target, mul(mul(mul(lag, 0.05f), 10.0f), slack));
+    cmd.moved = true;
+    cmd.move_target = target;
+    cmd.velocity = sub(target, w.cursor);
+    return {r4(double(magnitude(lag)) * alignment), alignment};
+}
+
+// turns the shaft to point at the cursor: the drive grows with the square of the error and fades near the hinge
+inline float hinge_drive(PlayerControl &pc, const PlayerView &w) {
+    using namespace mono;
+    const Vec2 arm = sub(xy(w.hinge), pc.anchor);
+    const float wanted = r4(57.29578f * double(atan2(arm.y, arm.x)) - 180.0f - w.reference_angle);
+    const float error = r4(-double(delta_angle(wanted, w.joint_angle)));
+    const float half = std::fabs(r4(double(error) / 2.0f));
+    const float squared = std::fabs(r4(double(error) * error));
+    float drive = r4(double(sign(error)) * max(half, squared));
+    drive = r4(double(drive) * clamp01(r4(double(std::fabs(drive)) / pc.small_drive)));
+    const float fade = square(clamp01(r4(double(magnitude(arm)) / pc.deadzone)));
+    // the damping gain is 0, but its term still decides the sign of a zero
+    const float speed = r4((double(drive) * 3.0f + (double(drive) - pc.last_drive) * 0.0f) * fade);
+    pc.last_drive = drive;
+    return clamp(speed, -800.0f, 800.0f);
+}
+
+// slides the hammer in or out to close the lag, less eagerly under load or off the shaft's line
+inline float slider_drive(const PlayerView &w, Lag lag) {
+    using namespace mono;
+    const float gain = r4(16.0f - double(max(r4(double(w.slider_reaction_torque) * 0.001f), 5.0f)));
+    const float aligned = fourth(lag.alignment);
+    return clamp(r4(-double(lag.along) * std::fabs(lag.along) * gain * aligned), -50.0f, 50.0f);
+}
+
+// one physics step of the hammer control; the sticks read 0 in our action space, so they are left out
+inline PlayerCommand fixed_update(PlayerControl &pc, const PlayerView &w, float mouse_x, float mouse_y) {
+    PlayerCommand cmd{};
+    Lag lag{0.0f, 0.0f};
+    if (pc.tip_snapped) {
+        pc.tip_snapped = false;
+    } else {
+        read_mouse(pc, mouse_x, mouse_y);
+        cmd.snapped = hold_still(pc, w.fixed_delta_time);
+        pc.anchor = cmd.snapped ? mono::xy(w.tip) : w.cursor;
+        if (cmd.snapped) {
+            cmd.snap_target = pc.anchor;
+            pc.hand_speed = 0.0f;
+        }
+        lag = move_cursor(pc, w, cmd);
+    }
+    cmd.hinge_speed = hinge_drive(pc, w);
+    cmd.slider_speed = slider_drive(w, lag);
     return cmd;
 }
 
