@@ -39,6 +39,7 @@ namespace Goi
     //                      pauseInputTimer, mouseVelocityAverage, oldAngle, oldMouse xy, mw xy
     //   'N'                the hand animation that sets the Hub's z, as the last LateUpdate left it (WritePose)
     //   'O' f32 angle f32 extension f32 dt   set the Animator's two parameters, update it by dt, then as 'N'; no hand IK has run yet
+    //   'B' i32 length + UTF-8 table   show the splits against this table (Hud)
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -53,6 +54,9 @@ namespace Goi
         BinaryReader rd;
         BinaryWriter wr;
         PlayerControl pc;
+        Rigidbody2D pot;
+        Hud hud;
+        Narrator narrator;
         PoseControl pose;
         Rigidbody2D[] bodies;
         FieldInfo[] pcFields;
@@ -113,6 +117,7 @@ namespace Goi
             pc.trackpad = Plugin.Trackpad;
             if (replyPending)
             {
+                hud.Step(pot.position, narrator.timePlayedThisGame);
                 WriteState();
                 replyPending = false;
             }
@@ -239,6 +244,10 @@ namespace Goi
                     pose.anim.Update(rd.ReadSingle());
                     WritePose();
                     break;
+                case (byte)'B':
+                    log.LogInfo("game time at the first move " + narrator.timePlayedThisGame.ToString("0.0000"));
+                    hud.Begin(Encoding.UTF8.GetString(rd.ReadBytes(rd.ReadInt32())));
+                    break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
@@ -325,6 +334,9 @@ namespace Goi
             {
                 return false;
             }
+            pot = pc.GetComponent<Rigidbody2D>();
+            hud = gameObject.AddComponent<Hud>();
+            narrator = FindObjectOfType<Narrator>();
             pose = FindObjectOfType<PoseControl>();
             hammer = pc.tip.GetComponent<HammerCollisions>();
             var list = new List<Rigidbody2D>();
