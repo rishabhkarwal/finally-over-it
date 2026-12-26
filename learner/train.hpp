@@ -172,6 +172,7 @@ template <class Learner> int train(int argc, char **argv) {
     Env env(c, n);
     Learner ppo({.inputs = VIEW,
                  .actions = 2,
+                 .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
                  .gamma = std::pow(0.995f, float(HOLD) / 4),
                  .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
                 std::random_device{}());
