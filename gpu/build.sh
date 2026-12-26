@@ -1,5 +1,5 @@
 #!/bin/bash
-# build a CUDA program with clang into build/<name>_gpu; usage: gpu/build.sh train|policy|search|train_gate
+# build a CUDA program with clang into build/<name>_gpu; usage: gpu/build.sh train|policy|search|explore|train_gate
 # CUDA_HOME (/usr/local/cuda), ARCH (sm_75) and BLAS (-lcblas) fit the machine; DEFS adds flags such as -DHOLD_FRAMES=2
 set -euo pipefail
 cd "$(dirname "$0")/.."

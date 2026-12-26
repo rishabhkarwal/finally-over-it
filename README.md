@@ -28,7 +28,7 @@ There's one gap I know of. When the contact solver drops one of two contact poin
 |---|---|
 | `sim/` | Simulator, header-only |
 | `env/` | C interface that steps a batch of games on several threads |
-| `gpu/` | The same simulator packed for GPUs, with the CUDA trainer and climb search |
+| `gpu/` | The same simulator packed for GPUs, with the CUDA trainer, climb search and route explorer |
 | `metal/` | Metal version of the GPU simulator and trainer, translated from `gpu/` |
 | `learner/` | PPO on the CPU, and the training loop shared by the GPU trainers |
 | `plugin/` | BepInEx plugin for the real game |
@@ -67,7 +67,7 @@ Tests that compare against the game need recordings of it. Those aren't included
 The GPU programs build separately:
 
 ```sh
-gpu/build.sh train      # or policy, search, train_gate; needs CUDA and clang
+gpu/build.sh train      # or policy, search, explore, train_gate; needs CUDA and clang
 metal/build.sh train    # or policy, frame_gate; needs macOS
 ```
 
