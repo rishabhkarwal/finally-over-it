@@ -5,6 +5,7 @@
 # with REPLAY=<climb.moves> and a net it plays that climb, its .pot beside it, and the net takes over only if the pot leaves it
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
+# with FULLSCREEN=1 the game fills the main display
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
 I=$HOME/goi_instances/instance_2 W=$(mktemp -d) D=net.Foddy.GettingOverIt
@@ -48,7 +49,8 @@ trap 'exit 143' TERM
 rm -f "$I/BepInEx/LogOutput.log"
 N=20 X=640 Y=400
 [ -n "${SHOW:-}${LIVE:-}" ] && N=0 X=1280 Y=800
-(cd "$I" && exec nice -n $N ./run_bepinex.sh -screen-width $X -screen-height $Y -screen-fullscreen 0 >"$W/game.out" 2>&1) &
+[ -n "${FULLSCREEN:-}" ] && read -r X Y < <(osascript -e 'tell application "Finder" to get bounds of window of desktop' | awk -F", " '{print $3, $4}')
+(cd "$I" && exec nice -n $N ./run_bepinex.sh -screen-width $X -screen-height $Y -screen-fullscreen "${FULLSCREEN:-0}" >"$W/game.out" 2>&1) &
 for _ in $(seq 90); do grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" 2>/dev/null && break; sleep 2; done
 grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game never waited for a client; see $W/game.out"; exit 1; }
 [ -n "${SHOW:-}${LIVE:-}" ] &&
