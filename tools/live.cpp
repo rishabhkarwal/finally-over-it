@@ -1,0 +1,251 @@
+// the net plays the real game live: every 4 physics steps it reads the game's state, runs the net and sets the mouse
+// usage: live <ppo.bin> <opening.bin> <port> <level start capture>   GREEDY=1 takes the mean
+// PLAN=<script> pauses after the opening while the script finds a climb; the net takes over if the game leaves it
+// it writes run_logs/show/live_{moves,pot,bodies}.bin: mouse and bodies by step, and the pot by action
+#include <string>
+#include <arpa/inet.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <stdexcept>
+#include <thread>
+#include <Box2D/Dynamics/Contacts/b2Contact.h>
+#include "ppo.hpp"
+#include "captures.hpp"
+
+constexpr int LOAD_IN = 656, HOLD = 4, RATE = 120, LONGEST = 100 * RATE;
+constexpr float MOUSE = 12.0f, WIN_Y = 467.0f; // as in train.hpp; the zone's top is y 467.6
+struct Body {
+    float x, y, degrees, vx, vy, w;
+};
+
+class Game {
+  public:
+    explicit Game(int port) : fd_(socket(AF_INET, SOCK_STREAM, 0)) {
+        sockaddr_in at{};
+        at.sin_family = AF_INET, at.sin_port = htons(uint16_t(port)), at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        const int one = 1;
+        if (fd_ < 0 || (connect(fd_, reinterpret_cast<sockaddr *>(&at), sizeof at) != 0)) {
+            throw std::runtime_error("no game on this port");
+        }
+        setsockopt(fd_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        char hello[21]; // magic, version, capture rate, step length, trackpad, sensitivity
+        take(hello, sizeof hello);
+        if (std::memcmp(hello, "GOI0", 4) != 0) {
+            throw std::runtime_error("not a lockstep plugin on this port");
+        }
+        int count = 0;
+        take(&count, 4);
+        if (count < CHAIN_BODIES) {
+            throw std::runtime_error("the game has too few bodies");
+        }
+        for (int k = 0, length = 0; k < count; ++k) {
+            take(&length, 4), name_.resize(size_t(length)), take(name_.data(), name_.size());
+        }
+        body.resize(size_t(count));
+    }
+    ~Game() { close(fd_); }
+    Game(const Game &) = delete;
+    Game &operator=(const Game &) = delete;
+    void step(b2Vec2 mouse) {
+        char out[9] = {'S'};
+        std::memcpy(out + 1, &mouse, 8);
+        give(out, sizeof out), state();
+    }
+    float breath() {
+        float head[9], bone[10];
+        int count = 0, length = 0;
+        give("N", 1), take(head, sizeof head), take(&count, 4);
+        for (int k = 0; k < count; ++k) {
+            take(&length, 4), name_.resize(size_t(length)), take(name_.data(), name_.size()), take(bone, sizeof bone);
+        }
+        return head[2];
+    }
+    float clock = 0.0f; // Time.time at the last Update
+    void begin(const std::string &table) {
+        const int n = int(table.size());
+        give("B", 1), give(reinterpret_cast<const char *>(&n), 4), give(table.data(), table.size());
+    }
+    // what the port of the hand animation is checked against: op X, then op N without the bones' names
+    void oracle(std::FILE *x, std::FILE *n) {
+        std::vector<char> all(body.size() * 104);
+        give("X", 1), take(all.data(), all.size()), std::fwrite(all.data(), 1, all.size(), x);
+        float head[9], bone[10];
+        int count = 0, length = 0;
+        give("N", 1), take(head, sizeof head), take(&count, 4), std::fwrite(head, sizeof head, 1, n);
+        for (int k = 0; k < count; ++k) {
+            take(&length, 4), name_.resize(size_t(length)), take(name_.data(), name_.size()), take(bone, sizeof bone);
+            std::fwrite(bone, sizeof bone, 1, n);
+            if (!named_) {
+                std::printf("bone %d %s\n", k, name_.c_str());
+            }
+        }
+        named_ = true;
+    }
+    void control(float (&v)[9]) { give("A", 1), take(v, sizeof v); }
+    std::vector<Body> body; // the first seven are the Player chain, in the order of FrameLevel::chain
+
+  private:
+    void state() {
+        char head[12];
+        take(head, sizeof head), std::memcpy(&clock, head + 4, 4), take(body.data(), body.size() * sizeof(Body));
+    }
+    void give(const char *p, size_t n) const {
+        if (send(fd_, p, n, 0) != ssize_t(n)) {
+            throw std::runtime_error("the game closed the connection");
+        }
+    }
+    void take(void *p, size_t n) const {
+        if ((n != 0u) && recv(fd_, p, n, MSG_WAITALL) != ssize_t(n)) {
+            throw std::runtime_error("the game closed the connection");
+        }
+    }
+    int fd_;
+    std::string name_;
+    bool named_ = false;
+};
+
+void read_game(Game &game, const FrameLevel &fl, World &w, Frame &f) {
+    for (int k = 0; k < CHAIN_BODIES; ++k) {
+        const Body &from = game.body[size_t(k)];
+        WBody &b = w.b[fl.chain[k]];
+        const double turn = double(from.degrees) * M_PI / 180;
+        b.xf.p.Set(from.x, from.y), b.xf.q.c = float(std::cos(turn)), b.xf.q.s = float(std::sin(turn));
+        b.v.Set(from.vx, from.vy), b.w = float(double(from.w) * M_PI / 180);
+    }
+    float v[9];
+    game.control(v);
+    f.pc.mouse_snap = v[0] != 0.0f, f.pc.inputs_to_skip = int(v[1]), f.pc.pause_input_timer = v[2],
+    f.pc.mouse_velocity_average = v[3];
+    f.pc.old_angle = v[4], f.pc.old_mouse = {v[5], v[6]}, f.pc.mw = {v[7], v[8]};
+}
+
+int main(int argc, char **argv) {
+    if (argc != 5) {
+        return std::puts("usage: live <ppo.bin> <opening.bin> <port> <level start capture>"), 2;
+    }
+    Captures c(argv + 4);
+    c.lv.shapes = c.shapes.data(), c.lv.proxy = c.proxy.data(), c.lv.collide = c.collide.data(),
+    c.lv.nodes = c.nodes.data(), c.lv.nodeCount = int(c.nodes.size());
+    const std::vector<RoutePoint> route = load_route();
+    const unsigned seed = std::random_device{}();
+    goi::Ppo ppo({.inputs = VIEW, .actions = 2}, seed);
+    ppo.load(argv[1]);
+    std::vector<b2Vec2> opening(LOAD_IN);
+    std::FILE *file = std::fopen(argv[2], "rb");
+    if ((file == nullptr) || std::fread(opening.data(), sizeof(b2Vec2), LOAD_IN, file) != LOAD_IN) {
+        throw std::runtime_error("the opening is missing or short");
+    }
+    std::fclose(file);
+
+    Game game(std::stoi(argv[3]));
+    auto begun = std::chrono::steady_clock::now();
+    int steps = 0;
+    const auto play = [&](b2Vec2 mouse) {
+        game.step(mouse);
+        std::this_thread::sleep_until(begun + std::chrono::microseconds(++steps * 1000000LL / RATE));
+    };
+    for (const b2Vec2 m : opening) {
+        play(m);
+    }
+    std::vector<b2Vec2> plan, planPot;
+    if (const char *script = std::getenv("PLAN")) {
+        char line[300];
+        std::snprintf(line, sizeof line, "bash %s %ld %.9g", script, std::lround(double(game.clock) * RATE),
+                      double(game.breath()));
+        const auto paused = std::chrono::steady_clock::now();
+        std::printf("loaded in; %s\n", line), std::fflush(stdout);
+        // PLAN is the user's own script
+        if (std::system(line) != 0) { // NOLINT(bugprone-command-processor)
+            throw std::runtime_error("no plan");
+        }
+        begun += std::chrono::steady_clock::now() - paused;
+        for (auto [path, to] :
+             {std::pair{"run_logs/show/plan_moves.bin", &plan}, std::pair{"run_logs/show/plan_pot.bin", &planPot}}) {
+            std::ifstream in(path, std::ios::binary);
+            for (b2Vec2 v; in.read(reinterpret_cast<char *>(&v), sizeof v);) {
+                to->push_back(v);
+            }
+        }
+    }
+    bool planned = !plan.empty();
+    std::ifstream splits("run_logs/splits.tsv");
+    if (!splits) {
+        throw std::runtime_error("run_logs/splits.tsv is missing; run tools/splits.py");
+    }
+    game.begin({std::istreambuf_iterator<char>(splits), {}});
+
+    World w = c.in[0];
+    Frame f = c.frameIn[0];
+    View want, y;
+    view(c.lv, c.fl, route.data(), int(route.size()), w, f, want);
+    float gap = 0.0f, x[VIEW], a[2], logp, value;
+    double thought = 0;
+    std::FILE *moves = std::fopen("run_logs/show/live_moves.bin", "wb"),
+              *pots = std::fopen("run_logs/show/live_pot.bin", "wb"),
+              *bodies = std::fopen("run_logs/show/live_bodies.bin", "wb");
+    std::FILE *xs = std::fopen("run_logs/show/live_x.bin", "wb"), *ns = std::fopen("run_logs/show/live_pose.bin", "wb");
+    if ((moves == nullptr) || (pots == nullptr) || (bodies == nullptr) || (xs == nullptr) || (ns == nullptr)) {
+        throw std::runtime_error("cannot write the climb");
+    }
+    std::printf("game clock %.4f s, frame %ld\n", double(game.clock), std::lround(double(game.clock) * RATE));
+    game.oracle(xs, ns);
+    float top = 0.0f;
+    for (int s = 0; s < LONGEST / HOLD; ++s) {
+        const auto t = std::chrono::steady_clock::now();
+        read_game(game, c.fl, w, f), view(c.lv, c.fl, route.data(), int(route.size()), w, f, y);
+        if (s == 0) {
+            for (int k = 0; k < VIEW; ++k) {
+                gap = std::max(gap, std::fabs(y.v[k] - want.v[k]));
+            }
+            std::printf("seed %u; first view differs from the simulator's by at most %.2g over %d inputs\n", seed,
+                        double(gap), VIEW),
+                std::fflush(stdout);
+            if (gap > 1e-3f) {
+                throw std::runtime_error("the net would not see what it was trained on");
+            }
+        }
+        ppo.normalise(y.v, 1, x), ppo.act(x, 1, a, &logp, &value, std::getenv("GREEDY") != nullptr);
+        thought += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        const b2Vec2 mouse = planned && size_t(s) < planPot.size()
+                                 ? plan[size_t(s) * HOLD]
+                                 : b2Vec2(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+        for (int k = 0; k < HOLD; ++k) {
+            play(mouse), game.oracle(xs, ns), std::fwrite(&mouse, sizeof mouse, 1, moves),
+                std::fwrite(game.body.data(), sizeof(Body), game.body.size(), bodies);
+        }
+        const Body pot = game.body[1];
+        if (planned && size_t(s) < planPot.size() && (pot.x != planPot[size_t(s)].x || pot.y != planPot[size_t(s)].y)) {
+            planned = false,
+            std::printf("left the plan at action %d: game %.9g %.9g, plan %.9g %.9g\n", s, double(pot.x), double(pot.y),
+                        double(planPot[size_t(s)].x), double(planPot[size_t(s)].y));
+        }
+        std::fwrite(&pot, sizeof(b2Vec2), 1, pots);
+        top = std::max(top, pot.y);
+        if (s % 150 == 149) {
+            std::printf("%5.1f s  pot %7.2f %7.2f\n", double(s + 1) * HOLD / RATE, double(pot.x), double(pot.y)),
+                std::fflush(stdout);
+        }
+        // the tip can leave the zone before the pot, so this can be a few steps later than the real win
+        if (pot.y > WIN_Y) {
+            std::printf("%s", planned ? "every pot position matched the plan\n" : ""),
+                std::printf("won after %.2f s at pot %.2f %.2f; %.2f ms a decision\n", double(s + 1) * HOLD / RATE,
+                            double(pot.x), double(pot.y), thought / (s + 1));
+            for (int k = 0; k < 10 * RATE; ++k) {
+                play(b2Vec2(0.0f, 0.0f));
+            }
+            return static_cast<int>((std::fclose(moves) != 0) || (std::fclose(pots) != 0) ||
+                                    (std::fclose(bodies) != 0) || (std::fclose(xs) != 0) || (std::fclose(ns)) != 0);
+        }
+    }
+    std::printf("no win in %d s; highest pot y %.2f; %.2f ms a decision\n", LONGEST / RATE, double(top),
+                thought * HOLD / LONGEST);
+    return 1;
+}

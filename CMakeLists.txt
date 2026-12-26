@@ -130,3 +130,5 @@ endforeach()
 
 add_executable(clip_check tools/clip_check.cpp)
 target_link_libraries(clip_check PRIVATE goi_compact)
+add_executable(live tools/live.cpp)
+target_link_libraries(live PRIVATE goi_compact goi_learner)
