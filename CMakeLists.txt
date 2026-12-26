@@ -57,6 +57,11 @@ target_link_libraries(curve_gate PRIVATE goi_sim)
 add_test(NAME curve_gate COMMAND curve_gate ${CMAKE_SOURCE_DIR}/recs/curves.bin)
 set_tests_properties(curve_gate PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(hub_pose_gate tests/hub_pose_gate.cpp)
+target_link_libraries(hub_pose_gate PRIVATE goi_sim)
+add_test(NAME hub_pose_gate COMMAND hub_pose_gate ${CMAKE_SOURCE_DIR}/recs/hub/hub.bin ${CMAKE_SOURCE_DIR}/recs/hub/live_pose.bin)
+set_tests_properties(hub_pose_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(player_control_gate tests/player_control_gate.cpp)
 target_link_libraries(player_control_gate PRIVATE goi_sim)
 add_test(NAME player_control_gate COMMAND player_control_gate ${CMAKE_SOURCE_DIR}/recs/curves.bin ${CMAKE_SOURCE_DIR}/recs/player_control.bin)

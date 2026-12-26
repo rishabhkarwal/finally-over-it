@@ -18,6 +18,7 @@
 #include "contacts.hpp"
 #include "dump_reader.hpp"
 #include "ending.hpp"
+#include "hub_pose.hpp"
 #include "import.hpp"
 #include "player_control.hpp"
 #include "rigidbody.hpp"
@@ -47,8 +48,9 @@ struct Game {
     MoveState crane_move;
     float crane_x = 0.0F, crane_y = 0.0F;
     Hierarchy h;
-    // Hub z comes from Mecanim, which is not ported; only its change flag reaches physics, so it stays fixed
+    // the Hub's z while there is no hand to give it
     float hub_z = 0.0F;
+    Hand hand{};
     PlayerControl pc{};
     std::map<std::uint64_t, ContactCollider> colliders;
     ContactListener listener;
@@ -326,7 +328,16 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
         sync_position(g.body[0], {g.h.local[0].pos.x, g.h.local[0].pos.y});
     }
     const F4 hub_at = world_position(g.h, 2);
-    const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, g.hub_z, 0.0F}) || hub_z_moved;
+    float hub_z = g.hub_z;
+    if (g.hand.animation != nullptr && g.frame >= g.hand.from) {
+        const HubAnimation &a = *g.hand.animation;
+        const auto *slider = static_cast<const b2PrismaticJoint *>(g.slider->joint);
+        const Vec2 place =
+            hand_place(hinge_joint_angle(*g.hinge), hinge_reference_angle(*g.hinge), slider->GetJointTranslation(),
+                       slider->GetLowerLimit(), slider->GetUpperLimit(), g.h.local[2].rot);
+        hub_z = hand_z(a, g.hand.breath[g.frame], place, nearest_spline_z(a, {hub_at.x, hub_at.y}));
+    }
+    const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, hub_z, 0.0F}) || hub_z_moved;
     // SyncTransforms: the bodies under the transform LateUpdate moved take their world xy
     for (int i = teleported ? 1 : 2; i < CHAIN && (teleported || hub_moved); i++) {
         const F4 p = world_position(g.h, i);
