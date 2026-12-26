@@ -1,0 +1,363 @@
+// PPO on whole GPU worlds, the same loop for Metal and CUDA; include the backend's Env first
+// usage: <run dir> <minutes> <worlds> <frames.bin>...   resumes from the run dir, whichever backend wrote it
+// starts: the level start, or a state the agent itself reached, kept in an archive of route bins
+#pragma once
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <filesystem>
+#include <mutex>
+#include <thread>
+#include "captures.hpp"
+
+#ifndef HOLD_FRAMES
+#define HOLD_FRAMES 4
+#endif
+constexpr int HOLD = HOLD_FRAMES, STEPS = 32; // frames an action, actions a rollout
+constexpr int EPISODE = 12000 / HOLD,
+              PRACTICE = 800 / HOLD; // actions before a cut-off from the level start and from the archive
+constexpr float DRILL_LOW = 245.0f, DRILL_HIGH = 283.0f; // Bucket Jump, where the net loses about 4 s to the record
+constexpr float
+    MOUSE = 12.0f,
+    ZONE_Y = 358.0f,
+    BIN = 4.0f; // ZONE_Y: zero gravity starts here, where the wells may pull the player off the route and back
+constexpr float LOST =
+    10.0f; // this far off the route its nearest point means nothing: the ground right of the mountain reads as s = 194
+constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, which costs what was still to come
+constexpr float GAIN = 12.0f; // progress that makes a practice start a success
+constexpr int BINS_KEPT = 256, PER_BIN = 8;
+
+struct Archive {
+    std::vector<std::vector<Start>> bin{BINS_KEPT};
+    // saves hold pointers into the bins, so a bin must never move
+    Archive() {
+        for (auto &b : bin) {
+            b.reserve(PER_BIN);
+        }
+    }
+    int filled() const {
+        int n = 0;
+        for (const auto &b : bin) {
+            n += !b.empty();
+        }
+        return n;
+    }
+    void save(const std::string &path) const {
+        std::FILE *f = std::fopen((path + ".part").c_str(), "wb");
+        bool ok = f;
+        for (int k = 0; ok && k < BINS_KEPT; ++k) {
+            for (const Start &s : bin[size_t(k)]) {
+                ok = ok && std::fwrite(&k, 4, 1, f) == 1 && std::fwrite(&s, sizeof s, 1, f) == 1;
+            }
+        }
+        if (!f || std::fclose(f) || !ok || std::rename((path + ".part").c_str(), path.c_str())) {
+            throw std::runtime_error("cannot write " + path);
+        }
+    }
+    void load(const std::string &path) {
+        std::FILE *f = std::fopen(path.c_str(), "rb");
+        if (!f) {
+            throw std::runtime_error("cannot open " + path);
+        }
+        int k;
+        while (std::fread(&k, 4, 1, f) == 1) {
+            auto s = std::make_unique<Start>();
+            if (k < 0 || k >= BINS_KEPT || std::fread(s.get(), sizeof *s, 1, f) != 1) {
+                throw std::runtime_error(path + " is damaged");
+            }
+            if ((s->v.offRoute < LOST || s->v.v[1] > ZONE_Y) && bin[size_t(k)].size() < PER_BIN) {
+                bin[size_t(k)].push_back(*s);
+            }
+        }
+        std::fclose(f);
+    }
+};
+
+// a learner that shares the env's memory reads the views there; the others get a packed copy
+template <class Learner> struct Eyes {
+    static constexpr bool SHARED_VIEWS = requires(Learner l, goi::Rollout r) { l.act_on(0, nullptr, 0, 0, 0, 0, r); };
+    std::vector<float> raw, x;
+    const float *pack(const Env &env, int n) {
+        raw.resize(size_t(n) * VIEW);
+        for (int t = 0; t < n; ++t) {
+            std::memcpy(&raw[size_t(t) * VIEW], env.views()[t].v, VIEW * sizeof(float));
+        }
+        return raw.data();
+    }
+    // worlds [from, from + n) of one part; a learner without act_on has one part, which is every world
+    void act(Learner &ppo, const Env &env, int part, int step, int from, int n, goi::Rollout &r) {
+        if constexpr (SHARED_VIEWS) {
+            ppo.act_on(part, env.raw(), VIEW_STRIDE, step, from, n, r);
+        } else {
+            const size_t at = size_t(step) * size_t(r.envs);
+            const float *seen = pack(env, r.envs);
+            ppo.observe(seen, r.envs), ppo.normalise(seen, r.envs, &r.x[at * VIEW]);
+            ppo.act(&r.x[at * VIEW], r.envs, &r.action[at * 2], &r.logp[at], &r.value[at]);
+        }
+    }
+    void values(Learner &ppo, const Env &env, int part, int from, int n, float *value) {
+        if constexpr (SHARED_VIEWS) {
+            ppo.values_on(part, env.raw(), VIEW_STRIDE, from, n, value);
+        } else {
+            x.resize(size_t(n) * VIEW);
+            ppo.normalise(pack(env, n), n, x.data()), ppo.values(x.data(), n, value);
+        }
+    }
+};
+
+template <class Learner> int train(int argc, char **argv) {
+    if (argc < 5) {
+        return std::puts("usage: train <run dir> <minutes> <worlds> <frames.bin>..."), 2;
+    }
+    const std::string dir = argv[1];
+    const double minutes = std::atof(argv[2]);
+    const int n = std::atoi(argv[3]);
+    std::filesystem::create_directories(dir);
+    Captures c(argv + 4);
+    Env env(c, n);
+    Learner ppo({.inputs = VIEW,
+                 .actions = 2,
+                 .gamma = std::pow(0.995f, float(HOLD) / 4),
+                 .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
+                std::random_device{}());
+    Archive archive;
+    const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
+    if (std::filesystem::exists(net)) {
+        ppo.load(net), std::printf("resumed %s\n", net.c_str());
+    }
+    // an archive on its own gives a new net starts along the whole route
+    if (std::filesystem::exists(kept)) {
+        archive.load(kept), std::printf("%d bins of starts\n", archive.filled());
+    }
+
+    // the level start, seen once so its view is known
+    Start first{c.in[0], c.frameIn[0], {}};
+    if (c.at[0].first != 0) {
+        throw std::runtime_error("the first capture is not the level start");
+    }
+    std::vector<std::pair<int, const Start *>> restart;
+    for (int t = 0; t < n; ++t) {
+        restart.push_back({t, &first});
+    }
+    env.restore(restart), env.step(0), first.v = env.views()[0];
+    Eyes<Learner> eyes;
+    std::printf("start: progress %.1f, %d inputs, %zu parameters\n", double(first.v.progress), VIEW, ppo.params.size());
+
+    std::vector<int> age(static_cast<size_t>(n)), startBin(size_t(n), -1);
+    std::vector<float> startAt(size_t(n), first.v.progress), rate(BINS_KEPT, 0.5f);
+    std::vector<char> ended(static_cast<size_t>(n)); // nothing comes after this step, or its view is not to be trusted
+    std::vector<char> fromStart(size_t(n), 1), won(static_cast<size_t>(n));
+    std::vector<float> best(size_t(n), first.v.progress), after(static_cast<size_t>(n));
+    std::deque<float> reached;                 // furthest progress of the last episodes that began at the level start
+    std::deque<int> climbs;                    // actions each of the last full climbs took to finish, 0 if it did not
+    std::vector<char> staggered(size_t(n), 1); // begun part-way through its clock, so its time means nothing
+    float total = 0;
+    // DRILL=8 gives Bucket Jump 8 times the practice starts and makes each action there cost 4 times as much
+    const float drill = std::getenv("DRILL") ? float(std::atof(std::getenv("DRILL"))) : 1.0f;
+    const auto in_drill = [](const View &v) { return v.v[1] > DRILL_LOW && v.v[1] < DRILL_HIGH; };
+    const auto weight = [&](int b) {
+        const float p = rate[size_t(b)];
+        return archive.bin[size_t(b)].empty()
+                   ? 0.0f
+                   : (p * (1 - p) + 0.03f) * (in_drill(archive.bin[size_t(b)][0].v) ? drill : 1.0f);
+    };
+    const auto weigh = [&] {
+        total = 0;
+        for (int b = 0; b < BINS_KEPT; ++b) {
+            total += weight(b);
+        }
+    };
+    // a quarter of the worlds climb from the level start; the rest practise where success is neither sure nor hopeless
+    // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
+    const bool mixed = std::getenv("MIXED");
+    const auto share = [&](int t) { return mixed ? int(long(t % env.each) * 7919 % env.each) : t % env.each; };
+    const auto begin_at = [&](int t, int old, std::vector<std::pair<int, const Start *>> &restart) {
+        const size_t i = size_t(t);
+        const float place = (float(share(t)) + std::uniform_real_distribution<float>()(ppo.rng)) / float(env.each);
+        const Start *from = &first;
+        startBin[i] = -1;
+        if (total > 0 && place >= 0.25f) {
+            float pick = (place - 0.25f) / 0.75f * total;
+            for (int b = 0; b < BINS_KEPT; ++b) {
+                const auto &have = archive.bin[size_t(b)];
+                if (have.empty()) {
+                    continue;
+                }
+                // what is left of the draw picks the start in its bin, so neighbours share that too
+                startBin[i] = b, from = &have[std::min(size_t(pick / weight(b) * float(have.size())), have.size() - 1)];
+                if ((pick -= weight(b)) < 0) {
+                    break;
+                }
+            }
+        }
+        startAt[i] = best[i] = from->v.progress, age[i] = old, fromStart[i] = from == &first;
+        restart.push_back({t, from});
+    };
+    // staggered ages, so the cut-offs do not all land in one rollout
+    restart.clear(), weigh();
+    for (int t = 0; t < n; ++t) {
+        begin_at(t, int(ppo.rng() % (total > 0 && share(t) * 4 >= env.each ? PRACTICE : EPISODE)), restart);
+    }
+    env.restore(restart);
+    std::FILE *log = std::fopen((dir + "/log.csv").c_str(), "a");
+    if (!log) {
+        throw std::runtime_error("cannot write the log");
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto seconds = [](Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); };
+    const Clock::time_point began = Clock::now();
+    long actions = 0;
+    int wins = 0, broken = 0, lost = 0;
+    goi::Rollout r(STEPS, n, ppo.config);
+    for (int round = 0; seconds(began) < minutes * 60; ++round) {
+        double simTime = 0, rewards = 0;
+        const Clock::time_point turn = Clock::now();
+        // each part plays its rollout at its own pace, so the others keep the GPU busy while one waits
+        std::mutex shared; // guards the archive, the tallies, the random numbers and the env's copies
+        const auto roll = [&](int part) {
+            const int from = part * env.each, to = std::min(n, from + env.each);
+            std::vector<std::pair<int, const Start *>> restart;
+            std::vector<std::pair<int, Start *>> keepers;
+            for (int s = 0; s < STEPS; ++s) {
+                const size_t at = size_t(s) * size_t(n);
+                eyes.act(ppo, env, part, s, from, to - from, r);
+                for (int t = from; t < to; ++t) {
+                    const float *a = &r.action[(at + size_t(t)) * 2];
+                    env.mouse()[t].Set(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+                }
+                const Clock::time_point sim = Clock::now();
+                env.step(part, HOLD);
+                const double took = seconds(sim);
+                // the value of where each step led, before any restart
+                eyes.values(ppo, env, part, from, to - from, &after[size_t(from)]);
+                const std::scoped_lock only(shared);
+                simTime += took / env.parts();
+                for (int t = from; t < to; ++t) {
+                    const size_t i = size_t(t);
+                    const View &v = env.views()[t];
+                    const bool bad = env.overflow()[t] != 0;
+                    const bool finished = !bad && v.offRoute<0.0f, floating = v.v[1]> ZONE_Y;
+                    // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
+                    const bool gone = !bad && !finished && !floating && v.offRoute > LOST;
+                    const bool fell = !bad && !finished && !floating && v.progress < best[i] - FALL;
+                    r.reward[at + i] = bad ? 0.0f
+                                           : (gone ? 0.0f : std::max(0.0f, v.progress - best[i])) * 0.1f -
+                                                 (drill > 1 && in_drill(v) ? 0.008f : 0.002f) * float(HOLD) / 4 +
+                                                 (finished ? 5.0f : 0.0f);
+                    rewards += double(r.reward[at + i]);
+                    const bool fresh = !bad && !gone && v.progress > best[i];
+                    if (fresh) {
+                        best[i] = v.progress;
+                    }
+                    const bool over =
+                        bad || finished || gone || fell || ++age[i] >= (fromStart[i] ? EPISODE : PRACTICE);
+                    r.done[at + i] = over, broken += bad, wins += finished, won[i] = finished, lost += gone,
+                                ended[i] = bad ? 2 : finished || gone || fell;
+                    const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
+                    const int b = int(v.progress / BIN);
+                    // only new ground is kept, or worlds stuck in a trap would fill its bin
+                    if (!over && fresh && (floating || speed < 1.0f) && b >= 0 && b < BINS_KEPT) {
+                        auto &keep = archive.bin[size_t(b)];
+                        if (keep.size() < PER_BIN) {
+                            keepers.push_back({t, &keep.emplace_back()}), keep.back().v = v;
+                        } else if (ppo.rng() % 256 == 0) {
+                            keepers.push_back({t, &keep[ppo.rng() % PER_BIN]});
+                        }
+                    }
+                }
+                env.save(keepers), keepers.clear();
+                restart.clear(), weigh();
+                for (int t = from; t < to; ++t) {
+                    const size_t i = size_t(t);
+                    // a broken world counts as having stayed where it was
+                    r.next_value[at + i] = ended[i] == 2 ? r.value[at + i] : ended[i] ? 0.0f : after[i];
+                    if (!r.done[at + i]) {
+                        continue;
+                    }
+                    if (fromStart[i] && age[i] >= 0) {
+                        reached.push_back(best[i]);
+                        if (reached.size() > 500) {
+                            reached.pop_front();
+                        }
+                        if (!staggered[i]) {
+                            climbs.push_back(won[i] ? age[i] : 0);
+                        }
+                        if (climbs.size() > 2000) {
+                            climbs.pop_front();
+                        }
+                    }
+                    if (startBin[i] >= 0) {
+                        rate[size_t(startBin[i])] +=
+                            0.01f * (float(best[i] > startAt[i] + GAIN) - rate[size_t(startBin[i])]);
+                    }
+                    begin_at(t, 0, restart), staggered[i] = 0;
+                }
+                env.restore(restart);
+            }
+        };
+        if constexpr (Eyes<Learner>::SHARED_VIEWS) {
+            ppo.open(r, env.parts());
+        }
+        {
+            std::vector<std::jthread> others;
+            for (int k = 1; k < env.parts(); ++k) {
+                others.emplace_back(roll, k);
+            }
+            roll(0);
+        }
+        if constexpr (Eyes<Learner>::SHARED_VIEWS) {
+            ppo.close();
+        }
+        actions += long(n) * STEPS;
+        const double rollout = seconds(turn);
+        const goi::PpoStats u = ppo.update(r);
+        const double whole = seconds(turn);
+        std::vector<float> sorted(reached.begin(), reached.end());
+        std::sort(sorted.begin(), sorted.end());
+        const auto quantile = [&](double q) {
+            return sorted.empty() ? 0.0f : sorted[size_t(q * double(sorted.size() - 1))];
+        };
+        int top = 0;
+        for (int b = 0; b < BINS_KEPT; ++b) {
+            if (!archive.bin[size_t(b)].empty()) {
+                top = b;
+            }
+        }
+        std::vector<int> times;
+        for (const int a : climbs) {
+            if (a) {
+                times.push_back(a);
+            }
+        }
+        std::sort(times.begin(), times.end());
+        const auto climb = [&](double q) {
+            return times.empty() ? 0.0 : times[size_t(q * double(times.size() - 1))] * HOLD / 120.0;
+        };
+        char line[400];
+        std::snprintf(
+            line, sizeof line,
+            "%d,%.0f,%ld,%.1f,%.1f,%.1f,%d,%.0f,%d,%d,%.4f,%.4f,%.4f,%.2f,%d,%d,%.1f,%.1f,%.1f,%.3f,%.2f,%.2f,%.0f",
+            round, seconds(began), actions, double(quantile(0.5)), double(quantile(0.9)), double(quantile(1)),
+            archive.filled(), double(float(top) * BIN), wins, broken, rewards / double(r.reward.size()),
+            double(u.value_loss), double(u.kl), std::exp(double(u.log_std)), lost, u.updates, simTime, rollout, whole,
+            climbs.empty() ? 0.0 : double(times.size()) / double(climbs.size()), climb(0), climb(0.5),
+            double(n) * STEPS / whole);
+        if (round == 0) {
+            std::puts("round,s,actions,start50,start90,start100,bins,top,wins,broken,reward,vloss,kl,std,lost,updates,"
+                      "sim_s,rollout_s,round_s,finished,fastest_s,median_s,actions_per_s");
+        }
+        std::puts(line), std::fflush(stdout), std::fprintf(log, "%s\n", line), std::fflush(log);
+        if (round % 10 == 9) {
+            ppo.save(net), archive.save(kept);
+            std::string row = "success by bin:";
+            for (int b = 0; b < BINS_KEPT; ++b) {
+                if (!archive.bin[size_t(b)].empty()) {
+                    row += " " + std::to_string(b * int(BIN)) + ":" + std::to_string(int(rate[size_t(b)] * 100));
+                }
+            }
+            std::puts(row.c_str()), std::fflush(stdout);
+        }
+    }
+    ppo.save(net), archive.save(kept);
+    return 0;
+}
