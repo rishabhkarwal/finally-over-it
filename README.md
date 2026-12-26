@@ -34,9 +34,9 @@ There's one gap I know of. When the contact solver drops one of two contact poin
 | `plugin/` | BepInEx plugin for the real game |
 | `tools/` | Client, state recorder and installer for the plugin; live player, splits display and clip check |
 | `tests/` | Checks run by CTest |
-| `third_party/box2d/` | Box2D 2.3.0; each change to match the game is marked `// game:` |
+| `third_party/box2d/` | Box2D 2.3.0; files changed to match the game are marked `// game:`, other changes `// goi:` |
 
-The level, the animation curves, the recordings and the climb itself aren't included, and neither are the tools that convert them. Training, search and playback need them, so a fresh clone builds but can't reproduce the 55.73 s climb.
+The level, the animation curves, the recordings and the climb itself aren't included, and neither are the tools that convert them. Training, search and playback need them, so a fresh clone builds but can't reproduce the 55.73 s climb. The code does hold some of the game's constants, such as the positions of the gravity wells and teleporters.
 
 ## Build
 
@@ -79,6 +79,6 @@ Needs your own copy of the game, BepInEx 5 and the .NET SDK. `tools/install-inst
 
 ## Licence
 
-Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt). No game files are included, and you need your own copy of the game.
+[MIT](LICENSE) for this project's own code. Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt). The rewritten game scripts follow the originals and hold constants from them, and the rights in the originals belong to their owners. No game files are included.
 
 Unofficial, and not affiliated with or endorsed by Bennett Foddy.
