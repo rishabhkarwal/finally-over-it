@@ -174,6 +174,9 @@ int main(int argc, char **argv) {
             }
         }
     }
+    if (plan.size() != planPot.size() * HOLD) {
+        throw std::runtime_error("the plan's moves and pot do not match");
+    }
     bool planned = !plan.empty();
     std::ifstream splits("run_logs/splits.tsv");
     if (!splits) {
