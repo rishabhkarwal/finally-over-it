@@ -16,7 +16,11 @@ int main(int argc, char **argv) {
         throw std::runtime_error("the first capture is not the level start");
     }
     if (const char *now = std::getenv("CLOCK")) {
-        start_at(c, std::atoi(now), float(std::atof(std::getenv("BREATH_AT"))));
+        const char *breath = std::getenv("BREATH_AT");
+        if (!breath) {
+            throw std::runtime_error("CLOCK needs BREATH_AT");
+        }
+        start_at(c, std::atoi(now), float(std::atof(breath)));
     }
     Env env(c, n);
     PpoCuda ppo({.inputs = VIEW, .actions = 2}, std::random_device{}());
