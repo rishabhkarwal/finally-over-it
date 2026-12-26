@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include "captures.hpp"
 
 #ifndef HOLD_FRAMES
@@ -137,6 +138,22 @@ inline std::vector<float> follow(const Captures &c, const Start &first, const ch
     return reached;
 }
 
+// a climb for tools/play to replay: its moves, one a frame, and the pot after every action
+inline void write_replay(const std::string &path, const std::vector<b2Vec2> &moves, const std::vector<b2Vec2> &pot) {
+    std::vector<b2Vec2> frames;
+    for (const b2Vec2 &m : moves) {
+        frames.insert(frames.end(), HOLD, m);
+    }
+    for (const auto &[name, all] :
+         {std::pair{path + ".moves", &std::as_const(frames)}, std::pair{path + ".pot", &pot}}) {
+        std::FILE *f = std::fopen((name + ".part").c_str(), "wb");
+        const bool ok = f && std::fwrite(all->data(), sizeof(b2Vec2), all->size(), f) == all->size();
+        if (!f || std::fclose(f) || !ok || std::rename((name + ".part").c_str(), name.c_str())) {
+            throw std::runtime_error("cannot write " + name);
+        }
+    }
+}
+
 template <class Learner> int train(int argc, char **argv) {
     if (argc < 5) {
         return std::puts("usage: train <run dir> <minutes> <worlds> <frames.bin>..."), 2;
@@ -190,6 +207,12 @@ template <class Learner> int train(int argc, char **argv) {
     std::deque<int> climbs;                    // actions each of the last full climbs took to finish, 0 if it did not
     std::vector<char> staggered(size_t(n), 1); // begun part-way through its clock, so its time means nothing
     float total = 0;
+    // the fastest climb from the level start is kept as best.moves and best.pot
+    std::vector<std::vector<b2Vec2>> moves(static_cast<size_t>(n)), pots(static_cast<size_t>(n));
+    const std::string fastest = dir + "/best";
+    size_t record = std::filesystem::exists(fastest + ".pot")
+                        ? std::filesystem::file_size(fastest + ".pot") / sizeof(b2Vec2)
+                        : size_t(EPISODE) + 1;
     // CLIMB=<moves> with CLOCK and BREATH_AT: races a known climb; ground pays the time that climb took to cover it,
     // its states are starts too, and the sections where the net loses most time to it get the most practice
     std::vector<float> pace; // actions the climb took to reach each metre of the route
@@ -244,6 +267,7 @@ template <class Learner> int train(int argc, char **argv) {
                 }
             }
         }
+        moves[i].clear(), pots[i].clear();
         startAt[i] = best[i] = from->v.progress, age[i] = old, fromStart[i] = from == &first, timed[i] = old != 0;
         restart.push_back({t, from});
     };
@@ -291,6 +315,12 @@ template <class Learner> int train(int argc, char **argv) {
                     const View &v = env.views()[t];
                     const bool bad = env.overflow()[t] != 0;
                     const bool finished = !bad && v.offRoute<0.0f, floating = v.v[1]> ZONE_Y;
+                    if (fromStart[i]) {
+                        moves[i].push_back(env.mouse()[t]), pots[i].emplace_back(v.v[0], v.v[1]);
+                        if (finished && moves[i].size() < record) {
+                            record = moves[i].size(), write_replay(fastest, moves[i], pots[i]);
+                        }
+                    }
                     // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
                     const bool gone = !bad && !finished && !floating && v.offRoute > LOST;
                     const bool fell = !bad && !finished && !floating && v.progress < best[i] - FALL;
