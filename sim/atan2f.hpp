@@ -30,7 +30,7 @@ inline double with_sign_of(double magnitude, double sign) {
 
 } // namespace atan2f_detail
 
-// x86_64 libsystem_m atan2f as Rosetta runs it, branch for branch
+// the same bits as macOS's x86_64 atan2f
 inline float atan2f(float yf, float xf) {
     using namespace atan2f_detail;
     const double y = yf;

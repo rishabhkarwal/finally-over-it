@@ -5,8 +5,8 @@
 #include <cmath>
 #include <cstdint>
 
-// PlayerControl.FixedUpdate as the game's Mono JIT runs it: the IL stack holds doubles, and a value rounds to float32
-// only where IL stores it (stloc, stfld, starg) or passes it to a float32 parameter
+// the hammer control: intermediate values are doubles, and a value rounds to float32 only where it is stored or passed
+// to a float32 parameter
 namespace goi {
 
 struct Vec2 {

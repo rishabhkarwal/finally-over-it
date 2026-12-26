@@ -17,7 +17,6 @@
 #include <vector>
 
 // A snapshot of the game's b2World: raw objects as they sit in game memory, keyed by their game address.
-// Layouts are the ones measured in docs/reverse_engineering.md (Unity 2017.4.9f1, macOS 1.5861).
 struct Snapshot {
     float dt = 0;
     std::map<char, std::map<std::uint64_t, std::vector<std::uint8_t>>> recs;

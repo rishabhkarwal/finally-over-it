@@ -3,7 +3,7 @@ build/
 plugin/**/bin/
 plugin/**/obj/
 
-# game files, decompiled source and recordings stay local
+# game files and recordings stay local
 depots/
 recs/
 demos/

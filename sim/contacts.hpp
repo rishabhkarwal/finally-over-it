@@ -2,7 +2,7 @@
 
 // Unity's 2D collision callbacks as the game runs them: PhysicsManager2D's contact map (Begin, End, PreSolve and
 // PostSolve listeners), ProcessContacts, SendContactCallbacks, and the two scripts whose callbacks reach physics,
-// PotSounds and HammerCollisions; addresses and layouts are in docs/reverse_engineering.md
+// PotSounds and HammerCollisions
 
 #include <Box2D/Box2D.h>
 
@@ -148,7 +148,6 @@ class ContactListener : public b2ContactListener {
     const ContactCollider *of(const b2Fixture *f) const {
         return fixture_collider.at(reinterpret_cast<std::size_t>(f->GetUserData()));
     }
-
     void BeginContact(b2Contact *c) override {
         const b2Fixture *fa = c->GetFixtureA(), *fb = c->GetFixtureB();
         const ContactCollider *lo = of(fa), *hi = of(fb);
@@ -175,7 +174,6 @@ class ContactListener : public b2ContactListener {
         e->enabled = c->IsEnabled();
         e->state = e->state == 2 ? 4 : e->state == 3 ? 1 : e->state;
     }
-
     void EndContact(b2Contact *c) override {
         c->SetEnabled(true);
         const Key k = key(c);
@@ -198,7 +196,6 @@ class ContactListener : public b2ContactListener {
             e.state = e.state == 4 ? 2 : e.state == 1 ? 3 : e.state;
         }
     }
-
     void PreSolve(b2Contact *c, const b2Manifold * /*old*/) override {
         const Key k = key(c);
         ContactEntry &e = entry(k, "PreSolve");
@@ -228,7 +225,6 @@ class ContactListener : public b2ContactListener {
                                 ((p.x - ch.x) * wh + vh.y) - ((p.x - cl.x) * wl + vl.y)};
         }
     }
-
     void PostSolve(b2Contact *c, const b2ContactImpulse *impulse) override {
         const Key k = key(c);
         ContactRecord *r = record(entry(k, "PostSolve"), k);
