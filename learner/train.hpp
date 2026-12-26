@@ -22,7 +22,7 @@ constexpr float
     BIN = 4.0f; // ZONE_Y: zero gravity starts here, where the wells may pull the player off the route and back
 constexpr float LOST =
     10.0f; // this far off the route its nearest point means nothing: the ground right of the mountain reads as s = 194
-constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, which costs what was still to come
+constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, at the price of never moving again
 constexpr float GAIN = 12.0f; // progress that makes a practice start a success, as a win does
 constexpr int BINS_KEPT = 256, PER_BIN = 8;
 #include "clock.hpp"
@@ -183,7 +183,7 @@ template <class Learner> int train(int argc, char **argv) {
 
     std::vector<int> age(static_cast<size_t>(n)), startBin(size_t(n), -1);
     std::vector<float> startAt(size_t(n), first.v.progress), rate(BINS_KEPT, 0.5f);
-    std::vector<char> ended(static_cast<size_t>(n)); // nothing comes after this step, or its view is not to be trusted
+    std::vector<char> ended(static_cast<size_t>(n)); // 1 won, 2 broken, 3 fell or lost the route, 0 goes on
     std::vector<char> fromStart(size_t(n), 1), won(static_cast<size_t>(n));
     std::vector<float> best(size_t(n), first.v.progress), after(static_cast<size_t>(n));
     std::deque<float> reached;                 // furthest progress of the last episodes that began at the level start
@@ -198,6 +198,9 @@ template <class Learner> int train(int argc, char **argv) {
         pace = follow(c, first, path, raced);
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
     }
+    const float cost = pace.empty() ? 0.002f * float(HOLD) / 4 : 0.01f; // of an action
+    // a fall worth 0 would beat being stuck, whose value is below 0
+    const float hopeless = -cost / (1.0f - ppo.config.gamma);
     const auto pace_at = [&](float s) {
         const float at = std::clamp(s, 0.0f, float(pace.size() - 1));
         const size_t k = std::min(size_t(at), pace.size() - 2);
@@ -292,8 +295,9 @@ template <class Learner> int train(int argc, char **argv) {
                     const bool fell = !bad && !finished && !floating && v.progress < best[i] - FALL;
                     const float ground = gone ? 0.0f : std::max(0.0f, v.progress - best[i]);
                     const float paid =
-                        pace.empty() ? ground * 0.1f - 0.002f * float(HOLD) / 4
-                                     : 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f) - 0.01f;
+                        (pace.empty() ? ground * 0.1f
+                                      : 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f)) -
+                        cost;
                     r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
                     rewards += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
@@ -308,7 +312,9 @@ template <class Learner> int train(int argc, char **argv) {
                     const bool over =
                         bad || finished || gone || fell || ++age[i] >= (fromStart[i] ? EPISODE : PRACTICE);
                     r.done[at + i] = over, broken += bad, wins += finished, won[i] = finished, lost += gone,
-                                ended[i] = bad ? 2 : finished || gone || fell;
+                                ended[i] = bad            ? 2
+                                           : gone || fell ? 3
+                                                          : finished;
                     const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
                     const int b = int(v.progress / BIN);
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
@@ -326,7 +332,10 @@ template <class Learner> int train(int argc, char **argv) {
                 for (int t = from; t < to; ++t) {
                     const size_t i = size_t(t);
                     // a broken world counts as having stayed where it was
-                    r.next_value[at + i] = ended[i] == 2 ? r.value[at + i] : ended[i] ? 0.0f : after[i];
+                    r.next_value[at + i] = ended[i] == 2   ? r.value[at + i]
+                                           : ended[i] == 3 ? hopeless
+                                           : ended[i]      ? 0.0f
+                                                           : after[i];
                     if (!r.done[at + i]) {
                         continue;
                     }
