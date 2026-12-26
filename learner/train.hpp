@@ -188,6 +188,8 @@ template <class Learner> int train(int argc, char **argv) {
                            : resumed ? goi::Ppo::width_of(net)
                                      : goi::PpoConfig{}.hidden,
                  .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
+                 .learning_rate = std::getenv("LEARNING_RATE") ? float(std::atof(std::getenv("LEARNING_RATE")))
+                                                               : goi::PpoConfig{}.learning_rate,
                  .gamma = std::pow(0.995f, float(HOLD) / 4),
                  .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
                 std::random_device{}());
