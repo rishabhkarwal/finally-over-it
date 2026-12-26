@@ -37,6 +37,8 @@ namespace Goi
     //   'K'                PotSounds then HammerCollisions contact state (WriteContactScripts), then i32 Terrain layer
     //   'A'                send what an agent needs beyond the state, from PlayerControl: 9 f32 mouseSnap, inputsToSkip,
     //                      pauseInputTimer, mouseVelocityAverage, oldAngle, oldMouse xy, mw xy
+    //   'N'                the hand animation that sets the Hub's z, as the last LateUpdate left it (WritePose)
+    //   'O' f32 angle f32 extension f32 dt   set the Animator's two parameters, update it by dt, then as 'N'; no hand IK has run yet
     //   state: i32 Time.frameCount, f32 Time.time at the last Update, f32 Time.fixedTime, then per body 6 f32:
     //          position x y, rotation, velocity x y, angular velocity
     [DefaultExecutionOrder(-32000)]
@@ -51,6 +53,7 @@ namespace Goi
         BinaryReader rd;
         BinaryWriter wr;
         PlayerControl pc;
+        PoseControl pose;
         Rigidbody2D[] bodies;
         FieldInfo[] pcFields;
         FieldInfo[] hammerFields;
@@ -215,6 +218,17 @@ namespace Goi
                 case (byte)'A':
                     WriteControl();
                     break;
+                case (byte)'N':
+                    WritePose();
+                    break;
+                case (byte)'O':
+                    pose.leftHand.localPosition = pose.rightHand.localPosition = new Vector3(0f, 0.522f, 0f);
+                    pose.rightHandGripCenter.localPosition = new Vector3(0f, 0.171f, 0.063f);
+                    pose.anim.SetFloat("Angle", rd.ReadSingle());
+                    pose.anim.SetFloat("Extension", rd.ReadSingle());
+                    pose.anim.Update(rd.ReadSingle());
+                    WritePose();
+                    break;
                 default:
                     throw new IOException("unknown lockstep op " + op);
                 }
@@ -301,6 +315,7 @@ namespace Goi
             {
                 return false;
             }
+            pose = FindObjectOfType<PoseControl>();
             hammer = pc.tip.GetComponent<HammerCollisions>();
             var list = new List<Rigidbody2D>();
             foreach (var rb in FindObjectsOfType<Rigidbody2D>())
@@ -450,6 +465,42 @@ namespace Goi
             wr.Write(oldMouse.y);
             wr.Write(mw.x);
             wr.Write(mw.y);
+            wr.Flush();
+        }
+
+        // 9 f32: Angle, Extension, the first layer's normalised time, hammerMeshHub's local euler z and world z, dudeMeshHub's world z,
+        // center's world xy, Time.deltaTime; then i32 n and the bones from rightHandGripCenter up to the scene root,
+        // each i32 length + name, then local position xyz, rotation xyzw and scale xyz
+        void WritePose()
+        {
+            Animator anim = pose.anim;
+            wr.Write(anim.GetFloat("Angle"));
+            wr.Write(anim.GetFloat("Extension"));
+            wr.Write(anim.GetCurrentAnimatorStateInfo(0).normalizedTime);
+            wr.Write(pose.hammerMeshHub.localEulerAngles.z);
+            wr.Write(pose.hammerMeshHub.position.z);
+            wr.Write(pose.dudeMeshHub.position.z);
+            wr.Write(pose.center.position.x);
+            wr.Write(pose.center.position.y);
+            wr.Write(Time.deltaTime);
+            var bones = new List<Transform>();
+            for (Transform t = pose.rightHandGripCenter; t != null; t = t.parent)
+            {
+                bones.Add(t);
+            }
+            wr.Write(bones.Count);
+            foreach (Transform t in bones)
+            {
+                byte[] name = Encoding.UTF8.GetBytes(t.name);
+                wr.Write(name.Length);
+                wr.Write(name);
+                Vector3 p = t.localPosition, scale = t.localScale;
+                Quaternion q = t.localRotation;
+                foreach (float v in new[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, scale.x, scale.y, scale.z })
+                {
+                    wr.Write(v);
+                }
+            }
             wr.Flush();
         }
 
