@@ -15,6 +15,10 @@
 
 namespace goi {
 
+// read from the game: Breathe's normalised time as the climb starts, and the frames until the opening's animation ends
+constexpr float BREATH = 4.83817768F;
+constexpr int OPENING = 80;
+
 constexpr int HUB_CLIPS = 30, HUB_BONES = 7, HUB_CURVES = 9, HUB_KEYS = 8, HUB_SPLINE = 119;
 
 // the controller's data; bones run RightHand, RightForeArm, RightArm, RightShoulder, Spine2, Spine1, Spine

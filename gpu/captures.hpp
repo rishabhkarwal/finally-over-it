@@ -14,9 +14,7 @@ inline std::vector<RoutePoint> load_route() {
     std::fclose(f);
     return route;
 }
-// read from the game: Breathe's normalised time as the climb starts, and the frames until the opening's animation ends
-constexpr float32 BREATH = 4.83817768f;
-constexpr int OPENING = 80;
+using goi::BREATH, goi::OPENING;
 struct Case {
     int pattern, first;
 };

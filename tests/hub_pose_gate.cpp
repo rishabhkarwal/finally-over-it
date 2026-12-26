@@ -13,7 +13,7 @@ struct Row {
     float place[2], breath, hub_euler, hand_z, dude_z, hub[2], dt, bone[11][10];
 };
 
-constexpr int OPENING = 80; // frames the opening's animation still plays in, which the port leaves out
+using goi::OPENING; // the port leaves these frames out
 
 int same(float a, float b) {
     return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b) ? 1 : 0;

@@ -75,4 +75,18 @@ inline std::unique_ptr<Game> start_level(const std::string &dir, const std::stri
     return g;
 }
 
+// the hand's animation for games that begin at the level start; they share it, and none may outlast its frames
+struct LevelHand {
+    std::vector<HubAnimation> animation;
+    std::vector<Breath> breath;
+    long from;
+    Hand hand() const { return {animation.data(), breath.data(), from}; }
+};
+
+inline LevelHand level_hand(const std::string &path, const Game &start, long frames) {
+    LevelHand h{load_animation(path), {}, start.frame + OPENING};
+    h.breath = breath_table(h.animation[0], start.frame, BREATH, start.frame + frames + 1, start.dt);
+    return h;
+}
+
 } // namespace goi

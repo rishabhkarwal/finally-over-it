@@ -50,12 +50,9 @@ int main(int argc, char **argv) {
               SPAN = (std::getenv("SPAN") != nullptr) ? std::stoi(std::getenv("SPAN")) : 80;
     auto g = goi::start_level(argv[1], argv[2]);
     // HAND=<hub.bin> gives the Hub the hand's z
-    std::vector<goi::HubAnimation> hand;
-    std::vector<goi::Breath> breath;
+    goi::LevelHand hand;
     if (const char *path = std::getenv("HAND")) {
-        hand = goi::load_animation(path),
-        breath = goi::breath_table(hand[0], g->frame, BREATH, g->frame + CRANE_FRAMES + 1, g->dt);
-        g->hand = {hand.data(), breath.data(), g->frame + OPENING};
+        hand = goi::level_hand(path, *g, CRANE_FRAMES), g->hand = hand.hand();
     }
     static LevelStore level;
     static FrameStore store;

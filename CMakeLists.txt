@@ -102,7 +102,7 @@ target_link_libraries(goi_env PRIVATE goi_sim box2d Threads::Threads)
 
 add_executable(env_gate tests/env_gate.cpp)
 target_link_libraries(env_gate PRIVATE goi_env goi_sim box2d)
-add_test(NAME env_gate COMMAND env_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
+add_test(NAME env_gate COMMAND env_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin ${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 set_tests_properties(env_gate PROPERTIES SKIP_RETURN_CODE 77)
 
 find_package(BLAS REQUIRED)

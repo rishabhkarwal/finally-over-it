@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -91,12 +92,20 @@ class Pool {
 
 } // namespace
 
+constexpr long LONGEST = 480L * 120; // frames a game may last before its reset
+
 struct GoiEnv {
     std::string dir, curves;
+    goi::LevelHand hand;
     std::vector<std::unique_ptr<goi::Game>> games;
     std::unique_ptr<Pool> pool;
     std::string error;
 
+    std::unique_ptr<goi::Game> start() const {
+        auto g = goi::start_level(dir, curves);
+        g->hand = hand.hand();
+        return g;
+    }
     bool parallel(int n, const std::function<void(int)> &f) {
         error = pool->run(n, f);
         return error.empty();
@@ -117,8 +126,8 @@ void goi_env_destroy(GoiEnv *e) {
     delete e;
 }
 
-// `dir` is a frame recording, `curves` the mouse curves; null on failure, with the reason on stderr
-GoiEnv *goi_env_create(const char *dir, const char *curves, int n, int threads) {
+// a frame recording, the mouse curves and the hand's animation; null on failure, with the reason on stderr
+GoiEnv *goi_env_create(const char *dir, const char *curves, const char *hand, int n, int threads) {
     if (n < 1) {
         std::fprintf(stderr, "goi_env_create: %d games; need at least 1\n", n);
         return nullptr;
@@ -131,13 +140,14 @@ GoiEnv *goi_env_create(const char *dir, const char *curves, int n, int threads) 
     try {
         // the first game runs Box2D's one-time static setup before any thread can race on it
         e->games[0] = goi::start_level(e->dir, e->curves);
+        e->hand = goi::level_hand(hand, *e->games[0], LONGEST), e->games[0]->hand = e->hand.hand();
     } catch (const std::exception &x) {
         std::fprintf(stderr, "goi_env_create: %s\n", x.what());
         return nullptr;
     }
     if (!e->parallel(n, [&](int i) {
             if (i > 0) {
-                e->games[i] = goi::start_level(e->dir, e->curves);
+                e->games[i] = e->start();
             }
         })) {
         std::fprintf(stderr, "goi_env_create: %s\n", e->error.c_str());
@@ -152,8 +162,12 @@ int goi_env_step(GoiEnv *e, const float *actions, const int *hold, const unsigne
     return e->parallel(n,
                        [&](int i) {
                            if (reset[i] != 0) {
-                               e->games[i] = goi::start_level(e->dir, e->curves);
+                               e->games[i] = e->start();
                            } else {
+                               if (e->games[i]->frame + hold[i] >= static_cast<long>(e->hand.breath.size())) {
+                                   throw std::runtime_error("game " + std::to_string(i) +
+                                                            " needs a reset: 480 s played");
+                               }
                                const auto k = 2 * static_cast<std::size_t>(i);
                                goi::step(*e->games[i], actions[k], actions[k + 1], hold[i]);
                            }
