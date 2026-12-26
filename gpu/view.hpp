@@ -5,8 +5,10 @@
 struct RoutePoint {
     float32 x, y, s;
 }; // the game's own level spline as a polyline; s is the length up to here
-constexpr int POT_RAYS = 24, TIP_RAYS = 16, AHEAD = 3,
-              VIEW = 2 + CHAIN_BODIES * 7 + 9 + POT_RAYS + TIP_RAYS + 2 * AHEAD;
+// inputs are only ever added at the end, so a net saved with fewer still loads
+constexpr int POT_RAYS = 24, TIP_RAYS = 16, RAYS = POT_RAYS + TIP_RAYS, AHEAD = 3, FIRST_RAY = 2 + CHAIN_BODIES * 7 + 9,
+              FIRST_GRIP = FIRST_RAY + RAYS + 2 * AHEAD, FIRST_NORMAL = FIRST_GRIP + 4 * SCRIPTS + 2,
+              VIEW = FIRST_NORMAL + 2 * RAYS;
 struct View {
     float32 v[VIEW];
     float32 progress, offRoute; // offRoute is -1 once the game is won
@@ -22,9 +24,14 @@ inline uint32 view_flags(const View &y) {
     return b2IsValid(y.progress) ? 0u : NOT_FINITE;
 }
 
-// how far a ray from p along d gets before terrain, as a fraction of its length; terrain bodies never move
-inline float32 ray(const Level &lv, b2Vec2 p, b2Vec2 d) {
+struct Hit {
+    float32 far;   // as a fraction of the ray's length, 1 for no terrain
+    b2Vec2 normal; // of the surface; 0 for no terrain, or when the ray starts inside it
+};
+// how far a ray from p along d gets before terrain; terrain bodies never move
+inline Hit ray(const Level &lv, b2Vec2 p, b2Vec2 d) {
     float32 best = 1.0f;
+    b2Vec2 normal(0.0f, 0.0f);
     const float32 at[2] = {p.x, p.y}, along[2] = {d.x, d.y}, inverse[2] = {1.0f / d.x, 1.0f / d.y};
     for (int i = 0; i < lv.nodeCount;) {
         const TerrainNode node = lv.nodes[i];
@@ -51,6 +58,7 @@ inline float32 ray(const Level &lv, b2Vec2 p, b2Vec2 d) {
         }
         const b2PolygonShape *s = static_cast<const b2PolygonShape *>(shape_of(lv, node.id));
         in = 0.0f, out = best;
+        b2Vec2 face(0.0f, 0.0f);
         for (int k = 0; k < s->m_count; ++k) {
             const b2Vec2 n = s->m_normals[k], v = s->m_vertices[k];
             const float32 gap = n.x * (v.x - p.x) + n.y * (v.y - p.y), speed = n.x * d.x + n.y * d.y;
@@ -59,21 +67,24 @@ inline float32 ray(const Level &lv, b2Vec2 p, b2Vec2 d) {
                     in = 2.0f;
                 }
             } else if (speed < 0.0f) {
-                in = b2Max(in, gap / speed);
+                const float32 enters = gap / speed;
+                if (enters > in) {
+                    in = enters, face = n;
+                }
             } else {
                 out = b2Min(out, gap / speed);
             }
         }
         if (in <= out) {
-            best = in;
+            best = in, normal = face;
         }
     }
-    return best;
+    return {best, normal};
 }
 
-constexpr int RAYS = POT_RAYS + TIP_RAYS, FIRST_RAY = 2 + CHAIN_BODIES * 7 + 9, TIP_AT = 2 + (CHAIN_BODIES - 1) * 7;
-// ray k of the two fans, for a view that already holds the bodies
-inline float32 fan_ray(const Level &lv, const View &y, int k) {
+constexpr int TIP_AT = 2 + (CHAIN_BODIES - 1) * 7;
+// fills in ray k of the two fans, for a view that already holds the bodies
+inline void fan_ray(const Level &lv, View &y, int k) {
     // the fans turn by a fixed angle, so no trig is needed: 1/24 and 1/16 of a circle
     const bool pot = k < POT_RAYS;
     const float32 c = pot ? 0.965925826f : 0.923879533f, s = pot ? 0.258819045f : 0.382683432f;
@@ -81,7 +92,9 @@ inline float32 fan_ray(const Level &lv, const View &y, int k) {
     for (int q = pot ? 0 : POT_RAYS; q < k; ++q) {
         d = b2Vec2(d.x * c - d.y * s, d.x * s + d.y * c);
     }
-    return ray(lv, b2Vec2(y.v[0] + (pot ? 0.0f : y.v[TIP_AT]), y.v[1] + (pot ? 0.0f : y.v[TIP_AT + 1])), d);
+    const Hit hit = ray(lv, b2Vec2(y.v[0] + (pot ? 0.0f : y.v[TIP_AT]), y.v[1] + (pot ? 0.0f : y.v[TIP_AT + 1])), d);
+    y.v[FIRST_RAY + k] = hit.far;
+    y.v[FIRST_NORMAL + 2 * k] = hit.normal.x, y.v[FIRST_NORMAL + 2 * k + 1] = hit.normal.y;
 }
 
 inline b2Vec2 on_route(const RoutePoint *route, int points, float32 s) {
@@ -94,7 +107,7 @@ inline b2Vec2 on_route(const RoutePoint *route, int points, float32 s) {
     return b2Vec2(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
 }
 
-// everything but the rays, which are left at full length
+// everything but the rays, which are left at full length with no surface
 inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int points, const World &w, const Frame &f,
                         View &out) {
     const b2Vec2 p = w.b[fl.chain[1]].xf.p;
@@ -127,11 +140,29 @@ inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int point
         const b2Vec2 q = on_route(route, points, s + float32(4 << k));
         out.v[at++] = q.x - p.x, out.v[at++] = q.y - p.y;
     }
+    // the pot's grip and the hammer's: sliding, touching, and where it caught hold, from its own body
+    for (int k = 0; k < SCRIPTS; ++k) {
+        const Script &g = f.script[k];
+        const b2Vec2 own = w.b[fl.script[k].rb].xf.p;
+        const int n = first_point(g, g.keys);
+        float32 x = 0.0f, y = 0.0f;
+        for (int q = 0; q < n; ++q) {
+            x += g.point[q].x - own.x, y += g.point[q].y - own.y;
+        }
+        const float32 count = float32(b2Max(n, 1));
+        out.v[at++] = float32(g.slide), out.v[at++] = g.keys ? 1.0f : 0.0f;
+        out.v[at++] = x / count, out.v[at++] = y / count;
+    }
+    const b2Vec2 far = on_route(route, points, s + 32.0f);
+    out.v[at++] = far.x - p.x, out.v[at++] = far.y - p.y;
+    while (at < VIEW) {
+        out.v[at++] = 0.0f;
+    }
 }
 inline void view(const Level &lv, const FrameLevel &fl, const RoutePoint *route, int points, const World &w,
                  const Frame &f, View &out) {
     view_bodies(fl, route, points, w, f, out);
     for (int k = 0; k < RAYS; ++k) {
-        out.v[FIRST_RAY + k] = fan_ray(lv, out, k);
+        fan_ray(lv, out, k);
     }
 }

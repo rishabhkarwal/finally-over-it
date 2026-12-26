@@ -91,6 +91,28 @@ class Game {
         named_ = true;
     }
     void control(float (&v)[9]) { give("A", 1), take(v, sizeof v); }
+    // what the pot and the hammer hold on to; the colliders' names are left out
+    void grips(Script (&grip)[SCRIPTS]) {
+        give("K", 1);
+        for (Script &g : grip) {
+            char head[45]; // two pointers, slide, two materials, a pointer, the number of colliders
+            take(head, sizeof head), std::memcpy(&g.keys, head + 41, 4);
+            g.slide = head[16];
+            if (g.keys < 0 || g.keys > KEYS) {
+                throw std::runtime_error("the game holds on to more colliders than the simulator can");
+            }
+            for (int k = 0, at = 0, n = 0; k < g.keys; ++k, at += n) {
+                char key[12];
+                take(key, sizeof key), std::memcpy(&n, key + 8, 4);
+                if (n < 0 || at + n > POINTS) {
+                    throw std::runtime_error("the game holds on to more points than the simulator can");
+                }
+                g.count[k] = uint8(n), take(g.point + at, size_t(n) * sizeof(goi::Vec2));
+            }
+        }
+        int layer = 0;
+        take(&layer, sizeof layer);
+    }
     std::vector<Body> body; // the first seven are the Player chain, in the order of FrameLevel::chain
 
   private:
@@ -125,6 +147,7 @@ void read_game(Game &game, const FrameLevel &fl, World &w, Frame &f) {
     game.control(v);
     f.pc.tip_snapped = v[0] != 0.0f, f.pc.moves_to_skip = int(v[1]), f.pc.wait = v[2], f.pc.hand_speed = v[3];
     f.pc.last_drive = v[4], f.pc.mouse = {v[5], v[6]}, f.pc.anchor = {v[7], v[8]};
+    game.grips(f.script);
 }
 
 int main(int argc, char **argv) {

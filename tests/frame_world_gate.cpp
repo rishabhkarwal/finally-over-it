@@ -6,6 +6,7 @@
 #include "frame_import.hpp"
 #include "captures.hpp"
 #include "throw_player.hpp"
+#include "view.hpp"
 
 // moves the climber and cursor to one of the zone's edges, corners or its middle, with a speed that crosses it
 static void enter_zone(goi::Game &g) {
@@ -23,6 +24,43 @@ static void enter_zone(goi::Game &g) {
     }
     g.pc.anchor.x += d.x, g.pc.anchor.y += d.y;
     g.ending.won = false, g.w.world->SetGravity(b2Vec2(0.0f, s[1] < 358 ? -30.0f : 0.0f));
+}
+// how many of the view's rays differ from Box2D's own ray cast against every terrain polygon
+static int wrong_rays(const LevelStore &level, b2World &world, const View &y) {
+    constexpr float32 NEAR = 1e-3f;
+    int wrong = 0;
+    for (int k = 0; k < RAYS; ++k) {
+        const bool pot = k < POT_RAYS;
+        const double turn = 2 * M_PI * (pot ? double(k) / POT_RAYS : double(k - POT_RAYS) / TIP_RAYS);
+        const b2Vec2 from(y.v[0] + (pot ? 0.0f : y.v[TIP_AT]), y.v[1] + (pot ? 0.0f : y.v[TIP_AT + 1]));
+        const float32 length = pot ? 12.0f : 4.0f, far = y.v[FIRST_RAY + k];
+        const b2Vec2 normal(y.v[FIRST_NORMAL + 2 * k], y.v[FIRST_NORMAL + 2 * k + 1]);
+        const b2RayCastInput in{from, from + length * b2Vec2(float32(std::cos(turn)), float32(std::sin(turn))), 1.0f};
+        float32 best = 1.0f;
+        bool same = far == 1.0f && normal.LengthSquared() == 0.0f;
+        for (b2Body *b = world.GetBodyList(); b != nullptr; b = b->GetNext()) {
+            for (b2Fixture *f = b->GetFixtureList(); f != nullptr; f = f->GetNext()) {
+                if (f->m_proxyCount == 0) {
+                    continue;
+                }
+                const ProxyInfo &info = level.proxy[size_t(f->m_proxies[0].proxyId)];
+                if (info.mover >= 0 || info.sensor != 0u || info.circle != 0u) {
+                    continue;
+                }
+                b2RayCastOutput hit;
+                if (f->TestPoint(from)) {
+                    hit = {b2Vec2(0.0f, 0.0f), 0.0f};
+                } else if (!f->RayCast(&hit, in, 0)) {
+                    continue;
+                }
+                best = b2Min(best, hit.fraction);
+                // two faces can meet where the ray lands, and either is right
+                same |= b2Abs(hit.fraction - far) < NEAR && (hit.normal - normal).Length() < NEAR;
+            }
+        }
+        wrong += static_cast<int>(!same || b2Abs(best - far) > NEAR);
+    }
+    return wrong;
 }
 #ifdef __aarch64__
 static void flush_subnormals(bool on) {
@@ -85,6 +123,8 @@ int main(int argc, char **argv) {
     std::srand(pattern < 3 ? 1 : unsigned(pattern));
     int bad = 0, entries = 0, records = 0, keys = 0, points = 0, snaps = 0, zero = 0, low = 0, wins = 0, jumps = 0;
     uint32 mask = 0;
+    const RoutePoint route[2] = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}}; // the rays do not use it
+    int rays = 0, hits = 0, wrongRays = 0;
     for (int n = 0; n < frames; n++) {
         const auto [dx, dy] = mouse_at(pattern, n);
         const bool thrown = pattern > 2 && n % SPAN == 0;
@@ -144,6 +184,12 @@ int main(int argc, char **argv) {
             std::printf("  pattern %d frame %d: observations differ\n", pattern, n);
             return 1;
         }
+        if (n % 100 == 0) {
+            View y;
+            view(level.lv, store.fl, route, 2, mine, f, y);
+            rays += RAYS, wrongRays += wrong_rays(level, *g->w.world, y);
+            hits += int(std::count_if(y.v + FIRST_RAY, y.v + FIRST_RAY + RAYS, [](float32 q) { return q < 1.0f; }));
+        }
         if ((mine.overflow | f.overflow) != 0u) {
             std::printf("  pattern %d frame %d: overflow %x %x\n", pattern, n, mine.overflow, f.overflow);
             return 1;
@@ -163,8 +209,9 @@ int main(int argc, char **argv) {
                 "%d points; %d hammer returns\n",
                 sizeof(World), sizeof(Frame), pattern, frames, bad, entries, (mask >> 4) + 1, records, keys, points,
                 snaps);
+    std::printf("  %d rays, %d hit terrain, %d differ from Box2D's\n", rays, hits, wrongRays);
     if (pattern > 7) {
         std::printf("  zone: %d enters, %d low exits, %d wins, %d teleports\n", zero, low, wins, jumps);
     }
-    return static_cast<int>(bad != 0 || ((out != nullptr) && (std::fclose(out) != 0)));
+    return static_cast<int>(bad != 0 || wrongRays != 0 || ((out != nullptr) && (std::fclose(out) != 0)));
 }
