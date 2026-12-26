@@ -1,6 +1,7 @@
 // looks for faster ways up with no route to follow: keeps the earliest arrival in every cell of the level, starts again
 // from any of them and tries moves. A known climb fills the first cells, so an earlier arrival on it is a time saving
 // usage: CLOCK= BREATH_AT= explore_gpu <ppo.bin> <climb.moves> <out dir> <minutes> <worlds> <frames.bin>...
+// PRACTISE="<y from> <y to>" starts only in that part of the level, or from a saving to carry it on up the climb
 #define SURE // worlds where the game would read leftover memory are dropped
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
@@ -30,6 +31,7 @@ struct Cell {
 struct Square { // 4 m of the level; all of them get an equal share of the starts, however many cells they hold
     std::vector<Cell *> cells;
     long picks = 0;
+    bool open = false; // in the part being practised
 };
 
 int main(int argc, char **argv) {
@@ -43,6 +45,11 @@ int main(int argc, char **argv) {
     const int n = std::atoi(argv[5]);
     const size_t many = size_t(n);
     std::filesystem::create_directories(dir);
+    float low = -b2_maxFloat, high = b2_maxFloat;
+    if (const char *part = std::getenv("PRACTISE");
+        part && (std::sscanf(part, "%f %f", &low, &high) != 2 || !(low < high))) {
+        throw std::runtime_error("PRACTISE needs two heights, the lower one first");
+    }
     Captures c(argv + 6);
     if (c.at[0].first != 0) {
         throw std::runtime_error("the first capture is not the level start");
@@ -67,7 +74,10 @@ int main(int argc, char **argv) {
         const uint64_t key = cell_of(v, SPEED);
         auto at = cells.find(key);
         if (at == cells.end()) {
-            std::vector<Cell *> &all = squares[int(std::floor(v.v[0] / 4)) * 4096 + int(std::floor(v.v[1] / 4))].cells;
+            Square &square = squares[int(std::floor(v.v[0] / 4)) * 4096 + int(std::floor(v.v[1] / 4))];
+            const float floor = 4 * std::floor(v.v[1] / 4);
+            square.open = floor + 4 > low && floor < high;
+            std::vector<Cell *> &all = square.cells;
             size_t place = all.size();
             if (place >= PER_SQUARE) {
                 int latest = time;
@@ -201,7 +211,13 @@ int main(int argc, char **argv) {
         std::vector<Square *> square;
         std::vector<double> up_to;
         for (auto &[key, s] : squares) {
-            square.push_back(&s), up_to.push_back((up_to.empty() ? 0.0 : up_to.back()) + 1 / std::sqrt(1.0 + s.picks));
+            if (s.open) {
+                square.push_back(&s);
+                up_to.push_back((up_to.empty() ? 0.0 : up_to.back()) + 1 / std::sqrt(1.0 + s.picks));
+            }
+        }
+        if (square.empty()) {
+            throw std::runtime_error("the climb never enters the part to practise");
         }
         std::vector<Cell *> ahead;
         for (const auto &[key, was] : on_climb) {
