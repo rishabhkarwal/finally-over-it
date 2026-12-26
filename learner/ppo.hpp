@@ -209,6 +209,13 @@ class Ppo {
         }
     }
 
+    // a known climb to copy: its raw inputs and actions join every minibatch, pulling the policy's mean towards them
+    void demonstrate(std::vector<float> raw, std::vector<float> action, float weight) {
+        demo_raw_ = std::move(raw);
+        demo_action_ = std::move(action);
+        demo_weight_ = weight;
+    }
+
     // samples actions for n normalised inputs, or takes the mean when `greedy`
     void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
         policy.forward(params.data(), x, n, policy_work_);
@@ -258,10 +265,12 @@ class Ppo {
         std::iota(order.begin(), order.end(), 0);
         PpoStats total;
         std::vector<float> grad(params.size());
+        const std::vector<float> demo = demo_inputs();
         for (int epoch = 0; epoch < config.epochs; epoch++) {
             std::shuffle(order.begin(), order.end(), rng);
             for (int at = 0; at + config.minibatch <= n; at += config.minibatch) {
                 gather(r, advantage, target, std::span(order).subspan(at, config.minibatch));
+                append(demo);
                 std::fill(grad.begin(), grad.end(), 0.0F);
                 PpoStats s;
                 loss(batch_, &s, grad.data());
@@ -277,8 +286,9 @@ class Ppo {
     }
 
     struct Batch {
-        int n;
+        int n; // samples; the rows after them are the demonstration, with inputs and actions only
         std::vector<float> x, action, logp, advantage, target;
+        int demos = 0;
     };
     struct Loss {
         float policy, value, kl, clipped, entropy;
@@ -313,12 +323,25 @@ class Ppo {
                 std::abs(ratio - 1.0F) > c.clip ? 1.0F : 0.0F, entropy};
     }
 
+    // one demonstrated action: half the squared distance of the mean, whatever the spread
+    static float demo_loss(const PpoConfig &c, float weight, const float *y, const float *action, float *dy) {
+        float loss = 0;
+        for (int a = 0; a < c.actions; a++) {
+            const float gap = y[a] - action[a];
+            loss += 0.5F * weight * gap * gap;
+            dy[a] = weight * gap;
+            dy[c.actions + a] = 0;
+        }
+        return loss;
+    }
+
     // the mean loss over a batch, and its gradient if `grad` is given
     double loss(const Batch &b, PpoStats *stats, float *grad) {
         const int actions = config.actions;
-        policy.forward(params.data(), b.x.data(), b.n, policy_work_);
+        const int rows = b.n + b.demos;
+        policy.forward(params.data(), b.x.data(), rows, policy_work_);
         critic.forward(params.data() + policy.size(), b.x.data(), b.n, critic_work_);
-        std::vector<float> dpolicy(static_cast<std::size_t>(b.n) * policy.out), dvalue(b.n);
+        std::vector<float> dpolicy(static_cast<std::size_t>(rows) * policy.out), dvalue(b.n);
         double policy_loss = 0;
         double value_loss = 0;
         double kl = 0;
@@ -335,8 +358,14 @@ class Ppo {
             clipped += s.clipped;
             entropy += s.entropy;
         }
+        double copied = 0;
+        for (int i = b.n; i < rows; i++) {
+            const auto at = static_cast<std::size_t>(i);
+            copied += demo_loss(config, demo_weight_ / static_cast<float>(b.demos), &policy_work_.y[at * policy.out],
+                                &b.action[at * actions], &dpolicy[at * policy.out]);
+        }
         if (grad != nullptr) {
-            policy.backward(params.data(), b.x.data(), dpolicy.data(), b.n, policy_work_, grad);
+            policy.backward(params.data(), b.x.data(), dpolicy.data(), rows, policy_work_, grad);
             critic.backward(params.data() + policy.size(), b.x.data(), dvalue.data(), b.n, critic_work_,
                             grad + policy.size());
         }
@@ -348,7 +377,7 @@ class Ppo {
                       static_cast<float>(entropy / b.n / actions),
                       1};
         }
-        return (policy_loss + config.value_weight * value_loss) / b.n - config.entropy * entropy / b.n;
+        return (policy_loss + config.value_weight * value_loss) / b.n - config.entropy * entropy / b.n + copied;
     }
 
     // written beside the target and renamed, so a crash never leaves half a checkpoint
@@ -394,6 +423,8 @@ class Ppo {
     Header header_{2, config.inputs, config.actions, config.hidden};
     Mlp::Work policy_work_, critic_work_;
     Batch batch_;
+    std::vector<float> demo_raw_, demo_action_;
+    float demo_weight_ = 0;
 
     static void check(bool ok, const std::string &what) {
         if (!ok) {
@@ -415,6 +446,16 @@ class Ppo {
         for (auto *v : {&params, &moment_, &variance_}) {
             f(v->data(), v->size() * sizeof(float));
         }
+    }
+    [[nodiscard]] std::vector<float> demo_inputs() const {
+        std::vector<float> x(demo_raw_.size());
+        normalise(demo_raw_.data(), static_cast<int>(x.size()) / config.inputs, x.data());
+        return x;
+    }
+    void append(const std::vector<float> &demo) {
+        batch_.demos = static_cast<int>(demo.size()) / config.inputs;
+        batch_.x.insert(batch_.x.end(), demo.begin(), demo.end());
+        batch_.action.insert(batch_.action.end(), demo_action_.begin(), demo_action_.end());
     }
     static void add(PpoStats &total, const PpoStats &s) {
         total.policy_loss += s.policy_loss;

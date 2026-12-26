@@ -106,10 +106,16 @@ template <class Learner> struct Eyes {
     }
 };
 
-// play a climb's moves: the action at which it first reached each metre of the route, and its states as starts
-inline std::vector<float> follow(const Captures &c, const Start &first, const char *path, Archive &starts) {
+struct Climb {
+    std::vector<float> reached;      // the action at which it first reached each metre of the route
+    std::vector<float> seen, action; // what it saw before each action, and the action
+};
+
+// play a climb's moves, keeping its states as starts
+inline Climb follow(const Captures &c, const Start &first, const char *path, Archive &starts) {
     Env env(c, 64);
-    std::vector<float> reached;
+    Climb climb;
+    std::vector<float> &reached = climb.reached;
     std::vector<std::pair<int, const Start *>> all;
     for (int t = 0; t < env.n; ++t) {
         all.push_back({t, &first});
@@ -121,8 +127,10 @@ inline std::vector<float> follow(const Captures &c, const Start &first, const ch
     bool won = false;
     float best = 0.0f;
     for (; f && !won && std::fread(frame, sizeof frame, 1, f) == 1; ++s) {
-        std::fill_n(env.mouse(), env.n, frame[0]), env.step(HOLD);
         const View &v = env.views()[0];
+        climb.seen.insert(climb.seen.end(), v.v, v.v + VIEW);
+        climb.action.insert(climb.action.end(), {frame[0].x / MOUSE, frame[0].y / MOUSE});
+        std::fill_n(env.mouse(), env.n, frame[0]), env.step(HOLD);
         won = v.offRoute < 0.0f, best = std::max(best, v.progress);
         while (float(reached.size()) <= best) {
             reached.push_back(float(s + 1));
@@ -135,7 +143,7 @@ inline std::vector<float> follow(const Captures &c, const Start &first, const ch
     if (!f || std::fclose(f) || !won) {
         throw std::runtime_error(std::string(path) + " is missing or does not win");
     }
-    return reached;
+    return climb;
 }
 
 // a climb for tools/play to replay: its moves, one a frame, and the pot after every action
@@ -216,11 +224,19 @@ template <class Learner> int train(int argc, char **argv) {
                         : size_t(EPISODE) + 1;
     // CLIMB=<moves> with CLOCK and BREATH_AT: races a known climb; ground pays the time that climb took to cover it,
     // its states are starts too, and the sections where the net loses most time to it get the most practice
+    // IMITATE=<weight> also pulls the policy towards what that climb did in each of its states
     std::vector<float> pace; // actions the climb took to reach each metre of the route
     Archive raced;
+    Climb known;
     if (const char *path = std::getenv("CLIMB")) {
-        pace = follow(c, first, path, raced);
+        known = follow(c, first, path, raced), pace = known.reached;
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
+    }
+    if (const char *weight = std::getenv("IMITATE")) {
+        if (pace.empty()) {
+            throw std::runtime_error("IMITATE needs a CLIMB");
+        }
+        ppo.demonstrate(known.seen, known.action, float(std::atof(weight)));
     }
     const float cost = pace.empty() ? 0.002f * float(HOLD) / 4 : 0.01f; // of an action
     // a fall worth 0 would beat being stuck, whose value is below 0
@@ -450,7 +466,19 @@ template <class Learner> int train(int argc, char **argv) {
                     row += " " + std::to_string(b * int(BIN)) + ":" + std::to_string(int(rate[size_t(b)] * 100));
                 }
             }
-            std::puts(row.c_str()), std::fflush(stdout);
+            std::puts(row.c_str());
+            if (const int shown = int(known.action.size() / 2)) {
+                std::vector<float> x(known.seen.size()), a(known.action.size()), logp(static_cast<size_t>(shown)),
+                    value(static_cast<size_t>(shown));
+                ppo.normalise(known.seen.data(), shown, x.data());
+                ppo.act(x.data(), shown, a.data(), logp.data(), value.data(), true);
+                double apart = 0;
+                for (size_t k = 0; k < a.size(); ++k) {
+                    apart += std::pow(double(a[k] - known.action[k]), 2);
+                }
+                std::printf("rms distance from the climb's actions: %.3f\n", std::sqrt(apart / double(a.size())));
+            }
+            std::fflush(stdout);
         }
     }
     ppo.save(net), archive.save(kept);

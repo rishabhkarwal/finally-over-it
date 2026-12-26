@@ -147,9 +147,9 @@ template <class R> class PpoCudaOf : public goi::Ppo {
     // the gradient of one batch, for checking against the CPU's
     goi::PpoStats gradient(const Batch &b, std::vector<float> &grad) {
         const size_t n = size_t(b.n);
-        lay(b.x.data(), b.n, x_), a_.put(b.action.data(), b.action.size());
+        lay(b.x.data(), b.n + b.demos, x_), a_.put(b.action.data(), b.action.size());
         l_.put(b.logp.data(), n), v_.put(b.advantage.data(), n), t_.put(b.target.data(), n);
-        const goi::PpoStats s = loss_gradient(b.n);
+        const goi::PpoStats s = loss_gradient(b.n, b.demos);
         grad.resize(params.size()), g_.get(grad.data(), grad.size());
         return s;
     }
@@ -164,8 +164,19 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         const R *rx = rx_.p;
         const float *ra = ra_.put(r.action.data(), r.action.size()), *rl = rl_.put(r.logp.data(), r.logp.size());
         const float *rv = rv_.put(advantage.data(), advantage.size()), *rt = rt_.put(target.data(), target.size());
-        R *x = x_.room(size_t(m) * row);
-        float *a = a_.room(size_t(m) * actions), *l = l_.room(m), *v = v_.room(m), *t = t_.room(m);
+        // the demonstration waits after the picked samples and never moves
+        const std::vector<float> demo = demo_inputs();
+        const int demos = int(demo.size()) / config.inputs;
+        R *x = x_.room(size_t(m + demos) * row);
+        float *a = a_.room(size_t(m + demos) * actions);
+        if (demos) {
+            Buffer<R> laid;
+            const R *from = lay(demo.data(), demos, laid);
+            CK(cudaMemcpy(x + size_t(m) * row, from, size_t(demos) * row * sizeof(R), cudaMemcpyDeviceToDevice));
+            CK(cudaMemcpy(a + size_t(m) * actions, demo_action_.data(), demo_action_.size() * sizeof(float),
+                          cudaMemcpyHostToDevice));
+        }
+        float *l = l_.room(m), *v = v_.room(m), *t = t_.room(m);
         std::vector<int> order(n);
         std::iota(order.begin(), order.end(), 0);
         goi::PpoStats total;
@@ -187,7 +198,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
                 const int groups = row / 8;
                 each_of(m * groups,
                         [=] __device__(int i) { some[i] = all[size_t(pick[at + i / groups]) * groups + i % groups]; });
-                const goi::PpoStats s = loss_gradient(m);
+                const goi::PpoStats s = loss_gradient(m, demos);
                 if (s.kl > config.target_kl) {
                     return mean_of(total);
                 }
@@ -340,32 +351,44 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         gemm(main_, CUBLAS_OP_N, CUBLAS_OP_T, H, net.in + 1, n, d1, row, x, wide(net.in), grad, H, mean);
     }
     // the batch waits in x_, a_, l_, v_ and t_; the gradient goes to g_
-    goi::PpoStats loss_gradient(int n) {
+    goi::PpoStats loss_gradient(int n, int demos) {
         if (one_.n < size_t(n)) {
             one_.put(std::vector<float>(size_t(n), 1.0f).data(), size_t(n));
         }
-        forward(main_, policy, q_.p, x_.p, n, pw_), forward(main_, critic, q_.p + policy.size(), x_.p, n, cw_);
+        forward(main_, policy, q_.p, x_.p, n + demos, pw_), forward(main_, critic, q_.p + policy.size(), x_.p, n, cw_);
         const goi::PpoConfig c = config;
         const int out = policy.out;
         if (out > 8) {
             throw std::runtime_error("at most 4 actions fit the loss kernel");
         }
         const float *y = pw_.y.p, *value = cw_.y.p, *a = a_.p, *l = l_.p, *v = v_.p, *t = t_.p;
-        R *dy = dp_.room(size_t(n) * out), *dv = dv_.room(n);
+        R *dy = dp_.room(size_t(n + demos) * out), *dv = dv_.room(n);
         float *stats = sample_.room(size_t(n + 1) * 5);
         each_of(n, [=] __device__(int i) {
-            const auto kept = [n](float d) { return R(fminf(fmaxf(d * float(n), -6e4f), 6e4f)); };
+            const auto kept = [](float d, int rows) { return R(fminf(fmaxf(d * float(rows), -6e4f), 6e4f)); };
             float slope[8], slopeV;
             const Loss s = sample_loss(c, n, y + i * out, value[i], a + i * c.actions, l[i], v[i], t[i], slope, slopeV);
             for (int k = 0; k < out; ++k) {
-                dy[i * out + k] = kept(slope[k]);
+                dy[i * out + k] = kept(slope[k], n + demos);
             }
-            dv[i] = kept(slopeV);
+            dv[i] = kept(slopeV, n);
             float *to = stats + i * 5;
             to[0] = s.policy, to[1] = s.value, to[2] = s.kl, to[3] = s.clipped, to[4] = s.entropy;
         });
+        const float weight = demo_weight_ / float(std::max(demos, 1));
+        each_of(std::max(demos, 1), [=] __device__(int i) {
+            if (i >= demos) {
+                return;
+            }
+            const int at = (n + i) * out;
+            float slope[8];
+            demo_loss(c, weight * float(n + demos), y + at, a + (n + i) * c.actions, slope);
+            for (int k = 0; k < out; ++k) {
+                dy[at + k] = R(fminf(fmaxf(slope[k], -6e4f), 6e4f));
+            }
+        });
         float *g = g_.room(params.size());
-        backward(policy, q_.p, x_.p, dy, n, pw_, g),
+        backward(policy, q_.p, x_.p, dy, n + demos, pw_, g),
             backward(critic, q_.p + policy.size(), x_.p, dv, n, cw_, g + policy.size());
         const float mean = 1.0f / float(n), zero = 0.0f;
         CB(cublasSgemv(main_.blas, CUBLAS_OP_N, 5, n, &mean, stats, 5, one_.p, 1, &zero, stats + size_t(n) * 5, 1));

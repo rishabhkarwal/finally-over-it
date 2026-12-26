@@ -21,13 +21,19 @@ void gradient() {
         v.resize(n);
         std::generate(v.begin(), v.end(), [&] { return normal(ppo.rng); });
     };
-    fill(b.x, 64 * 5);
+    constexpr int DEMOS = 9;
+    b.demos = DEMOS;
+    ppo.demonstrate({}, {}, 0.7F);
+    fill(b.x, (64 + DEMOS) * 5);
     fill(b.advantage, 64);
     fill(b.target, 64);
     b.action.resize(128);
     b.logp.resize(64);
     std::vector<float> value(64);
     ppo.act(b.x.data(), 64, b.action.data(), b.logp.data(), value.data());
+    for (int i = 0; i < 2 * DEMOS; i++) {
+        b.action.push_back(normal(ppo.rng));
+    }
     // some samples end up clipped and some not
     for (float &p : b.logp) {
         p += 0.3F * normal(ppo.rng);

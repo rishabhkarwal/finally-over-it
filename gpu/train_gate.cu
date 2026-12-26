@@ -80,14 +80,20 @@ int main(int argc, char **argv) {
                       {r.logp.begin(), r.logp.begin() + 4096},
                       {r.reward.begin(), r.reward.begin() + 4096},
                       {r.next_value.begin(), r.next_value.begin() + 4096}};
+    // demonstrated rows follow the samples
+    const std::vector<float> shown(r.x.end() - 300 * VIEW, r.x.end()), done(r.action.end() - 600, r.action.end());
+    b.demos = 300;
+    b.x.insert(b.x.end(), shown.begin(), shown.end()), b.action.insert(b.action.end(), done.begin(), done.end());
     std::vector<float> want(cpu.params.size()), got;
     goi::PpoStats s;
+    cpu.demonstrate(shown, done, 0.7f), gpu.demonstrate(shown, done, 0.7f);
     cpu.loss(b, &s, want.data());
     const goi::PpoStats g = gpu.gradient(b, got);
     expect(apart(got, want) < 1e-5, "gradient apart", apart(got, want));
     expect(std::abs(g.kl - s.kl) < 1e-5 && std::abs(g.value_loss - s.value_loss) < 1e-4 && g.clipped > 0, "kl apart",
            g.kl - s.kl);
     PpoCuda rounded(c, 5);
+    rounded.demonstrate(shown, done, 0.7f);
     std::vector<float> near;
     rounded.gradient(b, near);
     expect(apart(near, want) < 1e-2, "gradient in 16 bits apart", apart(near, want));
