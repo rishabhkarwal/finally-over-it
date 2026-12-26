@@ -339,19 +339,17 @@ template <class Learner> int train(int argc, char **argv) {
                     if (!r.done[at + i]) {
                         continue;
                     }
-                    if (fromStart[i]) {
+                    if (fromStart[i] && !staggered[i]) {
                         reached.push_back(best[i]);
                         if (reached.size() > 500) {
                             reached.pop_front();
                         }
-                        if (!staggered[i]) {
-                            climbs.push_back(won[i] ? age[i] + 1 : 0); // a win ends before its action is counted
-                        }
+                        climbs.push_back(won[i] ? age[i] + 1 : 0); // a win ends before its action is counted
                         if (climbs.size() > 2000) {
                             climbs.pop_front();
                         }
                     }
-                    if (startBin[i] >= 0) {
+                    if (startBin[i] >= 0 && !staggered[i]) {
                         rate[size_t(startBin[i])] +=
                             0.01f * (float(won[i] || best[i] > startAt[i] + GAIN) - rate[size_t(startBin[i])]);
                     }
