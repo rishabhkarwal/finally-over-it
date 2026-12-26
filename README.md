@@ -1,18 +1,17 @@
 # Finally Over It
 
-*Getting Over It with Bennett Foddy*, climbed in **49.97 seconds** in the real game. A neural network and a search found the climb in a C++ copy of the game's physics.
+*Getting Over It with Bennett Foddy*, climbed in **55.73 seconds** in the real game. A neural network and a search found the climb in a C++ copy of the game's physics.
 
 | Climb | Time |
 |---|---|
-| Network and search | **49.97 s** |
-| Human record, Oyama Takeshi | 52.23 s |
-| Network playing live | 52.80 s |
+| Network and search | **55.73 s** |
+| Human record, Oyama Takeshi | 58.326 s |
 
-All three are from the real game, and stop when the pot passes height 467, just before the credits. I timed the record to the same point. On the leaderboard's own clock it's 58.326 s.
+Both are timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs, from the end of the loading screen until the credits start. About 5.5 s of that is the start, when the character wakes up and can't move.
 
-The 49.97 s climb is a replay. It moves the mouse up to 30 times a second with no limit on hand speed, and it only works from one exact start. I haven't tested how much timing error it can take. A check of all 6,020 physics steps found no clipping, but no moderator has looked at it.
+The 55.73 s climb is a replay. It moves the mouse up to 30 times a second with no limit on hand speed, and it only works from one exact start. I haven't tested how much timing error it can take. A check of all 6,020 physics steps found no clipping, but no moderator has looked at it.
 
-Next I want a climb that a person could do.
+The network can also play the real game live, with no plan. Its best climb that way reached height 467, just before the credits, at 59.70 s. Next I want a climb that a person could do.
 
 ## How it works
 
@@ -29,13 +28,15 @@ There's one gap I know of. When the contact solver drops one of two contact poin
 |---|---|
 | `sim/` | Simulator, header-only |
 | `env/` | C interface that steps a batch of games on several threads |
-| `learner/` | PPO on the CPU |
+| `gpu/` | The same simulator packed for GPUs, with the CUDA trainer and climb search |
+| `metal/` | Metal version of the GPU simulator and trainer, translated from `gpu/` |
+| `learner/` | PPO on the CPU, and the training loop shared by the GPU trainers |
 | `plugin/` | BepInEx plugin for the real game |
-| `tools/` | Client, state recorder and installer for the plugin |
+| `tools/` | Client, state recorder and installer for the plugin; live player, splits display and clip check |
 | `tests/` | Checks run by CTest |
 | `third_party/box2d/` | Box2D 2.3.0; each change to match the game is marked `// game:` |
 
-The GPU simulator, the GPU trainer and the search aren't here yet, so this can't reproduce the 49.97 s climb by itself.
+The level, the animation curves, the recordings and the climb itself aren't included, and neither are the tools that convert them. Training, search and playback need them, so a fresh clone builds but can't reproduce the 55.73 s climb.
 
 ## Build
 
@@ -58,12 +59,26 @@ Everything builds with `-ffp-contract=off -fno-fast-math`, because the game roun
 | `frame_gate`, `frame_gate_snap`, `frame_gate_climb` | whole recorded game frames, including script callbacks |
 | `player_control_gate`, `curve_gate`, `transform_gate`, `hub_pose_gate` | one part of the game each, against recorded values |
 | `level_start_gate`, `ending_gate`, `env_gate` | the level start, the ending and the batch interface |
+| `frame_world_gate_0` to `_13` | the GPU simulator, built for the CPU, against stock Box2D frame by frame |
 | `ppo_gate` | the learner |
 
 Tests that compare against the game need recordings of it. Those aren't included, so the tests are skipped without them.
+
+The GPU programs build separately:
+
+```sh
+gpu/build.sh train      # or policy, search, train_gate; needs CUDA and clang
+metal/build.sh train    # or policy, frame_gate; needs macOS
+```
+
+`CUDA_HOME`, `ARCH` and `BLAS` set the CUDA folder, the GPU generation and the BLAS library.
 
 ## Plugin
 
 Needs your own copy of the game, BepInEx 5 and the .NET SDK. `tools/install-instance` builds the plugin and installs it into a separate copy of the game under `~/goi_instances`. It does nothing until its config file sets a port.
 
-No game files are included. Unofficial, and not affiliated with or endorsed by Bennett Foddy.
+## Licence
+
+Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt). No game files are included, and you need your own copy of the game.
+
+Unofficial, and not affiliated with or endorsed by Bennett Foddy.
