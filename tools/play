@@ -5,7 +5,7 @@
 # with REPLAY=<climb.moves> and a net it plays that climb, its .pot beside it, and the net takes over only if the pot leaves it
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
-# LIVE and REPLAY race a see-through ghost: the fastest other win, or GHOST=<win.ghost>; GHOST= shows none
+# LIVE and REPLAY race a see-through ghost: the world record, else the fastest other win; GHOST=<file>, or none if empty
 # with a ghost, keys 1 to 4 choose the view: you, the ghost, the leader, or both
 # with FULLSCREEN=1 the game fills the main display
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
@@ -60,7 +60,9 @@ grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game ne
 [ -n "${SHOW:-}${LIVE:-}" ] && python3 tools/splits.py >/dev/null
 if [ -n "${LIVE:-}" ]; then
     own=$(basename "${REPLAY:-none}" .moves)
-    export GHOST="${GHOST-$(find run_logs/show/wins -name '*.ghost' ! -name "$own.ghost" | sort -t/ -k4 -n | head -1)}"
+    ghost=run_logs/show/wr.ghost
+    [ -f $ghost ] || ghost=$(find run_logs/show/wins -name '*.ghost' ! -name "$own.ghost" | sort -t/ -k4 -n | head -1)
+    export GHOST="${GHOST-$ghost}"
     timeout 700 build/live "$1" recs/opening.bin 9101 recs/start.bin &
 elif [ -n "${SHOW:-}" ]; then
     timeout 400 python3 tools/show.py "$W/moves.bin" "$SHOW" 9101 &
