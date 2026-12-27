@@ -1,22 +1,22 @@
 # Finally Over It
 
-*Getting Over It with Bennett Foddy*, climbed in **55.73 seconds** in the real game. A neural network and a search found the climb in a C++ copy of the game's physics.
+*Getting Over It with Bennett Foddy*, climbed in **48.65 seconds** in the real game. A neural network and a search found the climb in a C++ copy of the game's physics.
 
 | Climb | Time |
 |---|---|
-| Network and search | **55.73 s** |
+| Network and search | **48.65 s** |
 | Human record, Oyama Takeshi | 58.326 s |
 
 Both are timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs, from the end of the loading screen until the credits start. About 5.5 s of that is the start, when the character wakes up and can't move.
 
-The 55.73 s climb is a replay. It moves the mouse up to 30 times a second with no limit on hand speed, and it only works from one exact start. I haven't tested how much timing error it can take. A check of all 6,020 physics steps found no clipping, but no moderator has looked at it.
+The 48.65 s climb is a replay. It moves the mouse up to 30 times a second with no limit on hand speed, and it only works from one exact start. I haven't tested how much timing error it can take. A check of all 5,180 physics steps found no clipping, but no moderator has looked at it.
 
 The network can also play the real game live, with no plan. Its best climb that way reached height 467, just before the credits, at 59.70 s. Next I want a climb that a person could do.
 
 ## How it works
 
 1. I rebuilt the game's physics (Box2D 2.3.0 with Unity's changes) and scripts in C++, and checked them bit for bit against the real game
-2. PPO trains a network that sees 106 numbers about the bodies and the terrain nearby and returns a mouse move
+2. PPO trains a network that sees 196 numbers about the bodies, the hammer's grip and the terrain nearby and returns a mouse move
 3. A search uses the network to find faster climbs
 4. A plugin runs the real game one physics step at a time and sets the mouse on each one
 
@@ -32,11 +32,11 @@ There's one gap I know of. When the contact solver drops one of two contact poin
 | `metal/` | Metal version of the GPU simulator and trainer, translated from `gpu/` |
 | `learner/` | PPO on the CPU, and the training loop shared by the GPU trainers |
 | `plugin/` | BepInEx plugin for the real game |
-| `tools/` | Client, state recorder and installer for the plugin; live player, splits display and clip check |
+| `tools/` | Client, state recorder and installer for the plugin; live player, split times and clip check |
 | `tests/` | Checks run by CTest |
 | `third_party/box2d/` | Box2D 2.3.0; files changed to match the game are marked `// game:`, other changes `// goi:` |
 
-The level, the animation curves, the recordings and the climb itself aren't included, and neither are the tools that convert them. Training, search and playback need them, so a fresh clone builds but can't reproduce the 55.73 s climb. The code does hold some of the game's constants, such as the positions of the gravity wells and teleporters.
+The level, the animation curves, the recordings and the climb itself aren't included, and neither are the tools that convert them. Training, search and playback need them, so a fresh clone builds but can't reproduce the 48.65 s climb. The code does hold some of the game's constants, such as the positions of the gravity wells and teleporters.
 
 ## Build
 
@@ -76,6 +76,8 @@ metal/build.sh train    # or policy, frame_gate; needs macOS
 ## Plugin
 
 Needs your own copy of the game, BepInEx 5 and the .NET SDK. `tools/install-instance` builds the plugin and installs it into a separate copy of the game under `~/goi_instances`. It does nothing until its config file sets a port.
+
+It can show split times and race a see-through ghost of an earlier climb. Keys 1 to 4 choose the view: you, the ghost, the leader or both. The ghosts and split positions aren't included.
 
 ## Licence
 
