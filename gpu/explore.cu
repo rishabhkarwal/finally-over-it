@@ -2,6 +2,7 @@
 // from any of them and tries moves. A known climb fills the first cells, so an earlier arrival on it is a time saving
 // usage: CLOCK= BREATH_AT= explore_gpu <ppo.bin> <climb.moves> <out dir> <minutes> <worlds> <frames.bin>...
 // PRACTISE="<y from> <y to>" starts only in that part of the level, or from a saving to carry it on up the climb
+// WAYS="<way.moves> ..." also fills cells from the savings of earlier runs
 #define SURE // worlds where the game would read leftover memory are dropped
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
@@ -9,6 +10,7 @@
 #include "clock.hpp"
 #include "climb.hpp"
 #include <algorithm>
+#include <sstream>
 #include <unordered_map>
 
 constexpr int LEG = 12;            // actions tried from a cell before going back to another
@@ -55,14 +57,18 @@ int main(int argc, char **argv) {
         throw std::runtime_error("the first capture is not the level start");
     }
     start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
-    std::vector<b2Vec2> known;
-    std::FILE *f = std::fopen(argv[2], "rb");
-    for (b2Vec2 frame[HOLD]; f && std::fread(frame, sizeof frame, 1, f) == 1;) {
-        known.push_back(frame[0]);
-    }
-    if (!f || known.empty() || std::fclose(f)) {
-        throw std::runtime_error(std::string("cannot read ") + argv[2]);
-    }
+    const auto read_moves = [](const std::string &name) {
+        std::vector<b2Vec2> read;
+        std::FILE *f = std::fopen(name.c_str(), "rb");
+        for (b2Vec2 frame[HOLD]; f && std::fread(frame, sizeof frame, 1, f) == 1;) {
+            read.push_back(frame[0]);
+        }
+        if (!f || read.empty() || std::fclose(f)) {
+            throw std::runtime_error("cannot read " + name);
+        }
+        return read;
+    };
+    const std::vector<b2Vec2> known = read_moves(argv[2]);
 
     std::vector<Node> nodes;
     std::vector<b2Vec2> moves;
@@ -143,9 +149,35 @@ int main(int argc, char **argv) {
         if (env.views()[0].offRoute >= 0.0f) {
             throw std::runtime_error("the known climb does not win");
         }
+        std::istringstream names(std::getenv("WAYS") ? std::getenv("WAYS") : "");
+        for (std::string name; names >> name;) {
+            const std::vector<b2Vec2> way = read_moves(name);
+            env.restore(all), env.step(0);
+            // the climb's node after s actions is number s, and a way is on the climb until its moves differ
+            int node = 0, sooner = 0;
+            for (int s = 1; s <= int(way.size()); ++s) {
+                const b2Vec2 &move = way[size_t(s) - 1];
+                std::fill_n(env.mouse(), 64, move), env.step(HOLD);
+                const View &v = env.views()[0];
+                if (v.offRoute < 0.0f || env.overflow()[0]) {
+                    break;
+                }
+                if (node == s - 1 && s < best && move == known[size_t(s) - 1]) {
+                    node = s;
+                    continue;
+                }
+                Cell *cell = claim(v, s);
+                Cell passing{s, -1, 0, nullptr, 0, 0, false};
+                node = keep(cell ? *cell : passing, node, &move, 1, v);
+                if (cell) {
+                    env.save({{0, cell->state.get()}}), ++sooner;
+                }
+            }
+            std::printf("%s reaches %d cells sooner\n", name.c_str(), sooner);
+        }
     }
-    const int seeds = int(nodes.size());
-    std::printf("the known climb wins after %d actions and fills %zu cells\n", best, cells.size());
+    const int seeds = best; // the nodes of the known climb come first
+    std::printf("the known climb wins after %d actions and fills %zu cells\n", best, on_climb.size());
 
     const auto moves_to = [&](int node) {
         std::vector<int> line;
