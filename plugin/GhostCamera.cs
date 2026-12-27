@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Linq;
 using UnityEngine;
@@ -18,6 +19,10 @@ namespace Goi
         Camera main;
         Camera[] backgrounds;
         float[] tangents;
+        // the game's scripts that place or colour the background by where the camera is
+        Action[] followers;
+        Transform subtitles;
+        Vector3 subtitlesPlace;
         Transform sky;
         Vector3 skyScale;
         float normalSize;
@@ -37,6 +42,10 @@ namespace Goi
             main = Camera.main;
             backgrounds = Camera.allCameras.Where(c => !c.orthographic && c.targetTexture == null).ToArray();
             tangents = backgrounds.Select(c => Mathf.Tan(c.fieldOfView * Mathf.Deg2Rad / 2f)).ToArray();
+            followers = FindObjectsOfType<Parallax>().Select(p => Script(p, "LateUpdate"))
+                .Concat(FindObjectsOfType<FogControl>().Select(f => Script(f, "Update"))).ToArray();
+            subtitles = Camera.allCameras.Single(c => c.name == "UICamera").transform;
+            subtitlesPlace = subtitles.localPosition;
             sky = GameObject.Find("Sky").transform;
             skyScale = sky.localScale;
             normalSize = main.orthographicSize;
@@ -49,6 +58,9 @@ namespace Goi
             }
             StartCoroutine(PutBack());
         }
+
+        static Action Script(object script, string method) =>
+            (Action)Delegate.CreateDelegate(typeof(Action), script, method);
 
         void Update()
         {
@@ -82,7 +94,14 @@ namespace Goi
             // eased as a ratio, so that zooming in and out look equally fast
             float size = normalSize * Mathf.Exp(zoom.To(Mathf.Log(wanted / normalSize), 0.12f));
             at.y = Mathf.Max(floor + size, at.y);
+            Vector3 text = subtitles.position;
             Show(new Vector3(at.x, at.y, own.z), size);
+            // the subtitles are already laid out in front of their camera, so it stays
+            subtitles.position = text;
+            foreach (var follow in followers)
+            {
+                follow();
+            }
             moved = true;
         }
 
@@ -98,6 +117,7 @@ namespace Goi
                 if (moved)
                 {
                     Show(own, normalSize);
+                    subtitles.localPosition = subtitlesPlace;
                     moved = false;
                 }
             }
