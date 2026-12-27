@@ -139,7 +139,7 @@ namespace Goi
         {
             if (style == null)
             {
-                style = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.UpperRight, richText = true, wordWrap = false };
+                style = Hud.Text(14f, false, TextAnchor.UpperLeft);
             }
             string text = "";
             for (int i = 0; i < MODES.Length; i++)
@@ -149,7 +149,7 @@ namespace Goi
             }
             GUI.color = new Color(1f, 1f, 1f, 0.9f);
             style.normal.textColor = new Color(0.65f, 0.65f, 0.65f);
-            GUI.Label(new Rect(Screen.width - 416, 12, 400, 24), text, style);
+            GUI.Label(new Rect(16f, 12f, 400f, 24f), text, style);
         }
 
         // four short lags in a row: starts and ends gently, never overshoots

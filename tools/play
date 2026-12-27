@@ -57,7 +57,9 @@ for _ in $(seq 90); do grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log"
 grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game never waited for a client; see $W/game.out"; exit 1; }
 [ -n "${SHOW:-}${LIVE:-}" ] &&
     osascript -e 'tell application "System Events" to set frontmost of (first process whose name contains "Getting") to true' >/dev/null
-[ -n "${SHOW:-}${LIVE:-}" ] && python3 tools/splits.py >/dev/null
+# the standard splits only, without the parts between them
+[ -n "${SHOW:-}${LIVE:-}" ] && python3 tools/splits.py >/dev/null &&
+    grep -v '^-' run_logs/splits.tsv >"$W/splits.tsv" && cp "$W/splits.tsv" run_logs/splits.tsv
 if [ -n "${LIVE:-}" ]; then
     own=$(basename "${REPLAY:-none}" .moves)
     ghost=run_logs/show/wr.ghost

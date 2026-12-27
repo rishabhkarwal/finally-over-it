@@ -11,7 +11,9 @@ namespace Goi
     // A run may miss a box: the next one it enters is passed, and the missed ones stay without a time.
     sealed class Hud : MonoBehaviour
     {
-        const int ROW = 24, NAME = 150, TIME = 80;
+        const int ROW = 32, NAME = 156, TIME = 74, EDGE = 26, PAD = 24, HEAD = 74;
+        // the sizes here suit a screen this many pixels high; a taller one gets larger text
+        const float HEIGHT = 1000f;
 
         string[] references;
         string[] names;
@@ -21,8 +23,9 @@ namespace Goi
         int next;
         float clock;
         bool ended;
-        GUIStyle left;
-        GUIStyle right;
+        GUIStyle left, right, strong, small, big, lead;
+        readonly Glass glass = new Glass();
+        static readonly Color Ahead = new Color(0.49f, 1f, 0.66f), Behind = new Color(1f, 0.6f, 0.55f);
 
         internal void Begin(string table)
         {
@@ -98,8 +101,12 @@ namespace Goi
             }
             if (left == null)
             {
-                left = new GUIStyle(GUI.skin.label) { fontSize = 16, wordWrap = false };
-                right = new GUIStyle(left) { alignment = TextAnchor.UpperRight };
+                left = Text(16, false, TextAnchor.MiddleLeft);
+                right = Text(16, false, TextAnchor.MiddleRight);
+                strong = Text(16, true, TextAnchor.MiddleRight);
+                small = Text(12, false, TextAnchor.MiddleRight);
+                big = Text(46, true, TextAnchor.MiddleLeft);
+                lead = Text(20, true, TextAnchor.MiddleRight);
             }
             int width = NAME + TIME * (1 + references.Length);
             var shown = new List<int>();
@@ -110,25 +117,43 @@ namespace Goi
                     shown.Add(i);
                 }
             }
-            GUI.color = new Color(0f, 0f, 0f, 0.7f);
-            GUI.DrawTexture(new Rect(8, 8, width + 16, ROW * (shown.Count + 1) + 8), Texture2D.whiteTexture);
-            Cell(0, 0, Seconds(clock), Color.white);
+            // the top right corner, since a climber seldom goes there
+            float x = Screen.width / Scale - EDGE - width - PAD;
+            glass.Draw(Scaled(x - PAD, EDGE, width + 2 * PAD, HEAD + ROW * shown.Count + PAD / 2), 30f * Scale, 1f);
+            GUI.color = Color.white;
+            GUI.Label(Scaled(x, EDGE + 14, NAME, HEAD - 26), Seconds(clock), big);
+            int last = System.Array.FindLastIndex(passed, t => t >= 0f);
             for (int r = 0; r < references.Length; r++)
             {
-                Cell(0, r + 2, references[r], Color.white);
+                GUI.color = new Color(1f, 1f, 1f, 0.75f);
+                GUI.Label(Scaled(x + NAME + (r + 1) * TIME, EDGE + 18, TIME, 16), references[r], small);
+                if (last >= 0 && times[last][r] >= 0f)
+                {
+                    float gap = passed[last] - times[last][r];
+                    GUI.color = gap <= 0f ? Ahead : Behind;
+                    GUI.Label(Scaled(x + NAME + (r + 1) * TIME, EDGE + 36, TIME, 24), Gap(gap), lead);
+                }
             }
             for (int row = 1; row <= shown.Count; row++)
             {
                 int i = shown[row - 1];
                 bool done = passed[i] >= 0f;
-                Color plain = done ? Color.white : Color.grey;
-                Cell(row, 0, names[i].Replace("-", "    at "), plain);
-                Cell(row, 1, done ? Seconds(passed[i]) : "", plain);
+                var plain = new Color(1f, 1f, 1f, done || i == next ? 1f : 0.7f);
+                if (i == next && !ended)
+                {
+                    float y = EDGE + HEAD + (row - 1) * ROW;
+                    GUI.color = Color.white;
+                    Glass.Round(Scaled(x - PAD / 2, y, width + PAD, ROW), Texture2D.whiteTexture,
+                        new Color(1f, 1f, 1f, 0.21f), 0f, 10f * Scale);
+                }
+                Cell(x, row, 0, left, names[i].Replace("-", "    at "), plain);
+                Cell(x, row, 1, right, done ? Seconds(passed[i]) : "", plain);
                 for (int r = 0; r < references.Length; r++)
                 {
                     float t = times[i][r], gap = passed[i] - t;
-                    string text = t < 0f ? "-" : done ? gap.ToString("+0.00;-0.00", CultureInfo.InvariantCulture) : Seconds(t);
-                    Cell(row, r + 2, text, !done || t < 0f ? plain : gap <= 0f ? Color.green : new Color(1f, 0.45f, 0.4f));
+                    string text = t < 0f ? "-" : done ? Gap(gap) : Seconds(t);
+                    Cell(x, row, r + 2, done ? strong : right, text,
+                        !done || t < 0f ? plain : gap <= 0f ? Ahead : Behind);
                 }
             }
         }
@@ -143,12 +168,30 @@ namespace Goi
             return i;
         }
 
-        void Cell(int row, int column, string text, Color colour)
+        void Cell(float x, int row, int column, GUIStyle style, string text, Color colour)
         {
             GUI.color = colour;
-            var at = column == 0 ? new Rect(16, 12 + row * ROW, NAME, ROW) : new Rect(16 + NAME + (column - 1) * TIME, 12 + row * ROW, TIME, ROW);
-            GUI.Label(at, text, column == 0 ? left : right);
+            float y = EDGE + HEAD + (row - 1) * ROW;
+            var at = column == 0 ? Scaled(x, y, NAME, ROW) : Scaled(x + NAME + (column - 1) * TIME, y, TIME, ROW);
+            GUI.Label(at, text, style);
         }
+
+        // text of the overlays, in fonts from tools/fonts.py if they are installed
+        internal static GUIStyle Text(float size, bool strong, TextAnchor anchor) => new GUIStyle(GUI.skin.label)
+        {
+            font = Font.CreateDynamicFontFromOSFont(
+                    new[] { strong ? "Climb Semibold" : "Climb Text", "Helvetica Neue" }, 16),
+            fontSize = Mathf.RoundToInt(size * Scale), alignment = anchor, wordWrap = false, richText = true,
+            padding = new RectOffset(), clipping = TextClipping.Overflow
+        };
+
+        internal static float Scale => Mathf.Max(1f, Screen.height / HEIGHT);
+
+        static Rect Scaled(float x, float y, float width, float height) =>
+            new Rect(x * Scale, y * Scale, width * Scale, height * Scale);
+
+        // a true minus sign, as wide as the plus
+        static string Gap(float t) => t.ToString("+0.00;\u22120.00", CultureInfo.InvariantCulture);
 
         static string Seconds(float t) => t.ToString("0.00", CultureInfo.InvariantCulture);
     }
