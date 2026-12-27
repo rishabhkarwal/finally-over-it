@@ -97,6 +97,20 @@ int main(int argc, char **argv) {
     std::vector<float> near;
     rounded.gradient(b, near);
     expect(apart(near, want) < 1e-2, "gradient in 16 bits apart", apart(near, want));
+    {
+        // one far sample on large weights overflows 16 bits on the way back
+        PpoCuda strained(c, 5);
+        for (float &q : strained.params) {
+            q *= 4.0f;
+        }
+        strained.push();
+        goi::Ppo::Batch far = b;
+        far.target[0] = 1e9f;
+        std::vector<float> grad;
+        strained.gradient(far, grad);
+        const auto broken = std::count_if(grad.begin(), grad.end(), [](float q) { return !std::isfinite(q); });
+        expect(broken == 0, "weights with no finite gradient after a far sample", double(broken));
+    }
     const std::vector<float> before = cpu.params;
     cpu.update(r), gpu.update(r), gpu.pull();
     std::vector<float> a = cpu.params, d = gpu.params;

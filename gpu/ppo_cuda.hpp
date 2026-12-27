@@ -308,17 +308,19 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         CB(cublasGemmEx(lane.blas, ta, tb, m, n, k, &times, a, KIND<R>, la, b, KIND<R>, lb, &zero, c, KIND<T>, lc,
                         CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT));
     }
-    // clears x wherever the unit's output h is not positive
+    // clears x wherever the unit's output h is not positive, and pulls an overflow of 16 bits back to their largest value
     static void mask(const Lane &lane, const R *h, R *x, int n) {
         const Eight<R> *from = reinterpret_cast<const Eight<R> *>(h);
         Eight<R> *to = reinterpret_cast<Eight<R> *>(x);
+        const R most = sizeof(R) == 2 ? R(65504.0f) : R(3.4e38f);
         each_of(
             n / 8,
             [=] __device__(int i) {
                 const Eight<R> on = from[i];
                 Eight<R> e = to[i];
                 for (int k = 0; k < 8; ++k) {
-                    e.v[k] = on.v[k] > R(0) ? e.v[k] : R(0);
+                    const R x = e.v[k] > most ? most : e.v[k] < -most ? -most : e.v[k];
+                    e.v[k] = on.v[k] > R(0) ? x : R(0);
                 }
                 to[i] = e;
             },
