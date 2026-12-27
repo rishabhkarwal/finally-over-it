@@ -10,12 +10,16 @@ namespace Goi
     sealed class Ghost : MonoBehaviour
     {
         const int EVERY = 4, FLOATS = 7;
+        // poses in a second at 120 frames per second
+        const int SECOND = 120 / EVERY;
         static readonly Color TINT = new Color(0.45f, 0.8f, 1f, 0.35f);
 
         readonly List<Transform> parts = new List<Transform>();
         Transform[] copies;
         float[] poses;
         int poseCount;
+        int pot;
+        GhostCamera view;
         BinaryWriter record;
         int frame;
         int drawn = -1;
@@ -41,6 +45,8 @@ namespace Goi
             {
                 Load(show, names);
                 Copy(renderers);
+                pot = parts.FindIndex(t => t.name == "Mesh");
+                view = gameObject.AddComponent<GhostCamera>();
             }
             record = new BinaryWriter(File.Create(to));
             record.Write(names);
@@ -143,8 +149,44 @@ namespace Goi
                     copies[i].position = Vector3.Lerp(Position(u), Position(v), between);
                     copies[i].rotation = Quaternion.Slerp(Rotation(u), Rotation(v), between);
                 }
+                Vector2 you = parts[pot].position;
+                float lead = (a - Nearest(you)) / (float)SECOND;
+                view.Aim(you, copies[pot].position, Around(Mathf.Min(frame / (float)EVERY, poseCount - 1)), lead);
             }
             frame++;
+        }
+
+        // the ghost's path averaged over a second either side, fading out to the ends: smooth, and never behind the ghost
+        Vector2 Around(float pose)
+        {
+            Vector2 sum = Vector2.zero;
+            float weights = 0f;
+            for (int i = Mathf.CeilToInt(pose) - SECOND; i < pose + SECOND; i++)
+            {
+                float near = Mathf.Cos((i - pose) / SECOND * Mathf.PI / 2f);
+                sum += near * near * Pot(Mathf.Clamp(i, 0, poseCount - 1));
+                weights += near * near;
+            }
+            return sum / weights;
+        }
+
+        Vector2 Pot(int pose) => Position((pose * copies.Length + pot) * FLOATS);
+
+        // the pose of the ghost's run that passes closest to this place, which tells how far along the climb it is
+        int Nearest(Vector2 place)
+        {
+            int nearest = 0;
+            float least = float.MaxValue;
+            for (int i = 0; i < poseCount; i++)
+            {
+                float far = (Pot(i) - place).sqrMagnitude;
+                if (far < least)
+                {
+                    least = far;
+                    nearest = i;
+                }
+            }
+            return nearest;
         }
 
         Vector3 Position(int i) => new Vector3(poses[i], poses[i + 1], poses[i + 2]);

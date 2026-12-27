@@ -6,6 +6,7 @@
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
 # LIVE and REPLAY race a see-through ghost: the fastest other win, or GHOST=<win.ghost>; GHOST= shows none
+# with a ghost, keys 1 to 4 choose the view: you, the ghost, the leader, or both
 # with FULLSCREEN=1 the game fills the main display
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
