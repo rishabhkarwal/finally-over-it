@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
             std::printf("%s", planned ? "every pot position matched the plan\n" : ""),
                 std::printf("won after %.2f s at pot %.2f %.2f; %.2f ms a decision\n", double(s + 1) * HOLD / RATE,
                             double(pot.x), double(pot.y), thought / (s + 1));
-            for (int k = 0; k < 10 * RATE; ++k) {
+            for (int k = 0; k < 15 * RATE; ++k) {
                 play(b2Vec2(0.0f, 0.0f));
             }
             if ((std::fclose(moves) != 0) || (std::fclose(pots) != 0) || (std::fclose(bodies) != 0) ||

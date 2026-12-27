@@ -27,6 +27,7 @@
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(Managed)/UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(Managed)/UnityEngine.TextRenderingModule.dll" Private="false" />
     <Reference Include="UnityEngine.Physics2DModule" HintPath="$(Managed)/UnityEngine.Physics2DModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AudioModule" HintPath="$(Managed)/UnityEngine.AudioModule.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('../recs/Offsets.cs')">

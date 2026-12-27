@@ -8,6 +8,8 @@
 # LIVE and REPLAY race a see-through ghost: the world record, else the fastest other win; GHOST=<file>, or none if empty
 # with a ghost, keys 1 to 4 choose the view: you, the ghost, the leader, or both
 # with FULLSCREEN=1 the game fills the main display
+# with FILM=<out.mkv> it films a REPLAY at 60 frames a second on the best graphics, with the official splits only
+# WIDTH=1280 HEIGHT=720 QUALITY=0 makes a quick film, to check the camera
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
 I=$HOME/goi_instances/instance_2 W=$(mktemp -d) D=net.Foddy.GettingOverIt
@@ -18,6 +20,7 @@ if [ -n "${REPLAY:-}" ]; then
 fi
 [ -f "${1:-}" ] || { echo "no file ${1:-}: give a mouse file, or a net with LIVE=1"; exit 1; }
 [ -n "${SHOW:-}${LIVE:-}${2:-}" ] || { echo "give a segment dir to record into"; exit 1; }
+[ -z "${FILM:-}" ] || [ -f "${REPLAY%.moves}.ghost" ] || { echo "FILM needs a REPLAY with its .ghost beside it"; exit 1; }
 pgrep -f GettingOverIt.app >/dev/null && { echo "a game is already running"; exit 1; }
 if [ -n "${SHOW:-}" ]; then
     cat recs/opening.bin "$1" >"$W/moves.bin"
@@ -27,13 +30,16 @@ fi
 frames=$(($(stat -f %z "$W/moves.bin") / 8))
 defaults export $D "$W/prefs.plist" || exit 1
 mkdir -p "$HOME/goi_instances/prefs" && cp "$W/prefs.plist" "$HOME/goi_instances/prefs/$(date +%Y%m%d-%H%M%S).plist"
-client=
+client= film=
 restore() {
     code=$?
     trap - EXIT
     trap '' INT TERM
     [ -n "$client" ] && kill "$client" 2>/dev/null
     pkill -f "$I/GettingOverIt.app/Contents/MacOS/GettingOverIt"
+    # a run cut short may leave ffmpeg waiting for a game that never connected
+    [ -n "$film" ] && [ "$code" != 0 ] && kill "$film" 2>/dev/null
+    [ -n "$film" ] && wait "$film"
     sleep 3
     defaults import $D "$W/prefs.plist"
     if defaults export $D - | plutil -convert xml1 -o "$W/after.xml" - &&
@@ -48,24 +54,40 @@ restore() {
 trap restore EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [ -n "${FILM:-}" ]; then
+    python3 tools/film.py "${REPLAY%.moves}.ghost" run_logs/show/wr.ghost "$W/camera.bin" || exit 1
+    export GOI_FILM=$W/camera.bin GOI_FILM_PORT=9190 GOI_FILM_SIZE=${WIDTH:-3840}x${HEIGHT:-2160}
+    defaults write $D Quality -int "${QUALITY:-5}"
+    defaults write $D MotionBlur -int 1
+    defaults write $D SubtitlesOn -int 0
+    defaults write $D CursorOn -int 0
+    ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s $GOI_FILM_SIZE -framerate 60 -i "tcp://127.0.0.1:$GOI_FILM_PORT?listen&listen_timeout=200000" -vf vflip \
+        -c:v libx264 -preset fast -crf 12 -pix_fmt yuv420p "$FILM" &
+    film=$!
+fi
 rm -f "$I/BepInEx/LogOutput.log"
 N=20 X=640 Y=400
 [ -n "${SHOW:-}${LIVE:-}" ] && N=0 X=1280 Y=800
+# a film needs no speed, so it gives way to everything else
+[ -n "${FILM:-}" ] && N=20
 [ -n "${FULLSCREEN:-}" ] && read -r X Y < <(osascript -e 'tell application "Finder" to get bounds of window of desktop' | awk -F", " '{print $3, $4}')
+[ -n "${FILM:-}" ] && X=${GOI_FILM_SIZE%x*} Y=${GOI_FILM_SIZE#*x}
 (cd "$I" && exec nice -n $N ./run_bepinex.sh -screen-width $X -screen-height $Y -screen-fullscreen "${FULLSCREEN:-0}" >"$W/game.out" 2>&1) &
 for _ in $(seq 90); do grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" 2>/dev/null && break; sleep 2; done
 grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game never waited for a client; see $W/game.out"; exit 1; }
-[ -n "${SHOW:-}${LIVE:-}" ] &&
+[ -n "${SHOW:-}${LIVE:-}" ] && [ -z "${FILM:-}" ] &&
     osascript -e 'tell application "System Events" to set frontmost of (first process whose name contains "Getting") to true' >/dev/null
 # the standard splits only, without the parts between them
 [ -n "${SHOW:-}${LIVE:-}" ] && python3 tools/splits.py >/dev/null &&
     grep -v '^-' run_logs/splits.tsv >"$W/splits.tsv" && cp "$W/splits.tsv" run_logs/splits.tsv
+# a film compares with the world record only
+[ -n "${FILM:-}" ] && { cut -f 1-5,7 run_logs/splits.tsv >"$W/splits.tsv" && cp "$W/splits.tsv" run_logs/splits.tsv; }
 if [ -n "${LIVE:-}" ]; then
     own=$(basename "${REPLAY:-none}" .moves)
     ghost=run_logs/show/wr.ghost
     [ -f $ghost ] || ghost=$(find run_logs/show/wins -name '*.ghost' ! -name "$own.ghost" | sort -t/ -k4 -n | head -1)
     export GHOST="${GHOST-$ghost}"
-    timeout 700 build/live "$1" recs/opening.bin 9101 recs/start.bin &
+    timeout ${FILM:+3}700 build/live "$1" recs/opening.bin 9101 recs/start.bin &
 elif [ -n "${SHOW:-}" ]; then
     timeout 400 python3 tools/show.py "$W/moves.bin" "$SHOW" 9101 &
 else

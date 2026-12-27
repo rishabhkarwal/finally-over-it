@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.PostProcessing;
 
 namespace Goi
 {
@@ -14,6 +15,10 @@ namespace Goi
         const float LEAD = 0.3f;
         // the climber and the hammer reach this far from the pot, in metres; wider than WIDEST they are specks
         const float REACH = 4f, WIDEST = 20f;
+        // beyond this half height the background would bend, so it stays
+        const float BACKGROUND = 14f;
+        // metres above the win over which the ending's stars come in
+        const float FADE = 5f;
 
         CameraControl control;
         Camera main;
@@ -25,6 +30,15 @@ namespace Goi
         Vector3 subtitlesPlace;
         Transform sky;
         Vector3 skyScale;
+        // winning turns on the stars and the credits and turns off the foreground's blur, wherever the camera looks
+        GravityControl ending;
+        PostProcessingProfile blur;
+        // the stars are another flat picture
+        Transform stars;
+        Vector3 starsScale;
+        Material starLight;
+        float brightness;
+        float winHeight;
         float normalSize;
         float floor;
         int mode;
@@ -35,6 +49,7 @@ namespace Goi
         Vector3 own;
         bool moved;
         GUIStyle style;
+        Film film;
 
         void Awake()
         {
@@ -48,6 +63,13 @@ namespace Goi
             subtitlesPlace = subtitles.localPosition;
             sky = GameObject.Find("Sky").transform;
             skyScale = sky.localScale;
+            ending = FindObjectOfType<GravityControl>();
+            blur = ending.fgCam.GetComponent<PostProcessingBehaviour>().profile;
+            stars = ending.starNest.transform;
+            starsScale = stars.localScale;
+            starLight = stars.GetComponent<MeshRenderer>().sharedMaterial;
+            // the game's own rule for the win
+            winHeight = ending.GetComponent<BoxCollider2D>().bounds.max.y - 5f;
             normalSize = main.orthographicSize;
             // the game keeps this much of the view above the bottom of the water
             floor = control.water.GetComponent<MeshRenderer>().bounds.max.y - 2f;
@@ -57,6 +79,7 @@ namespace Goi
                 a.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             }
             StartCoroutine(PutBack());
+            film = Film.Begin(gameObject);
         }
 
         static Action Script(object script, string method) =>
@@ -73,7 +96,7 @@ namespace Goi
             }
         }
 
-        // before the first camera draws; ghostView is the middle of the ghost's path around now, lead the ghost's in seconds
+        // before the first camera draws; ghostView is the middle of the ghost's path around now, lead is in seconds
         internal void Aim(Vector2 you, Vector2 ghost, Vector2 ghostView, float lead)
         {
             own = control.transform.position;
@@ -93,6 +116,14 @@ namespace Goi
             float wanted = Mathf.Clamp((both ? fit : normalSize) + away, normalSize, WIDEST);
             // eased as a ratio, so that zooming in and out look equally fast
             float size = normalSize * Mathf.Exp(zoom.To(Mathf.Log(wanted / normalSize), 0.12f));
+            if (film != null)
+            {
+                Vector3 shot = film.Next();
+                at = shot;
+                film.You = own;
+                film.Ghost = ghost;
+                size = shot.z;
+            }
             at.y = Mathf.Max(floor + size, at.y);
             Vector3 text = subtitles.position;
             Show(new Vector3(at.x, at.y, own.z), size);
@@ -102,7 +133,23 @@ namespace Goi
             {
                 follow();
             }
+            if (stars.gameObject.activeSelf)
+            {
+                brightness = starLight.GetFloat("_Brightness");
+                float above = Mathf.Clamp01((at.y - winHeight) / FADE);
+                ShowEnding(above);
+                // not put back after the frame: Unity lays the credits out before the camera moves
+                Transform credits = ending.creditsParent.Find(ending.creditsPrefab.name + "(Clone)");
+                credits.localScale = above > 0f ? Vector3.one : Vector3.zero;
+            }
             moved = true;
+        }
+
+        // how much of the ending's look a view gets: none below the win, where the other climber still is
+        void ShowEnding(float part)
+        {
+            starLight.SetFloat("_Brightness", part * brightness);
+            ending.fgCam.GetComponent<PostProcessingBehaviour>().profile = part > 0f ? ending.blurOffProfile : blur;
         }
 
         // half the height of a view that reaches this part of the gap from its middle
@@ -117,6 +164,10 @@ namespace Goi
                 if (moved)
                 {
                     Show(own, normalSize);
+                    if (stars.gameObject.activeSelf)
+                    {
+                        ShowEnding(1f);
+                    }
                     subtitles.localPosition = subtitlesPlace;
                     moved = false;
                 }
@@ -129,14 +180,21 @@ namespace Goi
             main.orthographicSize = height;
             // the sky is a flat picture just wider than the normal view
             sky.localScale = skyScale * (height / normalSize);
+            stars.localScale = starsScale * (height / normalSize);
             for (int i = 0; i < backgrounds.Length; i++)
             {
-                backgrounds[i].fieldOfView = 2f * Mathf.Rad2Deg * Mathf.Atan(tangents[i] * height / normalSize);
+                backgrounds[i].fieldOfView =
+                    2f * Mathf.Rad2Deg * Mathf.Atan(tangents[i] * Mathf.Min(height, BACKGROUND) / normalSize);
             }
         }
 
         void OnGUI()
         {
+            if (film != null)
+            {
+                film.Label(main);
+                return;
+            }
             if (style == null)
             {
                 style = Hud.Text(14f, false, TextAnchor.UpperLeft);
