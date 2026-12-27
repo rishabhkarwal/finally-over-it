@@ -15,6 +15,7 @@ namespace Goi
         const int SECOND = 120 / EVERY;
         // metres and degrees
         const float APART = 0.05f, TURNED = 5f;
+        static readonly string[] HAMMER = { "Handle", "PoleMiddle", "RetopoGroup1" };
         static readonly Color TINT = new Color(0.45f, 0.8f, 1f, 0.35f);
 
         // the climber's parts, then the loose objects'
@@ -149,9 +150,24 @@ namespace Goi
                 copy.enabled = r.enabled;
                 copy.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 copy.receiveShadows = false;
-                // every build has this shader, and it blends
-                copy.sharedMaterials = System.Array.ConvertAll(r.sharedMaterials, _ => new Material(Shader.Find("Sprites/Default")) { color = TINT });
+                // the body and the hammer are one shape each: where their own parts overlap, a pixel is still tinted once
+                var tint = Tint(System.Array.IndexOf(HAMMER, r.name) < 0 ? 1 : 2);
+                copy.sharedMaterials = System.Array.ConvertAll(r.sharedMaterials, _ => tint);
             }
+        }
+
+        // the interface's shader, which every build has: it blends, and it can mark the pixels it has drawn
+        static Material Tint(int mark)
+        {
+            var tint = new Material(Shader.Find("UI/Default")) { color = TINT };
+            tint.SetInt("_Stencil", mark);
+            tint.SetInt("_StencilReadMask", mark);
+            tint.SetInt("_StencilWriteMask", mark);
+            tint.SetInt("_StencilComp", (int)UnityEngine.Rendering.CompareFunction.NotEqual);
+            tint.SetInt("_StencilOp", (int)UnityEngine.Rendering.StencilOp.Replace);
+            // hidden behind what is nearer, unlike the interface
+            tint.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.LessEqual);
+            return tint;
         }
 
         // once a frame, however many cameras there are
