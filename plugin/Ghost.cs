@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace Goi
 {
-    // Records the climber's pose through a run and shows an earlier recording as a see-through copy without colliders.
+    // Records the climber and the loose objects through a run, and shows an earlier recording as see-through copies
+    // without colliders.
     // A recording is a string naming the parts, then every EVERY frames each part's world position and rotation.
     // The shapes come from the running game. Both runs count frames from the same first move, a frame per physics step.
     sealed class Ghost : MonoBehaviour
@@ -12,9 +13,13 @@ namespace Goi
         const int EVERY = 4, FLOATS = 7;
         // poses in a second at 120 frames per second
         const int SECOND = 120 / EVERY;
+        // metres and degrees
+        const float APART = 0.05f, TURNED = 5f;
         static readonly Color TINT = new Color(0.45f, 0.8f, 1f, 0.35f);
 
+        // the climber's parts, then the loose objects'
         readonly List<Transform> parts = new List<Transform>();
+        int climberParts;
         Transform[] copies;
         float[] poses;
         int poseCount;
@@ -27,18 +32,33 @@ namespace Goi
         // show may be empty
         internal void Begin(Transform climber, string show, string to)
         {
-            var renderers = climber.GetComponentsInChildren<Renderer>();
-            foreach (var r in renderers)
+            var renderers = new List<Renderer>(climber.GetComponentsInChildren<Renderer>());
+            Collect(renderers);
+            climberParts = parts.Count;
+            // the hat, the orange, the cup and the bucket on its rope
+            var loose = new List<Rigidbody2D>(FindObjectsOfType<Rigidbody2D>());
+            loose.RemoveAll(b => b.bodyType != RigidbodyType2D.Dynamic || b.transform.IsChildOf(climber));
+            // Unity finds them in any order, and recordings must agree
+            loose.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+            foreach (var body in loose)
             {
-                var skin = r as SkinnedMeshRenderer;
-                foreach (var t in skin != null ? skin.bones : r is MeshRenderer ? new[] { r.transform } : new Transform[0])
+                foreach (var r in body.GetComponentsInChildren<MeshRenderer>())
                 {
-                    if (!parts.Contains(t))
+                    // the bucket hangs below the other bodies of its rope
+                    if (!renderers.Contains(r))
                     {
-                        parts.Add(t);
+                        renderers.Add(r);
                     }
                 }
             }
+            foreach (var rope in FindObjectsOfType<SkinnedMeshRenderer>())
+            {
+                if (loose.Exists(b => System.Array.Exists(rope.bones, t => t.IsChildOf(b.transform))))
+                {
+                    renderers.Add(rope);
+                }
+            }
+            Collect(renderers);
             string names = string.Join("\n", parts.ConvertAll(t => t.name).ToArray());
             // read before the recording starts, which may be to the same file
             if (show.Length > 0)
@@ -52,6 +72,21 @@ namespace Goi
             record.Write(names);
             // after every script has moved the climber
             Camera.onPreCull += Draw;
+        }
+
+        void Collect(List<Renderer> renderers)
+        {
+            foreach (var r in renderers)
+            {
+                var skin = r as SkinnedMeshRenderer;
+                foreach (var t in skin != null ? skin.bones : r is MeshRenderer ? new[] { r.transform } : new Transform[0])
+                {
+                    if (!parts.Contains(t))
+                    {
+                        parts.Add(t);
+                    }
+                }
+            }
         }
 
         void Load(string path, string names)
@@ -77,7 +112,7 @@ namespace Goi
             }
         }
 
-        void Copy(Renderer[] renderers)
+        void Copy(List<Renderer> renderers)
         {
             copies = new Transform[parts.Count];
             for (int i = 0; i < copies.Length; i++)
@@ -95,6 +130,8 @@ namespace Goi
                     made.sharedMesh = skin.sharedMesh;
                     made.bones = System.Array.ConvertAll(skin.bones, b => copies[parts.IndexOf(b)]);
                     made.updateWhenOffscreen = true;
+                    // the rope's ghost comes and goes with its lowest joint
+                    made.transform.SetParent(made.bones[made.bones.Length - 1], false);
                     copy = made;
                 }
                 // the shadow is a flat square whose own texture gives it its shape
@@ -148,6 +185,12 @@ namespace Goi
                     int u = (a * copies.Length + i) * FLOATS, v = (b * copies.Length + i) * FLOATS;
                     copies[i].position = Vector3.Lerp(Position(u), Position(v), between);
                     copies[i].rotation = Quaternion.Slerp(Rotation(u), Rotation(v), between);
+                    // a loose object has a ghost only while it is somewhere else in the other run
+                    if (i >= climberParts)
+                    {
+                        copies[i].gameObject.SetActive((copies[i].position - parts[i].position).sqrMagnitude > APART * APART ||
+                                                       Quaternion.Angle(copies[i].rotation, parts[i].rotation) > TURNED);
+                    }
                 }
                 Vector2 you = parts[pot].position;
                 float lead = (a - Nearest(you)) / (float)SECOND;
