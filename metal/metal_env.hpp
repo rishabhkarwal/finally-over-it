@@ -24,8 +24,9 @@ struct Env {
     double ms = 0;
 
     std::vector<RoutePoint> route = load_route();
+    std::vector<float> hand;
 
-    Env(const Captures &c, int count) : n(count), each(count) {
+    Env(const Captures &c, int count) : n(count), each(count), hand(size_t(count) * HAND) {
         Level lv = c.lv;
         FrameLevel fl = c.fl;
         // the level holds GPU addresses where the host's holds pointers
@@ -90,6 +91,7 @@ struct Env {
     World *worlds() const { return buffer<World>(0); }
     Frame *frames() const { return buffer<Frame>(1); }
     b2Vec2 *mouse() const { return buffer<b2Vec2>(4); }
+    float *hands() { return hand.data(); }              // HAND floats a world, copied into its view
     uint32 *hold() const { return buffer<uint32>(15); } // frames to hold the mouse delta; 0 leaves a world as it is
     const Observation *seen() const { return buffer<Observation>(16); }
     const View *views() const { return buffer<View>(19); }
@@ -104,6 +106,7 @@ struct Env {
     void restore(const std::vector<std::pair<int, const Start *>> &list) {
         for (const auto &[t, s] : list) {
             worlds()[t] = s->w, frames()[t] = s->f, buffer<View>(19)[t] = s->v;
+            std::copy_n(&s->v.v[FIRST_HAND], HAND, &hand[size_t(t) * HAND]);
         }
     }
     void save(const std::vector<std::pair<int, Start *>> &list) {
@@ -127,6 +130,9 @@ struct Env {
         }
         encode(cb, look, n, -1, 0);
         run(cb);
+        for (int t = 0; t < n; ++t) {
+            std::copy_n(&hand[size_t(t) * HAND], HAND, &buffer<View>(19)[t].v[FIRST_HAND]);
+        }
     }
 
   private:

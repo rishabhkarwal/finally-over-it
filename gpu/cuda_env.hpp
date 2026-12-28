@@ -14,7 +14,7 @@
 #include "captures.hpp"
 
 __global__ void look(Pipeline p, Level lv, const RoutePoint *route, int points, View *views, uint32_t *overflow,
-                     bool resume) {
+                     const float *hands, bool resume) {
     const int t = blockIdx.x * blockDim.x + threadIdx.x;
     if (t >= p.n) {
         return;
@@ -26,6 +26,9 @@ __global__ void look(Pipeline p, Level lv, const RoutePoint *route, int points, 
     }
     View y;
     view_bodies(p.fl, route, points, w, f, y);
+    for (int k = 0; k < HAND; ++k) {
+        y.v[FIRST_HAND + k] = hands[t * HAND + k];
+    }
     views[t] = y, overflow[t] = w.overflow | f.overflow << 16 | view_flags(y);
 }
 __global__ void look_rays(Level lv, View *views, int count) {
@@ -76,9 +79,11 @@ struct Env {
     int points, *at_;
     uint32_t *packed_, *over_;
     View *views_, *fresh_;
+    float *hands_;
     std::vector<View> seen, fresh;
     std::vector<uint32_t> over, both;
     std::vector<b2Vec2> delta;
+    std::vector<float> hand;
     // STAGES: wait after every kernel to time it, from that step on; early steps mislead, as all worlds share a pose
     const int warm = std::getenv("STAGES") ? std::atoi(std::getenv("STAGES")) : -1;
     int steps = 0;
@@ -88,7 +93,7 @@ struct Env {
 
     Env(const Captures &c, int count)
         : hostLevel(c.lv), hostFrame(c.fl), n(count), lv(c.lv), seen(size_t(count)), over(size_t(count)), fresh(BATCH),
-          both(size_t(BATCH) * BOTH), delta(size_t(count)) {
+          both(size_t(BATCH) * BOTH), delta(size_t(count)), hand(size_t(count) * HAND) {
         const int parts = std::getenv("PARTS") ? std::atoi(std::getenv("PARTS")) : 4;
         each = (n + parts - 1) / parts;
         lv.shapes = upload(c.shapes), lv.proxy = upload(c.proxy), lv.collide = upload(c.collide),
@@ -125,6 +130,7 @@ struct Env {
         CK(cudaMalloc(&over_, size_t(n) * 4));
         CK(cudaMalloc(&views_, size_t(n) * sizeof(View)));
         CK(cudaMalloc(&fresh_, BATCH * sizeof(View)));
+        CK(cudaMalloc(&hands_, hand.size() * 4));
     }
     ~Env() {
 #ifdef PROF
@@ -142,7 +148,7 @@ struct Env {
         const FrameLevel &fl = part[0].fl;
         for (const void *d : std::initializer_list<const void *>{lv.shapes, lv.proxy, lv.collide, lv.nodes, fl.collider,
                                                                  fl.info, fl.craneX, fl.hand.animation, fl.hand.breath,
-                                                                 route, at_, packed_, over_, views_, fresh_}) {
+                                                                 route, at_, packed_, over_, views_, fresh_, hands_}) {
             CK(cudaFree(const_cast<void *>(d)));
         }
         for (const Pipeline &p : part) {
@@ -165,6 +171,7 @@ struct Env {
     Env(const Env &) = delete;
     Env &operator=(const Env &) = delete;
     b2Vec2 *mouse() { return delta.data(); }
+    float *hands() { return hand.data(); } // HAND floats a world, copied into its view
     const View *views() const { return seen.data(); }
     const float *raw() const { return views_->v; } // on the device
     const uint32_t *overflow() const { return over.data(); }
@@ -186,6 +193,8 @@ struct Env {
             const Pipeline &p = part[size_t(k)];
             const size_t from = size_t(k) * size_t(each);
             CK(cudaMemcpyAsync(p.mouse, &delta[from], size_t(p.n) * sizeof(float2), cudaMemcpyHostToDevice, p.line));
+            CK(cudaMemcpyAsync(hands_ + from * HAND, &hand[from * HAND], size_t(p.n) * HAND * 4, cudaMemcpyHostToDevice,
+                               p.line));
             uint32_t kinds[KINDS];
             for (int f = 0; f < frames; ++f) {
                 gpu_step<true>(
@@ -198,7 +207,8 @@ struct Env {
                     },
                     f > 0, false, events, [&](int count) { finish_late(p, late[size_t(k)], count); });
             }
-            look<<<(p.n + 63) / 64, 64, 0, p.line>>>(p, lv, route, points, views_ + from, over_ + from, frames > 0);
+            look<<<(p.n + 63) / 64, 64, 0, p.line>>>(p, lv, route, points, views_ + from, over_ + from,
+                                                     hands_ + from * HAND, frames > 0);
             if (timed) {
                 mark("look");
             }
@@ -227,6 +237,7 @@ struct Env {
                 uint32_t *to = &both[size_t(k) * BOTH];
                 std::memcpy(to, &w, sizeof w), std::memcpy(to + WORLD_WORDS, &item[k].second->f, sizeof(Frame));
                 fresh[size_t(k)] = seen[size_t(item[k].first)] = item[k].second->v;
+                std::copy_n(&item[k].second->v.v[FIRST_HAND], HAND, &hand[size_t(item[k].first) * HAND]);
             }
             CK(cudaMemcpyAsync(packed_, both.data(), size_t(count) * BOTH * 4, cudaMemcpyHostToDevice, line));
             CK(cudaMemcpyAsync(fresh_, fresh.data(), size_t(count) * sizeof(View), cudaMemcpyHostToDevice, line));

@@ -10,6 +10,7 @@
 #include <thread>
 #include <utility>
 #include "captures.hpp"
+#include "hand.hpp"
 
 #ifndef HOLD_FRAMES
 #define HOLD_FRAMES 4
@@ -122,15 +123,28 @@ inline Climb follow(const Captures &c, const Start &first, const char *path, Arc
     }
     env.restore(all), env.step(0);
     std::FILE *f = std::fopen(path, "rb");
-    b2Vec2 frame[HOLD];
-    int s = 0;
+    std::vector<b2Vec2> moves;
+    for (b2Vec2 frame[HOLD]; f && std::fread(frame, sizeof frame, 1, f) == 1;) {
+        moves.push_back(frame[0]);
+    }
+    const int delay = human_delay();
+    size_t s = 0;
     bool won = false;
     float best = 0.0f;
-    for (; f && !won && std::fread(frame, sizeof frame, 1, f) == 1; ++s) {
+    for (; !won && s < moves.size(); ++s) {
         const View &v = env.views()[0];
         climb.seen.insert(climb.seen.end(), v.v, v.v + VIEW);
-        climb.action.insert(climb.action.end(), {frame[0].x / MOUSE, frame[0].y / MOUSE});
-        std::fill_n(env.mouse(), env.n, frame[0]), env.step(HOLD);
+        climb.action.insert(climb.action.end(), {moves[s].x / MOUSE, moves[s].y / MOUSE});
+        // a start from this climb goes on with the moves that were on their way
+        for (int k = 0; delay >= 0 && k <= delay; ++k) {
+            const b2Vec2 m = k == delay                         ? moves[s]
+                             : s + 1 + size_t(k) < moves.size() ? moves[s + 1 + size_t(k)]
+                                                                : b2Vec2(0.0f, 0.0f);
+            const b2Vec2 kept = (1.0f / HAND_SPEED) * at_most(m, HAND_SPEED);
+            float *to = env.hands() + 2 * (k == delay ? HAND_DELAY : k);
+            to[0] = kept.x, to[1] = kept.y;
+        }
+        std::fill_n(env.mouse(), env.n, moves[s]), env.step(HOLD);
         won = v.offRoute < 0.0f, best = std::max(best, v.progress);
         while (float(reached.size()) <= best) {
             reached.push_back(float(s + 1));
@@ -255,6 +269,11 @@ template <class Learner> int train(int argc, char **argv) {
     };
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
+    const int delay = human_delay();
+    std::vector<Hand> hand;
+    for (int t = 0; delay >= 0 && t < n; ++t) {
+        hand.emplace_back(unsigned(ppo.rng()));
+    }
     const auto weight = [&](int b) {
         const float p = rate[size_t(b)];
         return archive.bin[size_t(b)].empty() && raced.bin[size_t(b)].empty()
@@ -325,7 +344,9 @@ template <class Learner> int train(int argc, char **argv) {
                 eyes.act(ppo, env, part, s, from, to - from, r);
                 for (int t = from; t < to; ++t) {
                     const float *a = &r.action[(at + size_t(t)) * 2];
-                    env.mouse()[t].Set(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+                    const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+                    env.mouse()[t] =
+                        delay < 0 ? want : hand[size_t(t)].move(env.hands() + size_t(t) * HAND, want, delay);
                 }
                 const Clock::time_point sim = Clock::now();
                 env.step(part, HOLD);

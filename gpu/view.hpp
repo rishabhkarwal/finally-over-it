@@ -7,8 +7,9 @@ struct RoutePoint {
 }; // the game's own level spline as a polyline; s is the length up to here
 // inputs are only ever added at the end, so a net saved with fewer still loads
 constexpr int POT_RAYS = 24, TIP_RAYS = 16, RAYS = POT_RAYS + TIP_RAYS, AHEAD = 3, FIRST_RAY = 2 + CHAIN_BODIES * 7 + 9,
-              FIRST_GRIP = FIRST_RAY + RAYS + 2 * AHEAD, FIRST_NORMAL = FIRST_GRIP + 4 * SCRIPTS + 2,
-              VIEW = FIRST_NORMAL + 2 * RAYS;
+              FIRST_GRIP = FIRST_RAY + RAYS + 2 * AHEAD, FIRST_NORMAL = FIRST_GRIP + 4 * SCRIPTS + 2, HAND_DELAY = 5,
+              HAND = 2 * HAND_DELAY + 2, // the human hand's state, 0 without one; see learner/hand.hpp
+    FIRST_HAND = FIRST_NORMAL + 2 * RAYS, VIEW = FIRST_HAND + HAND;
 struct View {
     float32 v[VIEW];
     float32 progress, offRoute; // offRoute is -1 once the game is won

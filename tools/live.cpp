@@ -20,6 +20,7 @@
 #include <Box2D/Dynamics/Contacts/b2Contact.h>
 #include "ppo.hpp"
 #include "captures.hpp"
+#include "hand.hpp"
 
 constexpr int LOAD_IN = 656, HOLD = 4, RATE = 120, LONGEST = 100 * RATE;
 constexpr float MOUSE = 12.0f, WIN_Y = 467.0f; // as in train.hpp; the zone's top is y 467.6
@@ -230,9 +231,13 @@ int main(int argc, char **argv) {
     std::printf("game clock %.4f s, frame %ld\n", double(game.clock), start);
     game.oracle(xs, ns);
     float top = 0.0f;
+    const int delay = human_delay();
+    Hand hand(seed);
+    float held[HAND] = {};
     for (int s = 0; s < LONGEST / HOLD; ++s) {
         const auto t = std::chrono::steady_clock::now();
         read_game(game, c.fl, w, f), view(c.lv, c.fl, route.data(), int(route.size()), w, f, y);
+        std::copy_n(held, HAND, &y.v[FIRST_HAND]);
         if (s == 0) {
             for (int k = 0; k < VIEW; ++k) {
                 gap = std::max(gap, std::fabs(y.v[k] - want.v[k]));
@@ -249,9 +254,10 @@ int main(int argc, char **argv) {
         }
         ppo.normalise(y.v, 1, x), ppo.act(x, 1, a, &logp, &value, std::getenv("GREEDY") != nullptr);
         thought += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-        const b2Vec2 mouse = planned && size_t(s) < planPot.size()
-                                 ? plan[size_t(s) * HOLD]
-                                 : b2Vec2(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+        const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
+        const b2Vec2 mouse = planned && size_t(s) < planPot.size() ? plan[size_t(s) * HOLD]
+                             : delay < 0                           ? want
+                                                                   : hand.move(held, want, delay);
         for (int k = 0; k < HOLD; ++k) {
             play(mouse), game.oracle(xs, ns), std::fwrite(&mouse, sizeof mouse, 1, moves),
                 std::fwrite(game.body.data(), sizeof(Body), game.body.size(), bodies);
