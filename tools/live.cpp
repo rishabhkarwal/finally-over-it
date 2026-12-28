@@ -1,5 +1,6 @@
-// the net plays the real game live: every 4 physics steps it reads the game's state, runs the net and sets the mouse
+// the net plays the real game live: every few physics steps it reads the game's state, runs the net and sets the mouse
 // usage: live <ppo.bin> <opening.bin> <port> <level start capture>   GREEDY=1 takes the mean
+// HOLD=2 is for a net trained on 60 choices a second; the default is 4, for 30
 // PLAN=<script> pauses after the opening while the script finds a climb; the net takes over if the game leaves it
 // it writes run_logs/show/live_{moves,pot,bodies}.bin: mouse and bodies by step, and the pot by action
 #include <string>
@@ -22,7 +23,7 @@
 #include "captures.hpp"
 #include "hand.hpp"
 
-constexpr int LOAD_IN = 656, HOLD = 4, RATE = 120, LONGEST = 100 * RATE;
+constexpr int LOAD_IN = 656, RATE = 120, LONGEST = 100 * RATE;
 constexpr float MOUSE = 12.0f, WIN_Y = 467.0f; // as in train.hpp; the zone's top is y 467.6
 struct Body {
     float x, y, degrees, vx, vy, w;
@@ -156,6 +157,11 @@ void read_game(Game &game, const FrameLevel &fl, World &w, Frame &f) {
 int main(int argc, char **argv) {
     if (argc != 5) {
         return std::puts("usage: live <ppo.bin> <opening.bin> <port> <level start capture>"), 2;
+    }
+    const char *hold = std::getenv("HOLD");
+    const int HOLD = hold != nullptr ? int(std::strtol(hold, nullptr, 10)) : 4; // frames an action
+    if (HOLD < 1) {
+        throw std::runtime_error("HOLD is the number of physics steps an action is held: 2 or 4");
     }
     Captures c(argv + 4);
     c.lv.shapes = c.shapes.data(), c.lv.proxy = c.proxy.data(), c.lv.collide = c.collide.data(),
