@@ -196,17 +196,19 @@ template <class Learner> int train(int argc, char **argv) {
     const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
     const bool resumed = std::filesystem::exists(net);
     const char *hidden = std::getenv("HIDDEN");
-    Learner ppo({.inputs = VIEW,
-                 .actions = 2,
-                 .hidden = hidden    ? std::atoi(hidden)
-                           : resumed ? goi::Ppo::width_of(net)
-                                     : goi::PpoConfig{}.hidden,
-                 .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
-                 .learning_rate = std::getenv("LEARNING_RATE") ? float(std::atof(std::getenv("LEARNING_RATE")))
-                                                               : goi::PpoConfig{}.learning_rate,
-                 .gamma = std::pow(0.995f, float(HOLD) / 4),
-                 .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
-                std::random_device{}());
+    Learner ppo(
+        {.inputs = VIEW,
+         .actions = 2,
+         .hidden = hidden    ? std::atoi(hidden)
+                   : resumed ? goi::Ppo::width_of(net)
+                             : goi::PpoConfig{}.hidden,
+         .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
+         .learning_rate = std::getenv("LEARNING_RATE") ? float(std::atof(std::getenv("LEARNING_RATE")))
+                                                       : goi::PpoConfig{}.learning_rate,
+         .gamma = std::pow(std::getenv("GAMMA") ? float(std::atof(std::getenv("GAMMA"))) : 0.995f, float(HOLD) / 4),
+         .lambda = std::getenv("LAMBDA") ? float(std::atof(std::getenv("LAMBDA"))) : goi::PpoConfig{}.lambda,
+         .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
+        std::random_device{}());
     if (resumed) {
         ppo.load(net), std::printf("resumed %s\n", net.c_str());
     }
