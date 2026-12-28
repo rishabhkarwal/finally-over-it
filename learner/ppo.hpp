@@ -3,6 +3,7 @@
 // PPO on the CPU: Gaussian policy and value MLPs over BLAS, the reference later GPU learners are checked against
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -44,6 +46,25 @@ struct PpoConfig {
     float limit = 4.0F; // the env clamps actions here, so a mean far past it leaves noise nothing to try
     float bound = 0.0F; // weight of the pull that brings such a mean back
 };
+
+// runs f(from, to, worker) over 0 to n on every core, in blocks small enough for a block's layers to stay in cache
+constexpr int BLOCK = 512;
+inline int crew_for(int n) {
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, std::max(1, (n + BLOCK - 1) / BLOCK));
+}
+template <class F> void in_blocks(int n, const F &f, int size = BLOCK) {
+    std::atomic<int> next = 0;
+    const auto work = [&](int worker) {
+        for (int from = next.fetch_add(size); from < n; from = next.fetch_add(size)) {
+            f(from, std::min(n, from + size), worker);
+        }
+    };
+    std::vector<std::jthread> others;
+    for (int k = 1; k < crew_for(n); k++) {
+        others.emplace_back(work, k);
+    }
+    work(0);
+}
 
 // two ReLU layers and a linear head; the parameters live in one flat array owned by the caller
 struct Mlp {
@@ -229,11 +250,15 @@ class Ppo {
     void normalise(const float *raw, int n, float *x) const {
         const auto inputs = static_cast<std::size_t>(config.inputs);
         const auto [centre, scale] = scaling();
-        for (std::size_t i = 0; i < static_cast<std::size_t>(n); i++) {
-            for (std::size_t k = 0; k < inputs; k++) {
-                x[i * inputs + k] = std::clamp((raw[i * inputs + k] - centre[k]) * scale[k], -10.0F, 10.0F);
+        const float *middle = centre.data();
+        const float *by = scale.data();
+        in_blocks(n, [=](int from, int to, int) {
+            for (std::size_t i = from; i < static_cast<std::size_t>(to); i++) {
+                for (std::size_t k = 0; k < inputs; k++) {
+                    x[i * inputs + k] = std::clamp((raw[i * inputs + k] - middle[k]) * by[k], -10.0F, 10.0F);
+                }
             }
-        }
+        });
     }
 
     // a known climb to copy: its raw inputs and actions join every minibatch, pulling the policy's mean towards them
@@ -256,8 +281,9 @@ class Ppo {
 
     // samples actions for n normalised inputs, or takes the mean when `greedy`
     void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
-        policy.forward(params.data(), x, n, policy_work_);
-        sample(policy_work_.y.data(), n, action, logp, greedy, rng);
+        outputs_.resize(static_cast<std::size_t>(n) * policy.out);
+        answer(policy, params.data(), x, n, outputs_.data());
+        sample(outputs_.data(), n, action, logp, greedy, rng);
         values(x, n, value);
     }
     // draws actions from n rows of policy outputs
@@ -275,10 +301,7 @@ class Ppo {
             logp[i] = lp;
         }
     }
-    void values(const float *x, int n, float *value) {
-        critic.forward(params.data() + policy.size(), x, n, critic_work_);
-        std::copy_n(critic_work_.y.data(), n, value);
-    }
+    void values(const float *x, int n, float *value) { answer(critic, params.data() + policy.size(), x, n, value); }
 
     // generalised advantage estimates, and the returns the critic learns
     void advantages(const Rollout &r, std::vector<float> &advantage, std::vector<float> &target) const {
@@ -310,8 +333,8 @@ class Ppo {
                 gather(r, advantage, target, std::span(order).subspan(at, config.minibatch));
                 append(demo);
                 if (teacher_ != nullptr) {
-                    teacher_->policy.forward(teacher_->params.data(), batch_.x.data(), batch_.n, policy_work_);
-                    batch_.taught = policy_work_.y;
+                    batch_.taught.resize(static_cast<std::size_t>(batch_.n) * policy.out);
+                    answer(teacher_->policy, teacher_->params.data(), batch_.x.data(), batch_.n, batch_.taught.data());
                 }
                 std::fill(grad.begin(), grad.end(), 0.0F);
                 PpoStats s;
@@ -413,38 +436,72 @@ class Ppo {
     double loss(const Batch &b, PpoStats *stats, float *grad) {
         const int actions = config.actions;
         const int rows = b.n + b.demos;
-        policy.forward(params.data(), b.x.data(), rows, policy_work_);
-        critic.forward(params.data() + policy.size(), b.x.data(), b.n, critic_work_);
-        std::vector<float> dpolicy(static_cast<std::size_t>(rows) * policy.out), dvalue(b.n);
+        hire(crew_for(rows));
+        // a fixed split, summed in order: the same batch gives the same bits whichever core takes which part
+        const int size = BLOCK * ((rows + BLOCK * PARTS - 1) / (BLOCK * PARTS));
+        parts_.resize((rows + size - 1) / size);
+        const auto learn = [&](int from, int to, Worker &w, Part &part) {
+            const float *x = &b.x[static_cast<std::size_t>(from) * config.inputs];
+            const int samples = std::clamp(b.n - from, 0, to - from); // the demonstration has no value to learn
+            policy.forward(params.data(), x, to - from, w.policy);
+            if (samples > 0) {
+                critic.forward(params.data() + policy.size(), x, samples, w.critic);
+            }
+            w.dpolicy.assign(static_cast<std::size_t>(to - from) * policy.out, 0.0F);
+            w.dvalue.assign(samples, 0.0F);
+            for (int k = 0; k < to - from; k++) {
+                const auto at = static_cast<std::size_t>(from) + k;
+                const float *y = &w.policy.y[static_cast<std::size_t>(k) * policy.out];
+                float *dy = &w.dpolicy[static_cast<std::size_t>(k) * policy.out];
+                if (k >= samples) {
+                    part.sum.copied +=
+                        demo_loss(config, demo_weight_ / static_cast<float>(b.demos), y, &b.action[at * actions], dy);
+                    continue;
+                }
+                const Loss s = b.taught.empty()
+                                   ? sample_loss(config, b.n, y, w.critic.y[k], &b.action[at * actions], b.logp[at],
+                                                 b.advantage[at], b.target[at], dy, w.dvalue[k])
+                                   : taught_loss(config, b.n, y, w.critic.y[k], &b.taught[at * policy.out],
+                                                 b.target[at], dy, w.dvalue[k]);
+                part.sum.policy += s.policy;
+                part.sum.value += s.value;
+                part.sum.kl += s.kl;
+                part.sum.clipped += s.clipped;
+                part.sum.entropy += s.entropy;
+            }
+            if (grad != nullptr) {
+                policy.backward(params.data(), x, w.dpolicy.data(), to - from, w.policy, part.grad.data());
+                if (samples > 0) {
+                    critic.backward(params.data() + policy.size(), x, w.dvalue.data(), samples, w.critic,
+                                    part.grad.data() + policy.size());
+                }
+            }
+        };
+        const auto learn_part = [&](int first, int last, int worker) {
+            Part &part = parts_[static_cast<std::size_t>(first / size)];
+            part.sum = {};
+            part.grad.assign(grad != nullptr ? params.size() : 0, 0.0F);
+            for (int from = first; from < last; from += BLOCK) {
+                learn(from, std::min(last, from + BLOCK), crew_[static_cast<std::size_t>(worker)], part);
+            }
+        };
+        in_blocks(rows, learn_part, size);
         double policy_loss = 0;
         double value_loss = 0;
         double kl = 0;
         double clipped = 0;
         double entropy = 0;
-        for (int i = 0; i < b.n; i++) {
-            const auto at = static_cast<std::size_t>(i);
-            const float *y = &policy_work_.y[at * policy.out];
-            float *dy = &dpolicy[at * policy.out];
-            const Loss s = b.taught.empty() ? sample_loss(config, b.n, y, critic_work_.y[at], &b.action[at * actions],
-                                                          b.logp[at], b.advantage[at], b.target[at], dy, dvalue[at])
-                                            : taught_loss(config, b.n, y, critic_work_.y[at],
-                                                          &b.taught[at * policy.out], b.target[at], dy, dvalue[at]);
-            policy_loss += s.policy;
-            value_loss += s.value;
-            kl += s.kl;
-            clipped += s.clipped;
-            entropy += s.entropy;
-        }
         double copied = 0;
-        for (int i = b.n; i < rows; i++) {
-            const auto at = static_cast<std::size_t>(i);
-            copied += demo_loss(config, demo_weight_ / static_cast<float>(b.demos), &policy_work_.y[at * policy.out],
-                                &b.action[at * actions], &dpolicy[at * policy.out]);
-        }
-        if (grad != nullptr) {
-            policy.backward(params.data(), b.x.data(), dpolicy.data(), rows, policy_work_, grad);
-            critic.backward(params.data() + policy.size(), b.x.data(), dvalue.data(), b.n, critic_work_,
-                            grad + policy.size());
+        for (const Part &part : parts_) {
+            policy_loss += part.sum.policy;
+            value_loss += part.sum.value;
+            kl += part.sum.kl;
+            clipped += part.sum.clipped;
+            entropy += part.sum.entropy;
+            copied += part.sum.copied;
+            if (grad != nullptr) {
+                cblas_saxpy(static_cast<int>(params.size()), 1.0F, part.grad.data(), 1, grad, 1);
+            }
         }
         if (stats != nullptr) {
             *stats = {static_cast<float>(policy_loss / b.n),
@@ -525,11 +582,43 @@ class Ppo {
     std::vector<float> moment_, variance_;
     std::int64_t step_ = 0;
     Header header_{3, config.inputs, config.actions, config.hidden};
-    Mlp::Work policy_work_, critic_work_;
+    // one core's scratch
+    struct Worker {
+        Mlp::Work policy, critic;
+        std::vector<float> dpolicy, dvalue;
+    };
+    // the losses and gradient of one part of a batch
+    struct Part {
+        struct Sum {
+            double policy = 0, value = 0, kl = 0, clipped = 0, entropy = 0, copied = 0;
+        };
+        Sum sum;
+        std::vector<float> grad;
+    };
+    static constexpr int PARTS = 32;
+    std::vector<Worker> crew_;
+    std::vector<Part> parts_;
+    std::vector<float> outputs_;
     Batch batch_;
     std::vector<float> demo_raw_, demo_action_;
     float demo_weight_ = 0;
     const Ppo *teacher_ = nullptr;
+
+    void hire(int count) {
+        if (crew_.size() < static_cast<std::size_t>(count)) {
+            crew_.resize(count);
+        }
+    }
+    // a net's outputs for n rows
+    void answer(const Mlp &net, const float *p, const float *x, int n, float *y) {
+        hire(crew_for(n));
+        in_blocks(n, [&](int from, int to, int worker) {
+            Mlp::Work &w = crew_[static_cast<std::size_t>(worker)].policy;
+            net.forward(p, x + static_cast<std::size_t>(from) * net.in, to - from, w);
+            std::copy_n(w.y.data(), static_cast<std::size_t>(to - from) * net.out,
+                        y + static_cast<std::size_t>(from) * net.out);
+        });
+    }
 
     static void check(bool ok, const std::string &what) {
         if (!ok) {
@@ -585,16 +674,18 @@ class Ppo {
             v->resize(n);
         }
         const auto [mean, scale] = spread_of(advantage, pick);
-        for (int i = 0; i < n; i++) {
-            const auto from = static_cast<std::size_t>(pick[i]);
-            std::copy_n(&r.x[from * config.inputs], config.inputs,
-                        &batch_.x[static_cast<std::size_t>(i) * config.inputs]);
-            std::copy_n(&r.action[from * config.actions], config.actions,
-                        &batch_.action[static_cast<std::size_t>(i) * config.actions]);
-            batch_.logp[i] = r.logp[from];
-            batch_.target[i] = target[from];
-            batch_.advantage[i] = static_cast<float>((advantage[from] - mean) * scale);
-        }
+        in_blocks(n, [&, mean = mean, scale = scale](int first, int last, int) {
+            for (int i = first; i < last; i++) {
+                const auto from = static_cast<std::size_t>(pick[i]);
+                std::copy_n(&r.x[from * config.inputs], config.inputs,
+                            &batch_.x[static_cast<std::size_t>(i) * config.inputs]);
+                std::copy_n(&r.action[from * config.actions], config.actions,
+                            &batch_.action[static_cast<std::size_t>(i) * config.actions]);
+                batch_.logp[i] = r.logp[from];
+                batch_.target[i] = target[from];
+                batch_.advantage[i] = static_cast<float>((advantage[from] - mean) * scale);
+            }
+        });
     }
     // the mean of the picked advantages, and one over their standard deviation
     static std::pair<double, double> spread_of(const std::vector<float> &advantage, std::span<const int> pick) {

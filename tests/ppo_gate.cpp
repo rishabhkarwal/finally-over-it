@@ -61,6 +61,44 @@ void gradient(bool taught) {
            taught ? "relative gradient error under a teacher" : "relative gradient error", std::sqrt(error / size));
 }
 
+// a batch shared between cores must give the mean gradient of its parts, each small enough for one core
+void shared() {
+    constexpr int PARTS = 5;
+    constexpr int DEMOS = 9;
+    constexpr int PART = goi::BLOCK - DEMOS;
+    goi::Ppo ppo({.inputs = 5, .actions = 2, .hidden = 8, .entropy = 0.01F}, 3);
+    ppo.demonstrate({}, {}, 0.7F);
+    std::normal_distribution<float> normal;
+    const auto draw = [&](std::size_t n) {
+        std::vector<float> v(n);
+        std::generate(v.begin(), v.end(), [&] { return normal(ppo.rng); });
+        return v;
+    };
+    const std::vector<float> demo_x = draw(DEMOS * 5UL), demo_action = draw(DEMOS * 2UL);
+    goi::Ppo::Batch all{PARTS * PART, {}, {}, {}, {}, {}, DEMOS};
+    std::vector<float> want(ppo.params.size()), got(ppo.params.size());
+    const auto join = [](std::vector<float> &to, const std::vector<float> &v) {
+        to.insert(to.end(), v.begin(), v.end());
+    };
+    for (int k = 0; k < PARTS; k++) {
+        goi::Ppo::Batch b{PART, draw(PART * 5UL), draw(PART * 2UL), draw(PART), draw(PART), draw(PART), DEMOS};
+        join(all.x, b.x), join(all.action, b.action), join(all.logp, b.logp);
+        join(all.advantage, b.advantage), join(all.target, b.target);
+        join(b.x, demo_x), join(b.action, demo_action);
+        ppo.loss(b, nullptr, want.data());
+    }
+    join(all.x, demo_x), join(all.action, demo_action);
+    ppo.loss(all, nullptr, got.data());
+    double error = 0;
+    double size = 0;
+    for (std::size_t i = 0; i < got.size(); i++) {
+        const double w = want[i] / PARTS;
+        error += (got[i] - w) * (got[i] - w);
+        size += w * w;
+    }
+    expect(std::sqrt(error / size) < 1e-5, "a batch shared between cores, relative error", std::sqrt(error / size));
+}
+
 // a point on a line must be pushed to 0 and held there; doing nothing scores about -1 a step
 double train_point(goi::Ppo &ppo, int rounds) {
     constexpr std::size_t ENVS = 256;
@@ -179,6 +217,7 @@ void learns() {
 int main() {
     gradient(false);
     gradient(true);
+    shared();
     learns();
     return failures == 0 ? 0 : 1;
 }
