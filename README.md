@@ -62,15 +62,16 @@ Training speed with nothing else on the GPU:
 
 ## Build
 
-Needs an Apple silicon Mac with Rosetta, CMake 3.28 or later, and Ninja.
+Runs on macOS and Linux. Needs CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library. Training on an NVIDIA GPU also needs CUDA and clang.
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
 ctest --test-dir build --output-on-failure
 
-metal/build.sh train    # Metal trainer
-gpu/build.sh train      # CUDA trainer, needs CUDA and clang
+tools/train <run dir> <minutes> <worlds> <level capture>
 ```
+
+`tools/train` uses an NVIDIA GPU if there is one, then an Apple silicon GPU, then the processor. A run can move between them.
 
 Tests that need level data or recordings are skipped, as neither is included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK. Memory offsets are left blank in `tools/native.example.json`.
 
@@ -80,7 +81,7 @@ Tests that need level data or recordings are skipped, as neither is included. Th
 |---|---|
 | `sim/`, `env/` | Simulator and its C interface |
 | `gpu/`, `metal/` | CUDA and Metal versions, and the search |
-| `learner/` | PPO |
+| `learner/` | PPO, and training on the processor |
 | `plugin/`, `tools/` | Game plugin and the programs that drive it |
 | `tests/` | Checks against the real game |
 

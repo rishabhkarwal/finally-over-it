@@ -1,0 +1,46 @@
+#!/bin/bash
+# train on the fastest hardware here: an NVIDIA card, an Apple silicon GPU, else the processor; builds what it needs
+# usage: tools/train <run dir> <minutes> <worlds> <frames.bin>...   BACKEND=cuda|metal|cpu overrides the choice
+set -euo pipefail
+cd "$(dirname "$0")/.."
+card=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '. ') || card=
+if [ -n "${BACKEND:-}" ]; then
+    backend=$BACKEND
+elif [ -n "$card" ]; then
+    backend=cuda
+elif [ "$(uname -sm)" = "Darwin arm64" ]; then
+    backend=metal
+else
+    backend=cpu
+fi
+echo "training on $backend" >&2
+
+links() { echo 'int main() {}' | clang++ -x c++ - "$1" -o /dev/null 2>/dev/null; }
+build_cuda() {
+    export ARCH=${ARCH:-sm_$card}
+    if [ -z "${CUDA_HOME:-}" ] && command -v nvcc >/dev/null; then
+        CUDA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v nvcc)")")")
+        export CUDA_HOME
+    fi
+    if [ -z "${BLAS:-}" ]; then
+        for BLAS in -lcblas -lopenblas -l:libopenblaso.so.0 -l:libopenblas.so.0; do
+            links "$BLAS" && break
+        done
+        export BLAS
+    fi
+    gpu/build.sh train
+}
+build_cpu() {
+    cmake -S . -B build
+    cmake --build build --target train_cpu --parallel
+}
+case $backend in
+cuda) program=build/train_gpu ;;
+metal) program=build/metal_train ;;
+cpu) program=build/train_cpu ;;
+*) echo "BACKEND is cuda, metal or cpu, not $backend" >&2 && exit 2 ;;
+esac
+if [ ! -x "$program" ] || [ -n "$(find gpu metal learner sim third_party CMakeLists.txt -newer "$program" -type f | head -n 1)" ]; then
+    if [ "$backend" = metal ]; then metal/build.sh train; else "build_$backend"; fi >&2
+fi
+exec "$program" "$@"

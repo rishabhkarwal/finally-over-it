@@ -21,23 +21,22 @@ enable_testing()
 
 add_executable(sincosf_port tests/sincosf_check.cpp)
 target_link_libraries(sincosf_port PRIVATE goi_sim)
-
-# Rosetta's x86_64 libsystem_m is the reference the game calls
-add_executable(sincosf_ref tests/sincosf_check.cpp)
-target_link_libraries(sincosf_ref PRIVATE goi_sim)
-target_compile_definitions(sincosf_ref PRIVATE GOI_SINCOSF_REFERENCE)
-set_target_properties(sincosf_ref PROPERTIES OSX_ARCHITECTURES x86_64)
-
-add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh sincosf $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
-
+add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
 add_executable(atan2f_port tests/atan2f_check.cpp)
 target_link_libraries(atan2f_port PRIVATE goi_sim)
-add_executable(atan2f_ref tests/atan2f_check.cpp)
-target_link_libraries(atan2f_ref PRIVATE goi_sim)
-target_compile_definitions(atan2f_ref PRIVATE GOI_ATAN2F_REFERENCE)
-set_target_properties(atan2f_ref PROPERTIES OSX_ARCHITECTURES x86_64)
-add_test(NAME atan2f_sampled COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh atan2f $<TARGET_FILE:atan2f_ref> $<TARGET_FILE:atan2f_port>)
-add_test(NAME no_fma COMMAND ${CMAKE_SOURCE_DIR}/tests/no_fma.sh $<TARGET_FILE:sincosf_port>)
+
+# the reference the game calls is macOS's x86_64 libsystem_m, which an Apple silicon Mac runs through Rosetta
+if(APPLE)
+    foreach(function sincosf atan2f)
+        string(TOUPPER ${function} upper)
+        add_executable(${function}_ref tests/${function}_check.cpp)
+        target_link_libraries(${function}_ref PRIVATE goi_sim)
+        target_compile_definitions(${function}_ref PRIVATE GOI_${upper}_REFERENCE)
+        set_target_properties(${function}_ref PROPERTIES OSX_ARCHITECTURES x86_64)
+    endforeach()
+    add_test(NAME sincosf_exhaustive COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh sincosf $<TARGET_FILE:sincosf_ref> $<TARGET_FILE:sincosf_port>)
+    add_test(NAME atan2f_sampled COMMAND ${CMAKE_SOURCE_DIR}/tests/libm_gate.sh atan2f $<TARGET_FILE:atan2f_ref> $<TARGET_FILE:atan2f_port>)
+endif()
 
 # Box2D 2.3.0 forked with Unity's changes, each marked `// game:`
 file(GLOB_RECURSE BOX2D_SOURCES CONFIGURE_DEPENDS third_party/box2d/Box2D/*.cpp)
@@ -118,6 +117,9 @@ add_test(NAME ppo_gate COMMAND ppo_gate)
 add_library(goi_compact INTERFACE)
 target_include_directories(goi_compact INTERFACE gpu)
 target_compile_options(goi_compact INTERFACE -fno-access-control -Wno-unknown-pragmas -Wno-zero-length-array)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(goi_compact INTERFACE -Wno-class-memaccess -Wno-pedantic -Wno-extra)
+endif()
 target_link_libraries(goi_compact INTERFACE goi_sim box2d)
 
 # patterns 0 to 2 play, 3 to 7 throw the player about, 8 to 13 start round the zero-gravity zone
@@ -137,3 +139,6 @@ add_test(NAME hand_gate COMMAND hand_gate)
 
 add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
+
+add_executable(train_cpu learner/train.cpp)
+target_link_libraries(train_cpu PRIVATE goi_compact goi_learner Threads::Threads)
