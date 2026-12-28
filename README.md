@@ -14,6 +14,14 @@
 
 Both are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. Mine is a replay of the climb the search found.
 
+## Why I made this
+
+I've played GOI myself, but I was never good enough at it. I was better at coding, so I tried to train something that could climb it for me.
+
+The idea came from [Yoshtm](https://youtube.com/@yoshtm), whose Trackmania RL videos I watched years ago. I'd been looking for a game of my own to try it on ever since.
+
+My first attempt, last year, learned by watching the screen while the game ran in real time, which was slow. When I came back to it, I pulled the game apart and rebuilt its physics, so it could practise thousands of climbs at once. The goal was to beat the world record with inputs a human could actually do.
+
 ## How it works
 
 1. First I rebuilt the game's physics (Box2D) and scripts in C++, and checked them bit for bit against the real game
@@ -21,7 +29,19 @@ Both are from the real game, timed by the [speedrun.com rules](https://www.speed
 3. A search tries faster lines from the best climb, and keeps the ones that still reach the top
 4. A plugin sends the mouse moves to the real game
 
-You can also train it with human limits on reaction time, hand speed and how fast the hand turns around. The 48.56 s climb was found without them.
+You can also train it with human limits on reaction time, hand speed and how fast the hand turns around.
+
+## The network
+
+| Part | Details |
+|---|---|
+| Network | Two hidden layers of 512 ReLU units, about 396,000 weights. A second one of the same shape scores positions during training |
+| Learning | PPO, discount 0.995, lambda 0.95, minibatches of 131,072 |
+| Action | A mouse move (dx, dy), up to 48 units each way per physics step, held for 4 steps: 30 actions a second |
+| View | 256 numbers read from the physics, no pixels |
+| Body | Position, angle and speed of the pot, the hammer and the parts that join them, and what each is gripping |
+| Terrain | 40 rays, 24 from the pot (12 m) and 16 from the hammer tip (4 m), each with distance and surface direction |
+| Route | The way ahead at 4, 8, 16 and 32 m |
 
 ## Training
 
