@@ -112,6 +112,8 @@ target_link_libraries(goi_learner INTERFACE BLAS::BLAS)
 add_executable(ppo_gate tests/ppo_gate.cpp)
 target_link_libraries(ppo_gate PRIVATE goi_learner)
 add_test(NAME ppo_gate COMMAND ppo_gate)
+# the learner splits the work itself, so BLAS threads on top would fight over the cores
+set_tests_properties(ppo_gate PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
 # the GPU source built for the CPU, frame by frame beside stock Box2D; the pragmas and empty arrays suit CUDA
 add_library(goi_compact INTERFACE)
