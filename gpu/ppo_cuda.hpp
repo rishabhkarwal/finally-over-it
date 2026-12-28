@@ -307,8 +307,8 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         });
         return y;
     }
-    R *hidden(const Lane &lane, Buffer<R> &h, int n) {
-        const int H = config.hidden, row = wide(H);
+    R *hidden(const Lane &lane, Buffer<R> &h, int n, int H) {
+        const int row = wide(H);
         if (h.n >= size_t(n) * row) {
             return h.p;
         }
@@ -347,7 +347,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
     void forward(const Lane &lane, const goi::Mlp &net, const R *p, const R *x, int n, Work &w) {
         const int H = net.hidden, row = wide(H);
         const R *second = p + size_t(net.in + 1) * H, *head = second + size_t(H + 1) * H;
-        R *h1 = hidden(lane, w.h1, n), *h2 = hidden(lane, w.h2, n);
+        R *h1 = hidden(lane, w.h1, n, H), *h2 = hidden(lane, w.h2, n, H);
         gemm(lane, CUBLAS_OP_N, CUBLAS_OP_N, H, n, net.in + 1, p, H, x, wide(net.in), h1, row),
             mask(lane, h1, h1, n * row);
         gemm(lane, CUBLAS_OP_N, CUBLAS_OP_N, H, n, H + 1, second, H, h1, row, h2, row), mask(lane, h2, h2, n * row);
