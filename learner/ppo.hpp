@@ -41,6 +41,8 @@ struct PpoConfig {
     float value_weight = 0.5F;
     float max_grad_norm = 0.5F;
     float target_kl = 0.03F;
+    float limit = 4.0F; // the env clamps actions here, so a mean far past it leaves noise nothing to try
+    float bound = 0.0F; // weight of the pull that brings such a mean back
 };
 
 // two ReLU layers and a linear head; the parameters live in one flat array owned by the caller
@@ -358,9 +360,15 @@ class Ppo {
             dy[a] = dlp * z * inverse / count;
             dy[c.actions + a] = (dlp * (z * z - 1.0F) - c.entropy) * SPREAD_REACH * (1.0F - bend * bend) / count;
         }
+        float outside = 0;
+        for (int a = 0; a < c.actions; a++) {
+            const float past = y[a] - std::clamp(y[a], -c.limit, c.limit);
+            outside += 0.5F * c.bound * past * past;
+            dy[a] += c.bound * past / count;
+        }
         const float error = value - target;
         dvalue = c.value_weight * error / count;
-        return {-std::min(free, held), 0.5F * error * error, ratio - 1.0F - log_ratio,
+        return {outside - std::min(free, held), 0.5F * error * error, ratio - 1.0F - log_ratio,
                 std::abs(ratio - 1.0F) > c.clip ? 1.0F : 0.0F, entropy};
     }
 
@@ -375,7 +383,7 @@ class Ppo {
             const float spread = log_std(y[c.actions + a]);
             const float wanted = log_std(teacher[c.actions + a]);
             const float inverse = std::exp(-spread);
-            const float gap = (y[a] - teacher[a]) * inverse;
+            const float gap = (y[a] - std::clamp(teacher[a], -c.limit, c.limit)) * inverse;
             const float ratio = std::exp(wanted - spread);
             const float square = ratio * ratio + gap * gap;
             const float bend = std::tanh(y[c.actions + a]);

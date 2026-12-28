@@ -14,7 +14,7 @@ void expect(bool ok, const char *what, double got) {
 }
 
 void gradient(bool taught) {
-    goi::Ppo ppo({.inputs = 5, .actions = 2, .hidden = 8, .entropy = 0.01F}, 3);
+    goi::Ppo ppo({.inputs = 5, .actions = 2, .hidden = 8, .entropy = 0.01F, .limit = 0.1F, .bound = 0.5F}, 3);
     std::normal_distribution<float> normal;
     goi::Ppo::Batch b{64, {}, {}, {}, {}, {}};
     const auto fill = [&](std::vector<float> &v, int n) {

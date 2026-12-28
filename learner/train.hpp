@@ -209,7 +209,8 @@ template <class Learner> int train(int argc, char **argv) {
                                                        : goi::PpoConfig{}.learning_rate,
          .gamma = std::pow(std::getenv("GAMMA") ? float(std::atof(std::getenv("GAMMA"))) : 0.995f, float(HOLD) / 4),
          .lambda = std::getenv("LAMBDA") ? float(std::atof(std::getenv("LAMBDA"))) : goi::PpoConfig{}.lambda,
-         .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f},
+         .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f,
+         .bound = std::getenv("BOUND") ? float(std::atof(std::getenv("BOUND"))) : 0.0f},
         std::random_device{}());
     if (resumed) {
         ppo.load(net), std::printf("resumed %s\n", net.c_str());
