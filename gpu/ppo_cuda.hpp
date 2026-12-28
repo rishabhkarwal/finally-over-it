@@ -144,12 +144,16 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         forward(a, critic, q_.p + policy.size(), a.x.p, n, a.cw), a.cw.y.get(value, size_t(n), a.line);
         CK(cudaStreamSynchronize(a.line));
     }
+    void learn_from(const PpoCudaOf &teacher) { Ppo::learn_from(teacher), teacher_ = &teacher; }
     // the gradient of one batch, for checking against the CPU's
     goi::PpoStats gradient(const Batch &b, std::vector<float> &grad) {
         const size_t n = size_t(b.n);
         lay(b.x.data(), b.n + b.demos, x_), a_.put(b.action.data(), b.action.size());
         l_.put(b.logp.data(), n), v_.put(b.advantage.data(), n), t_.put(b.target.data(), n);
-        const goi::PpoStats s = loss_gradient(b.n, b.demos);
+        if (!b.taught.empty()) {
+            k_.put(b.taught.data(), b.taught.size());
+        }
+        const goi::PpoStats s = loss_gradient(b.n, b.demos, !b.taught.empty());
         grad.resize(params.size()), g_.get(grad.data(), grad.size());
         return s;
     }
@@ -164,6 +168,16 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         const R *rx = rx_.p;
         const float *ra = ra_.put(r.action.data(), r.action.size()), *rl = rl_.put(r.logp.data(), r.logp.size());
         const float *rv = rv_.put(advantage.data(), advantage.size()), *rt = rt_.put(target.data(), target.size());
+        const int out = policy.out;
+        const bool taught = teacher_;
+        const float *rk = taught ? rk_.room(size_t(n) * out) : nullptr;
+        float *k_out = taught ? k_.room(size_t(m) * out) : nullptr;
+        for (int from = 0; taught && from < n; from += m) {
+            const int some = std::min(m, n - from);
+            forward(main_, teacher_->policy, teacher_->q_.p, rx + size_t(from) * row, some, taught_work_);
+            CK(cudaMemcpy(rk_.p + size_t(from) * out, taught_work_.y.p, size_t(some) * out * sizeof(float),
+                          cudaMemcpyDeviceToDevice));
+        }
         // the demonstration waits after the picked samples and never moves
         const std::vector<float> demo = demo_inputs();
         const int demos = int(demo.size()) / config.inputs;
@@ -191,6 +205,9 @@ template <class R> class PpoCudaOf : public goi::Ppo {
                     for (int k = 0; k < actions; ++k) {
                         a[i * actions + k] = ra[from * actions + k];
                     }
+                    for (int k = 0; taught && k < out; ++k) {
+                        k_out[i * out + k] = rk[from * out + k];
+                    }
                     l[i] = rl[from], t[i] = rt[from], v[i] = (rv[from] - centre) * stretch;
                 });
                 const Eight<R> *all = reinterpret_cast<const Eight<R> *>(rx);
@@ -198,8 +215,8 @@ template <class R> class PpoCudaOf : public goi::Ppo {
                 const int groups = row / 8;
                 each_of(m * groups,
                         [=] __device__(int i) { some[i] = all[size_t(pick[at + i / groups]) * groups + i % groups]; });
-                const goi::PpoStats s = loss_gradient(m, demos);
-                if (s.kl > config.target_kl) {
+                const goi::PpoStats s = loss_gradient(m, demos, taught);
+                if (!taught && s.kl > config.target_kl) {
                     return mean_of(total);
                 }
                 float norm;
@@ -256,11 +273,12 @@ template <class R> class PpoCudaOf : public goi::Ppo {
     };
     Lane main_;
     std::deque<Actor> actors_;
-    Buffer<float> packed_, p_, m_, s_, g_, a_, l_, v_, t_, ra_, rl_, rv_, rt_, sample_, one_, centre_, scale_;
+    Buffer<float> packed_, p_, m_, s_, g_, a_, l_, v_, t_, ra_, rl_, rv_, rt_, k_, rk_, sample_, one_, centre_, scale_;
     Buffer<R> q_, x_, rx_, dp_, dv_; // q_: the weights as the products read them
     bool held_ = false;              // rx_ already holds the rollout's inputs
     Buffer<int> pick_;
-    Work pw_, cw_;
+    Work pw_, cw_, taught_work_;
+    const PpoCudaOf *teacher_ = nullptr;
     std::vector<float> out_;
 
     // inputs end in a column of ones, so one product covers weights and bias; rows are padded to 8 floats
@@ -352,8 +370,8 @@ template <class R> class PpoCudaOf : public goi::Ppo {
             pull_back(p + second, d2, row, n, H, w.h1.p, d1);
         gemm(main_, CUBLAS_OP_N, CUBLAS_OP_T, H, net.in + 1, n, d1, row, x, wide(net.in), grad, H, mean);
     }
-    // the batch waits in x_, a_, l_, v_ and t_; the gradient goes to g_
-    goi::PpoStats loss_gradient(int n, int demos) {
+    // the batch waits in x_, a_, l_, v_ and t_, a teacher's outputs in k_; the gradient goes to g_
+    goi::PpoStats loss_gradient(int n, int demos, bool taught) {
         if (one_.n < size_t(n)) {
             one_.put(std::vector<float>(size_t(n), 1.0f).data(), size_t(n));
         }
@@ -363,13 +381,15 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         if (out > 8) {
             throw std::runtime_error("at most 4 actions fit the loss kernel");
         }
-        const float *y = pw_.y.p, *value = cw_.y.p, *a = a_.p, *l = l_.p, *v = v_.p, *t = t_.p;
+        const float *y = pw_.y.p, *value = cw_.y.p, *a = a_.p, *l = l_.p, *v = v_.p, *t = t_.p, *wanted = k_.p;
         R *dy = dp_.room(size_t(n + demos) * out), *dv = dv_.room(n);
         float *stats = sample_.room(size_t(n + 1) * 5);
         each_of(n, [=] __device__(int i) {
             const auto kept = [](float d, int rows) { return R(fminf(fmaxf(d * float(rows), -6e4f), 6e4f)); };
             float slope[8], slopeV;
-            const Loss s = sample_loss(c, n, y + i * out, value[i], a + i * c.actions, l[i], v[i], t[i], slope, slopeV);
+            const Loss s =
+                taught ? taught_loss(c, n, y + i * out, value[i], wanted + i * out, t[i], slope, slopeV)
+                       : sample_loss(c, n, y + i * out, value[i], a + i * c.actions, l[i], v[i], t[i], slope, slopeV);
             for (int k = 0; k < out; ++k) {
                 dy[i * out + k] = kept(slope[k], n + demos);
             }

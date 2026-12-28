@@ -13,7 +13,7 @@ void expect(bool ok, const char *what, double got) {
     failures += ok ? 0 : 1;
 }
 
-void gradient() {
+void gradient(bool taught) {
     goi::Ppo ppo({.inputs = 5, .actions = 2, .hidden = 8, .entropy = 0.01F}, 3);
     std::normal_distribution<float> normal;
     goi::Ppo::Batch b{64, {}, {}, {}, {}, {}};
@@ -27,6 +27,9 @@ void gradient() {
     fill(b.x, (64 + DEMOS) * 5);
     fill(b.advantage, 64);
     fill(b.target, 64);
+    if (taught) {
+        fill(b.taught, 64 * 4);
+    }
     b.action.resize(128);
     b.logp.resize(64);
     std::vector<float> value(64);
@@ -54,7 +57,8 @@ void gradient() {
         error += (wanted - grad[i]) * (wanted - grad[i]);
         size += wanted * wanted;
     }
-    expect(std::sqrt(error / size) < 0.002, "relative gradient error", std::sqrt(error / size));
+    expect(std::sqrt(error / size) < 0.002,
+           taught ? "relative gradient error under a teacher" : "relative gradient error", std::sqrt(error / size));
 }
 
 // a point on a line must be pushed to 0 and held there; doing nothing scores about -1 a step
@@ -161,6 +165,11 @@ void learns() {
         refused = true;
     }
     expect(refused, "refuses a wider network's checkpoint", refused ? 1 : 0);
+    goi::Ppo student({.inputs = 2, .actions = 1, .hidden = 8, .minibatch = 2048, .learning_rate = 3e-3F}, 5);
+    student.learn_from(ppo);
+    train_point(student, 60);
+    const double copied = train_point(student, 1);
+    expect(copied > -0.3, "a smaller net learns the task from its teacher", copied);
     grows(ppo, path);
     std::filesystem::remove(path);
 }
@@ -168,7 +177,8 @@ void learns() {
 } // namespace
 
 int main() {
-    gradient();
+    gradient(false);
+    gradient(true);
     learns();
     return failures == 0 ? 0 : 1;
 }

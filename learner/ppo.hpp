@@ -203,6 +203,9 @@ class Ppo {
 
     // takes in n samples from each input's sum and sum of squares
     void absorb(std::span<const double> sum, std::span<const double> squares, int n) {
+        if (teacher_ != nullptr) {
+            return;
+        }
         for (std::size_t k = 0; k < sum.size(); k++) {
             seen_[k] += n;
             const double share = n / seen_[k];
@@ -236,6 +239,17 @@ class Ppo {
         demo_raw_ = std::move(raw);
         demo_action_ = std::move(action);
         demo_weight_ = weight;
+    }
+
+    // learn from another net's answers instead of the reward; it reads this net's inputs, so their scaling is shared
+    // and holds still; the teacher must outlive this net
+    void learn_from(const Ppo &teacher) {
+        check(teacher.config.inputs == config.inputs && teacher.config.actions == config.actions,
+              "the teacher sees other inputs");
+        seen_ = teacher.seen_;
+        mean_ = teacher.mean_;
+        square_ = teacher.square_;
+        teacher_ = &teacher;
     }
 
     // samples actions for n normalised inputs, or takes the mean when `greedy`
@@ -293,11 +307,15 @@ class Ppo {
             for (int at = 0; at + config.minibatch <= n; at += config.minibatch) {
                 gather(r, advantage, target, std::span(order).subspan(at, config.minibatch));
                 append(demo);
+                if (teacher_ != nullptr) {
+                    teacher_->policy.forward(teacher_->params.data(), batch_.x.data(), batch_.n, policy_work_);
+                    batch_.taught = policy_work_.y;
+                }
                 std::fill(grad.begin(), grad.end(), 0.0F);
                 PpoStats s;
                 loss(batch_, &s, grad.data());
                 // the policy has moved too far from the data to trust this rollout further
-                if (s.kl > config.target_kl) {
+                if (teacher_ == nullptr && s.kl > config.target_kl) {
                     return mean_of(total);
                 }
                 adam(grad);
@@ -311,6 +329,7 @@ class Ppo {
         int n; // samples; the rows after them are the demonstration, with inputs and actions only
         std::vector<float> x, action, logp, advantage, target;
         int demos = 0;
+        std::vector<float> taught{}; // the teacher's outputs, if there is one
     };
     struct Loss {
         float policy, value, kl, clipped, entropy;
@@ -345,6 +364,31 @@ class Ppo {
                 std::abs(ratio - 1.0F) > c.clip ? 1.0F : 0.0F, entropy};
     }
 
+    // one sample of a batch of n under a teacher: how far its action distribution is from ours, instead of the policy
+    // loss; the critic learns as before
+    static Loss taught_loss(const PpoConfig &c, int n, const float *y, float value, const float *teacher, float target,
+                            float *dy, float &dvalue) {
+        const auto count = static_cast<float>(n);
+        float kl = 0;
+        float entropy = 0;
+        for (int a = 0; a < c.actions; a++) {
+            const float spread = log_std(y[c.actions + a]);
+            const float wanted = log_std(teacher[c.actions + a]);
+            const float inverse = std::exp(-spread);
+            const float gap = (y[a] - teacher[a]) * inverse;
+            const float ratio = std::exp(wanted - spread);
+            const float square = ratio * ratio + gap * gap;
+            const float bend = std::tanh(y[c.actions + a]);
+            kl += spread - wanted + 0.5F * (square - 1.0F);
+            entropy += spread;
+            dy[a] = gap * inverse / count;
+            dy[c.actions + a] = (1.0F - square) * SPREAD_REACH * (1.0F - bend * bend) / count;
+        }
+        const float error = value - target;
+        dvalue = c.value_weight * error / count;
+        return {kl, 0.5F * error * error, kl, 0.0F, entropy};
+    }
+
     // one demonstrated action: half the squared distance of the mean, whatever the spread
     static float demo_loss(const PpoConfig &c, float weight, const float *y, const float *action, float *dy) {
         float loss = 0;
@@ -371,9 +415,12 @@ class Ppo {
         double entropy = 0;
         for (int i = 0; i < b.n; i++) {
             const auto at = static_cast<std::size_t>(i);
-            const Loss s =
-                sample_loss(config, b.n, &policy_work_.y[at * policy.out], critic_work_.y[at], &b.action[at * actions],
-                            b.logp[at], b.advantage[at], b.target[at], &dpolicy[at * policy.out], dvalue[at]);
+            const float *y = &policy_work_.y[at * policy.out];
+            float *dy = &dpolicy[at * policy.out];
+            const Loss s = b.taught.empty() ? sample_loss(config, b.n, y, critic_work_.y[at], &b.action[at * actions],
+                                                          b.logp[at], b.advantage[at], b.target[at], dy, dvalue[at])
+                                            : taught_loss(config, b.n, y, critic_work_.y[at],
+                                                          &b.taught[at * policy.out], b.target[at], dy, dvalue[at]);
             policy_loss += s.policy;
             value_loss += s.value;
             kl += s.kl;
@@ -399,7 +446,8 @@ class Ppo {
                       static_cast<float>(entropy / b.n / actions),
                       1};
         }
-        return (policy_loss + config.value_weight * value_loss) / b.n - config.entropy * entropy / b.n + copied;
+        const double spread = b.taught.empty() ? config.entropy * entropy : 0.0;
+        return (policy_loss + config.value_weight * value_loss - spread) / b.n + copied;
     }
 
     // written beside the target and renamed, so a crash never leaves half a checkpoint
@@ -473,6 +521,7 @@ class Ppo {
     Batch batch_;
     std::vector<float> demo_raw_, demo_action_;
     float demo_weight_ = 0;
+    const Ppo *teacher_ = nullptr;
 
     static void check(bool ok, const std::string &what) {
         if (!ok) {

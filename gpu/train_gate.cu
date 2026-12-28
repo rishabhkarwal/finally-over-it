@@ -111,6 +111,13 @@ int main(int argc, char **argv) {
         const auto broken = std::count_if(grad.begin(), grad.end(), [](float q) { return !std::isfinite(q); });
         expect(broken == 0, "weights with no finite gradient after a far sample", double(broken));
     }
+    {
+        goi::Ppo::Batch lesson = b;
+        lesson.taught.assign(r.x.begin(), r.x.begin() + 4096 * 4);
+        std::vector<float> wanted(want.size()), have;
+        cpu.loss(lesson, &s, wanted.data()), gpu.gradient(lesson, have);
+        expect(apart(have, wanted) < 1e-5, "gradient under a teacher apart", apart(have, wanted));
+    }
     const std::vector<float> before = cpu.params;
     cpu.update(r), gpu.update(r), gpu.pull();
     std::vector<float> a = cpu.params, d = gpu.params;

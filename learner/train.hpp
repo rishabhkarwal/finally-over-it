@@ -212,6 +212,13 @@ template <class Learner> int train(int argc, char **argv) {
     if (resumed) {
         ppo.load(net), std::printf("resumed %s\n", net.c_str());
     }
+    // TEACHER=<ppo.bin> trains this net, of any width, to answer as that one does on the states it meets itself
+    std::unique_ptr<Learner> teacher;
+    if (const char *path = std::getenv("TEACHER")) {
+        teacher = std::make_unique<Learner>(
+            goi::PpoConfig{.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(path)}, 1);
+        teacher->load(path), ppo.learn_from(*teacher);
+    }
     // an archive on its own gives a new net starts along the whole route
     if (std::filesystem::exists(kept)) {
         archive.load(kept), std::printf("%d bins of starts\n", archive.filled());
