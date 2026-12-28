@@ -232,7 +232,6 @@ int main(int argc, char **argv) {
     game.oracle(xs, ns);
     float top = 0.0f;
     const int delay = human_delay();
-    Hand hand(seed);
     float held[HAND] = {};
     for (int s = 0; s < LONGEST / HOLD; ++s) {
         const auto t = std::chrono::steady_clock::now();
@@ -257,7 +256,7 @@ int main(int argc, char **argv) {
         const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
         const b2Vec2 mouse = planned && size_t(s) < planPot.size() ? plan[size_t(s) * HOLD]
                              : delay < 0                           ? want
-                                                                   : hand.move(held, want, delay);
+                                                                   : hand_move(held, want, delay);
         for (int k = 0; k < HOLD; ++k) {
             play(mouse), game.oracle(xs, ns), std::fwrite(&mouse, sizeof mouse, 1, moves),
                 std::fwrite(game.body.data(), sizeof(Body), game.body.size(), bodies);

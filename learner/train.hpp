@@ -270,10 +270,6 @@ template <class Learner> int train(int argc, char **argv) {
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
     const int delay = human_delay();
-    std::vector<Hand> hand;
-    for (int t = 0; delay >= 0 && t < n; ++t) {
-        hand.emplace_back(unsigned(ppo.rng()));
-    }
     const auto weight = [&](int b) {
         const float p = rate[size_t(b)];
         return archive.bin[size_t(b)].empty() && raced.bin[size_t(b)].empty()
@@ -345,8 +341,7 @@ template <class Learner> int train(int argc, char **argv) {
                 for (int t = from; t < to; ++t) {
                     const float *a = &r.action[(at + size_t(t)) * 2];
                     const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
-                    env.mouse()[t] =
-                        delay < 0 ? want : hand[size_t(t)].move(env.hands() + size_t(t) * HAND, want, delay);
+                    env.mouse()[t] = delay < 0 ? want : hand_move(env.hands() + size_t(t) * HAND, want, delay);
                 }
                 const Clock::time_point sim = Clock::now();
                 env.step(part, HOLD);
