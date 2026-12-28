@@ -507,7 +507,9 @@ template <class T> T *upload(const std::vector<T> &v) {
 inline void make_pipeline(Pipeline &p, int n) {
     p = {};
     p.n = n, p.dt = 1.0f / 120.0f;
-    p.cap[SOLVE_FREE] = 4 * n, p.cap[SOLVE_ARM] = p.cap[SOLVE_ANY] = p.cap[SOLVE_LEAN] = p.cap[SOLVE_PAIR] = n + 64,
+    // worlds in step with each other peak together: 4.8 free bodies and 2.1 pairs each on a whole climb
+    p.cap[SOLVE_FREE] = 6 * n, p.cap[SOLVE_PAIR] = 3 * n + 64;
+    p.cap[SOLVE_ARM] = p.cap[SOLVE_ANY] = p.cap[SOLVE_LEAN] = n + 64;
     p.cap[SOLVE_CHAIN] = (FC + 1) * n;
     CK(cudaMalloc(&p.world, sizeof(Here) * n));
     p.frame = p.world + offsetof(Here, f) / 4 * size_t(n);
