@@ -281,9 +281,20 @@ template <class Learner> int train(int argc, char **argv) {
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
     const int delay = human_delay();
+    // DRILL="<from> <to>": practice keeps to the ground the climb covered between these seconds of it
+    float drill[2] = {0, INFINITY};
+    if (const char *part = std::getenv("DRILL")) {
+        if (pace.empty() || std::sscanf(part, "%f %f", &drill[0], &drill[1]) != 2) {
+            throw std::runtime_error("DRILL needs two times and a CLIMB");
+        }
+    }
+    const auto drilled = [&](int b) {
+        const float at = pace.empty() ? 0.0f : pace_at(float(b) * BIN) * HOLD / 120.0f;
+        return at >= drill[0] && at <= drill[1];
+    };
     const auto weight = [&](int b) {
         const float p = rate[size_t(b)];
-        return archive.bin[size_t(b)].empty() && raced.bin[size_t(b)].empty()
+        return !drilled(b) || (archive.bin[size_t(b)].empty() && raced.bin[size_t(b)].empty())
                    ? 0.0f
                    : p * (1 - p) + 0.03f + 0.02f * std::clamp(behind[size_t(b)], 0.0f, 20.0f);
     };
