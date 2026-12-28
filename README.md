@@ -9,7 +9,7 @@
 
 | Climb | Time |
 |---|---|
-| Network and search | **48.56 s** |
+| Network and search | **48.562 s** |
 | Human record, Oyama Takeshi | 58.326 s |
 | Network alone, in the simulator | 54.97 s |
 
@@ -46,13 +46,6 @@ You can also train it with human limits on reaction time, hand speed and how fas
 | Place | Where the pot and the hammer tip are in the level, encoded as waves 2 to 64 m long |
 
 ## Training
-
-A new network learns the route up to the zero-gravity ending in under an hour on one T4:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/learning-dark.svg">
-  <img src="images/learning-light.svg" alt="Distance along the route against training time: the median climb goes from 6 m to the full 704 m in 33 minutes">
-</picture>
 
 The best network's last 8.7 hours of training, on an RTX 3050. It starts from a network trained at 30 actions a second and moves to 60:
 
