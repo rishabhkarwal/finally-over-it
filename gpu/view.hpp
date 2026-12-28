@@ -9,7 +9,8 @@ struct RoutePoint {
 constexpr int POT_RAYS = 24, TIP_RAYS = 16, RAYS = POT_RAYS + TIP_RAYS, AHEAD = 3, FIRST_RAY = 2 + CHAIN_BODIES * 7 + 9,
               FIRST_GRIP = FIRST_RAY + RAYS + 2 * AHEAD, FIRST_NORMAL = FIRST_GRIP + 4 * SCRIPTS + 2, HAND_DELAY = 5,
               HAND = 2 * HAND_DELAY + 2, // the human hand's state, 0 without one; see learner/hand.hpp
-    FIRST_HAND = FIRST_NORMAL + 2 * RAYS, VIEW = FIRST_HAND + HAND;
+    FIRST_HAND = FIRST_NORMAL + 2 * RAYS, FIRST_PLACE = FIRST_HAND + HAND, WAVES = 6,
+              VIEW = FIRST_PLACE + 2 * 4 * WAVES;
 struct View {
     float32 v[VIEW];
     float32 progress, offRoute; // offRoute is -1 once the game is won
@@ -108,6 +109,11 @@ inline b2Vec2 on_route(const RoutePoint *route, int points, float32 s) {
     return b2Vec2(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u);
 }
 
+// a triangle wave between -1 and 1; exact arithmetic only, so every backend agrees on its bits
+inline float32 wave(float32 turns) {
+    return 4.0f * b2Abs(turns - floorf(turns) - 0.5f) - 1.0f;
+}
+
 // everything but the rays, which are left at full length with no surface
 inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int points, const World &w, const Frame &f,
                         View &out) {
@@ -156,8 +162,17 @@ inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int point
     }
     const b2Vec2 far = on_route(route, points, s + 32.0f);
     out.v[at++] = far.x - p.x, out.v[at++] = far.y - p.y;
-    while (at < VIEW) {
+    while (at < FIRST_PLACE) {
         out.v[at++] = 0.0f;
+    }
+    // where the pot and the hammer's tip are: scaled over the whole mountain, 1 m of the plain position is under 0.01
+    const b2Vec2 tip = w.b[fl.chain[CHAIN_BODIES - 1]].xf.p;
+    const float32 place[4] = {p.x, p.y, tip.x, tip.y};
+    for (int k = 0; k < 4; ++k) {
+        float32 turns = place[k] * 0.5f; // wavelengths of 2 m to 64 m
+        for (int q = 0; q < WAVES; ++q, turns *= 0.5f) {
+            out.v[at++] = wave(turns), out.v[at++] = wave(turns + 0.25f);
+        }
     }
 }
 inline void view(const Level &lv, const FrameLevel &fl, const RoutePoint *route, int points, const World &w,
