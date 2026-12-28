@@ -4,6 +4,7 @@
 #pragma once
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -202,7 +203,8 @@ template <class Learner> int train(int argc, char **argv) {
          .hidden = hidden    ? std::atoi(hidden)
                    : resumed ? goi::Ppo::width_of(net)
                              : goi::PpoConfig{}.hidden,
-         .minibatch = std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384,
+         // a rollout of few worlds holds less than the default, and a part-filled minibatch is dropped
+         .minibatch = std::min(n * STEPS, std::getenv("MINIBATCH") ? std::atoi(std::getenv("MINIBATCH")) : 16384),
          .learning_rate = std::getenv("LEARNING_RATE") ? float(std::atof(std::getenv("LEARNING_RATE")))
                                                        : goi::PpoConfig{}.learning_rate,
          .gamma = std::pow(std::getenv("GAMMA") ? float(std::atof(std::getenv("GAMMA"))) : 0.995f, float(HOLD) / 4),
