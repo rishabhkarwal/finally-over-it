@@ -84,7 +84,8 @@ int main() {
         check(std::hypot(m.x, m.y) <= HAND_SPEED + HAND_FINEST / HAND_MM / 4, "moved faster than the hand can");
     }
     // stroke from (mm, to twice that), then the fastest 1% of turns (ms) of the quickest and slowest tenth of 74 players
-    const double people[][3] = {{3, 47, 78}, {6, 62, 100}, {12, 78, 125}, {25, 94, 156}, {50, 135, 203}};
+    // above 50 mm the game's own speed cap makes the hand slower than 73 of the 74, so only too quick is wrong there
+    const double people[][3] = {{3, 47, 78}, {6, 62, 100}, {12, 78, 125}, {25, 94, 156}, {50, 135, INFINITY}};
     for (const int hold : {2, 4}) {
         std::printf("%d steps an action, fastest turns:", hold);
         for (const auto &[from, quickest, slowest] : people) {

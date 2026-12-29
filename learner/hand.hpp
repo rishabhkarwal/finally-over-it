@@ -9,8 +9,8 @@
 
 // speed: 5 to 8 a step gives the world record's fastest swings (37 m/s at the 99th percentile), above 12 gains nothing
 constexpr float HAND_SPEED = 12.0f;
-// how far the hand moves for one mouse unit; a player picks this with the sensitivity, then keeps it for the run
-constexpr float HAND_MM = 0.25f;
+// how far the hand moves for one mouse unit: an 800 DPI mouse at the top of the game's slider, 338.7 / (800 x 2.4)
+constexpr float HAND_MM = 0.176f;
 // the most HUMAN_MM may be: above it HAND_SPEED is faster than the middle professional's fastest 1%, 1.12 m/s
 constexpr float HAND_MM_MOST = 0.75f;
 // how fast a push can change, m/s3: gives the fastest turns of the middle one of 74 professionals
