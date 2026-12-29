@@ -15,6 +15,8 @@
 
 All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 98.6% of 512 climbs, with a median of 54.95 s.
 
+It also found some faster routes, but I'm not counting them because I don't think they're humanly possible.
+
 ## Why I made this
 
 I've played GOI myself, but I was never good enough at it. I was better at coding, so I tried to train something that could climb it for me.
@@ -61,13 +63,15 @@ Search finds faster climbs than the network plays by itself. Its best climb over
   <img src="images/search-light.svg" alt="Best climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network">
 </picture>
 
-Training speed at 30 actions a second, with nothing else on the GPU:
+Training speed at 30 actions a second, with no other heavy work running:
 
-| GPU | Memory | Game steps per second | Against real time |
+| Machine | Memory | Game steps per second | Against real time |
 |---|---|---|---|
-| NVIDIA RTX 3050 | 8 GB | 710,000 | 5,900× |
-| NVIDIA T4 (cloud) | 16 GB | 570,000 | 4,800× |
-| Apple M1 Max, 32-core GPU | 32 GB shared | 94,000 | 780× |
+| NVIDIA T4 (cloud) | 16 GB | 677,000 | 5,640× |
+| Apple M1 Max, 32-core GPU | 32 GB shared | 368,000 | 3,070× |
+| Apple M1 Max, processor only (10 cores) | 32 GB shared | 187,000 | 1,560× |
+| Arm Neoverse-N1, 4 cores (cloud) | 24 GB | 33,000 | 275× |
+| Intel Xeon 2.2 GHz, 2 cores (cloud) | 30 GB | 18,700 | 156× |
 
 ## Build
 
