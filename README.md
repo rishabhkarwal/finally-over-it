@@ -102,22 +102,24 @@ Training speed at 30 actions a second, with no other heavy work running:
 ## Build
 
 > [!IMPORTANT]
-> You need to find the game's memory offsets yourself, as they aren't included. `tools/native.example.json` lists the ones to fill in.
+> Training needs data from your own copy of the game, version 1.5861 for macOS. `tools/extract` reads it from the game's files. It looks in Steam's usual folder on a Mac; anywhere else, give it the game's folder.
 >
-> The simulator doesn't read them, but it needs a capture of the level. That isn't included either, and recording one from your own copy of the game takes the offsets.
+> Playing in the real game also needs the game's memory offsets, which aren't included, so you need to find them yourself. `tools/native.example.json` lists the ones to fill in.
 
-Runs on macOS and Linux. Needs CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library. Training on an NVIDIA GPU also needs CUDA and clang.
+Runs on macOS and Linux. Needs CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library, and [uv](https://docs.astral.sh/uv/) for `tools/extract`. Training on an NVIDIA GPU also needs CUDA and clang.
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
 ctest --test-dir build --output-on-failure
 
-tools/train <run dir> <minutes> <worlds> <level capture>
+tools/extract [<game folder>]
+HAND=recs/hub/hub.bin build/frame_world_gate recs/scene.bin recs/curves.bin 0 recs/start.bin
+tools/train <run dir> <minutes> <worlds> recs/start.bin
 ```
 
-`tools/train` uses an NVIDIA GPU if there is one, then an Apple silicon GPU, then the processor. A run can move between them.
+The `frame_world_gate` line writes the start of the climb, which training begins from. `tools/train` uses an NVIDIA GPU if there is one, then an Apple silicon GPU, then the processor. A run can move between them.
 
-Tests that need level data or recordings are skipped, as neither is included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK.
+Tests that need recordings of the game are skipped, as they aren't included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK.
 
 ## Code
 
