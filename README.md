@@ -12,10 +12,10 @@ https://github.com/user-attachments/assets/60a609e6-75b5-4683-92a1-8ddb3588a8e9
 | Climb | Time |
 |---|---|
 | Network and search | **48.562 s** |
-| Network alone | 54.596 s |
+| Network alone | 54.229 s |
 | Human record, Oyama Takeshi | 58.326 s |
 
-All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.85 s.
+All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.850 s.
 
 It also found some faster routes, but I'm not counting them because I don't think they're humanly possible.
 
@@ -101,6 +101,11 @@ Training speed at 30 actions a second, with no other heavy work running:
 
 ## Build
 
+> [!IMPORTANT]
+> You need to find the game's memory offsets yourself, as they aren't included. `tools/native.example.json` lists the ones to fill in.
+>
+> The simulator doesn't read them, but it needs a capture of the level. That isn't included either, and recording one from your own copy of the game takes the offsets.
+
 Runs on macOS and Linux. Needs CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library. Training on an NVIDIA GPU also needs CUDA and clang.
 
 ```sh
@@ -112,7 +117,7 @@ tools/train <run dir> <minutes> <worlds> <level capture>
 
 `tools/train` uses an NVIDIA GPU if there is one, then an Apple silicon GPU, then the processor. A run can move between them.
 
-Tests that need level data or recordings are skipped, as neither is included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK. Memory offsets are left blank in `tools/native.example.json`.
+Tests that need level data or recordings are skipped, as neither is included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK.
 
 ## Code
 
