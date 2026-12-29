@@ -136,17 +136,11 @@ inline void ordered(float &lower, float &upper) {
     }
 }
 
-// Joint2D::ReCreate while playing: Cleanup keeps the reference angle, then Create builds a fresh joint
-inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
-    b2Joint *j = u.joint;
-    b2Body *a = j->GetBodyA();
-    b2Body *b = j->GetBodyB();
-    const b2JointType type = j->GetType();
+// Joint2D::Create: puts a new joint of `type` in the place of `u.joint`, if there is one
+inline void create_joint(b2World *w, Joint2D &u, const Hierarchy &h, b2JointType type, b2Body *a, b2Body *b,
+                         float reference_angle) {
     if (u.own < 0 || u.connected < 0) {
-        throw std::runtime_error("recreate_joint: a joint without a connected Rigidbody2D is not ported");
-    }
-    if (u.set.auto_anchor) {
-        throw std::runtime_error("recreate_joint: autoConfigureConnectedAnchor is not ported");
+        throw std::runtime_error("create_joint: a joint without a connected Rigidbody2D is not ported");
     }
     const F4 sa = world_scale_lossy(h, u.own);
     const F4 sb = world_scale_lossy(h, u.connected);
@@ -159,7 +153,7 @@ inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
     if (type == e_revoluteJoint) {
         hinge.localAnchorA = la;
         hinge.localAnchorB = lb;
-        hinge.referenceAngle = static_cast<b2RevoluteJoint *>(j)->GetReferenceAngle();
+        hinge.referenceAngle = reference_angle;
         hinge.enableLimit = u.set.use_limits;
         hinge.lowerAngle = u.set.lower * DEG2RAD;
         hinge.upperAngle = u.set.upper * DEG2RAD;
@@ -171,19 +165,19 @@ inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
     } else if (type == e_weldJoint) {
         weld.localAnchorA = la;
         weld.localAnchorB = lb;
-        weld.referenceAngle = static_cast<b2WeldJoint *>(j)->GetReferenceAngle();
+        weld.referenceAngle = reference_angle;
         weld.frequencyHz = u.set.frequency;
         weld.dampingRatio = u.set.damping;
         d = &weld;
     } else if (type == e_prismaticJoint) {
         if (u.set.auto_angle) {
-            throw std::runtime_error("recreate_joint: SliderJoint2D autoConfigureAngle is not ported");
+            throw std::runtime_error("create_joint: SliderJoint2D autoConfigureAngle is not ported");
         }
         slider.localAnchorA = la;
         slider.localAnchorB = lb;
         const SinCos axis = sincosf(u.set.angle * DEG2RAD);
         slider.localAxisA = {axis.cos, axis.sin};
-        slider.referenceAngle = static_cast<b2PrismaticJoint *>(j)->GetReferenceAngle();
+        slider.referenceAngle = reference_angle;
         slider.enableLimit = u.set.use_limits;
         slider.lowerTranslation = u.set.lower;
         slider.upperTranslation = u.set.upper;
@@ -193,18 +187,34 @@ inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
         slider.motorSpeed = u.set.motor_speed;
         d = &slider;
     } else {
-        throw std::runtime_error("recreate_joint: joint type " + std::to_string(type) + " is not ported");
+        throw std::runtime_error("create_joint: joint type " + std::to_string(type) + " is not ported");
     }
-    d->userData = j->GetUserData();
     d->bodyA = a;
     d->bodyB = b;
     d->collideConnected = u.set.collide_connected;
-    w->DestroyJoint(j);
+    if (u.joint != nullptr) {
+        d->userData = u.joint->GetUserData();
+        w->DestroyJoint(u.joint);
+    }
     // Joint2D::FinalizeCreateJoint
     u.joint = w->CreateJoint(d);
     // shortcut: Unity skips the wake on one body flag, unset in recorded worlds; port it once its meaning is known
     a->SetAwake(true);
     b->SetAwake(true);
+}
+
+// Joint2D::ReCreate while playing: Cleanup keeps the reference angle, then Create builds a fresh joint
+inline void recreate_joint(b2World *w, Joint2D &u, const Hierarchy &h) {
+    if (u.set.auto_anchor) {
+        throw std::runtime_error("recreate_joint: autoConfigureConnectedAnchor is not ported");
+    }
+    b2Joint *j = u.joint;
+    const b2JointType type = j->GetType();
+    const float angle = type == e_revoluteJoint    ? static_cast<b2RevoluteJoint *>(j)->GetReferenceAngle()
+                        : type == e_weldJoint      ? static_cast<b2WeldJoint *>(j)->GetReferenceAngle()
+                        : type == e_prismaticJoint ? static_cast<b2PrismaticJoint *>(j)->GetReferenceAngle()
+                                                   : 0.0F;
+    create_joint(w, u, h, type, j->GetBodyA(), j->GetBodyB(), angle);
 }
 
 // the rest of Collider2D::RecalculateContacts once its fixtures are refiltered: a static body sleeps,

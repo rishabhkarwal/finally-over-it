@@ -295,6 +295,24 @@ inline void contact_callbacks(Game &g, std::vector<std::pair<char, Collision>> *
     send_trigger_callbacks(events, g.ending, *g.w.world, g.body[1]);
 }
 
+// SyncTransforms: the chain's bodies from a moved transform down take their world xy
+inline void sync_transforms(Game &g, int from) {
+    for (int i = from; i < CHAIN; i++) {
+        const F4 p = world_position(g.h, i);
+        sync_position(g.body.at(i), {p.x, p.y});
+        // RecreateJoints walks the body's joint edges, reading each next edge first
+        for (b2JointEdge *e = g.body.at(i)->GetJointList(); e != nullptr;) {
+            b2Joint *j = e->joint;
+            e = e->next;
+            for (Joint2D &u : g.joints) {
+                if (u.joint == j) {
+                    recreate_joint(g.w.world.get(), u, g.h);
+                }
+            }
+        }
+    }
+}
+
 // Simulate's write-back, Update (CraneMove, cursor), LateUpdate (Teleporter, Hub); Mecanim moves Hub z after the
 // opening
 inline void late_update(Game &g, bool hub_z_moved = true) {
@@ -336,20 +354,8 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
         hub_z = hand_z(a, g.hand.breath[g.frame], place, nearest_spline_z(a, {hub_at.x, hub_at.y}));
     }
     const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, hub_z, 0.0F}) || hub_z_moved;
-    // SyncTransforms: the bodies under the transform LateUpdate moved take their world xy
-    for (int i = teleported ? 1 : 2; i < CHAIN && (teleported || hub_moved); i++) {
-        const F4 p = world_position(g.h, i);
-        sync_position(g.body.at(i), {p.x, p.y});
-        // RecreateJoints walks the body's joint edges, reading each next edge first
-        for (b2JointEdge *e = g.body.at(i)->GetJointList(); e != nullptr;) {
-            b2Joint *j = e->joint;
-            e = e->next;
-            for (Joint2D &u : g.joints) {
-                if (u.joint == j) {
-                    recreate_joint(g.w.world.get(), u, g.h);
-                }
-            }
-        }
+    if (teleported || hub_moved) {
+        sync_transforms(g, teleported ? 1 : 2);
     }
 }
 
