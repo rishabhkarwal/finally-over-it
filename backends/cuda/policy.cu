@@ -1,7 +1,7 @@
 // climb from the level start in many worlds, print how each amount of random noise does, and write the mouse of the
 // fastest climb, one move a physics step; a quarter of the worlds each play with 0, 0.25, 0.5 and 1 times the noise
 // usage: policy_gpu <ppo.bin> <worlds> <actions.bin> <pot.bin> <frames.bin>...; pot.bin holds the pot by action
-// CLOCK=<frame> BREATH_AT=<normalised time> start it where a running game is
+// CLOCK=<frame> BREATH_AT=<normalised time> start it where a running game is; HUMAN and HUMAN_EASE as in hand.hpp
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
 #include "train.hpp"
@@ -26,6 +26,7 @@ int main(int argc, char **argv) {
         start_at(c, std::atoi(now), float(std::atof(breath)));
     }
     Env env(c, n);
+    const HumanHand human = human_hand();
     PpoCuda ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, std::random_device{}());
     ppo.load(argv[1]);
     const Start first{c.in[0], c.frameIn[0], {}};
@@ -55,8 +56,9 @@ int main(int argc, char **argv) {
             a[k] = mean[k] + (a[k] - mean[k]) * NOISE[k / 2 % 4];
         }
         for (int t = 0; t < n; ++t) {
-            env.mouse()[t].Set(std::clamp(a[size_t(t) * 2], -4.0f, 4.0f) * MOUSE,
-                               std::clamp(a[size_t(t) * 2 + 1], -4.0f, 4.0f) * MOUSE);
+            const b2Vec2 want(std::clamp(a[size_t(t) * 2], -4.0f, 4.0f) * MOUSE,
+                              std::clamp(a[size_t(t) * 2 + 1], -4.0f, 4.0f) * MOUSE);
+            env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, want, HOLD);
         }
         if (winner < 0) {
             played.insert(played.end(), env.mouse(), env.mouse() + n);
