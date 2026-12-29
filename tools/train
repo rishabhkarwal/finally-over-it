@@ -2,7 +2,7 @@
 # train on the fastest hardware here: an NVIDIA card, an Apple silicon GPU, else the processor; builds what it needs
 # usage: tools/train <run dir> <minutes> <worlds> <frames.bin>...   BACKEND=cuda|metal|cpu overrides the choice
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/.."
 card=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '. ') || card=
 if [ -n "${BACKEND:-}" ]; then
     backend=$BACKEND
