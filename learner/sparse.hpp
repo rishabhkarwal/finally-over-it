@@ -18,6 +18,7 @@ namespace goi::sparse {
 #if defined(__AVX512F__)
 using Vector = __m512;
 constexpr int VECTORS = 4;
+constexpr int STRIP = 8192; // floats
 inline Vector load(const float *p) {
     return _mm512_loadu_ps(p);
 }
@@ -30,6 +31,7 @@ inline Vector add_scaled(Vector sum, Vector v, float by) {
 #elif defined(__AVX__) && defined(__FMA__)
 using Vector = __m256;
 constexpr int VECTORS = 8;
+constexpr int STRIP = 8192; // floats
 inline Vector load(const float *p) {
     return _mm256_loadu_ps(p);
 }
@@ -41,7 +43,8 @@ inline Vector add_scaled(Vector sum, Vector v, float by) {
 }
 #elif defined(__aarch64__)
 using Vector = float32x4_t;
-constexpr int VECTORS = 8;
+constexpr int VECTORS = 12;
+constexpr int STRIP = 12288; // floats
 inline Vector load(const float *p) {
     return vld1q_f32(p);
 }
@@ -54,6 +57,7 @@ inline Vector add_scaled(Vector sum, Vector v, float by) {
 #else
 using Vector [[gnu::vector_size(16)]] = float;
 constexpr int VECTORS = 8;
+constexpr int STRIP = 8192; // floats
 inline Vector load(const float *p) {
     return Vector{p[0], p[1], p[2], p[3]};
 }
@@ -67,7 +71,8 @@ inline Vector add_scaled(Vector sum, Vector v, float by) {
 
 constexpr int WIDTH = sizeof(Vector) / sizeof(float);
 constexpr int COLUMNS = VECTORS * WIDTH;
-constexpr int ROWS = 8192 / COLUMNS; // a strip of the right matrix fills 32 KB, the first cache
+// a strip of the right matrix stays in the first cache: 32 KB on x86, 64 KB or more on ARM
+constexpr int ROWS = STRIP / COLUMNS;
 
 struct Scratch {
     std::vector<float> values;
