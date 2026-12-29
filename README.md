@@ -1,23 +1,25 @@
 # Finally Over It
 
-*Getting Over It with Bennett Foddy*, finished in **48.56 seconds** in the real game. A neural network and a search found the route in a C++ reconstruction of the game.
+*Getting Over It with Bennett Foddy*, finished in **47.33 seconds** in the real game. A neural network and a search found the route in a C++ reconstruction of the game.
 
 https://github.com/user-attachments/assets/60a609e6-75b5-4683-92a1-8ddb3588a8e9
 
+The video shows the best climb before this one, 48.56 s.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
-  <img src="images/climb-light.svg" alt="Height against time: this project reaches the top at 48.56 s, the human record at 58.33 s">
+  <img src="images/climb-light.svg" alt="Height against time: this project reaches the top at 47.33 s, the human record at 58.33 s">
 </picture>
 
 | Climb | Time |
 |---|---|
-| Network and search | **48.562 s** |
+| Network and search | **47.328 s** |
 | Network alone | 54.229 s |
 | Human record, Oyama Takeshi | 58.326 s |
 
 All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.850 s.
 
-It also found some faster routes, but I'm not counting them because I don't think they're humanly possible.
+It also found a faster route, but I'm not counting it because I don't think it's humanly possible.
 
 ## Why I made this
 
@@ -70,18 +72,18 @@ The recordings are from [CS2 Pro Match Demos](https://www.kaggle.com/datasets/zh
 
 ## Training
 
-The best network's last 8.7 hours of training, on an RTX 3050. It starts from a network trained at 30 actions a second and moves to 60:
+The best network's last 11 hours of training, on an RTX 3050. It starts from a network trained at 30 actions a second and moves to 60:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/network-dark.svg">
-  <img src="images/network-light.svg" alt="Climb time against hours of training: the median falls to 55.0 s and the fastest to 54.0 s, both under the human record of 58.33 s">
+  <img src="images/network-light.svg" alt="Climb time against hours of training: the median falls to 54.8 s and the fastest to 54.0 s, both under the human record of 58.33 s">
 </picture>
 
-Search finds faster climbs than the network plays by itself. Its best climb over the first 26 hours:
+Search finds faster climbs than the network plays by itself. Its best climb over the first three days:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/search-dark.svg">
-  <img src="images/search-light.svg" alt="Best climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network">
+  <img src="images/search-light.svg" alt="Best climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network, 47.33 s with the automatic search">
 </picture>
 
 Training speed at 30 actions a second, with no other heavy work running:
