@@ -20,10 +20,19 @@ import UnityPy
 
 GAME = pathlib.Path.home() / "Library/Application Support/Steam/steamapps/common/Getting Over It"
 VERSION = "1.5861"
-FILES = ("level1", "sharedassets0.assets", "sharedassets1.assets", "resources.assets", "globalgamemanagers.assets")
+FILES = (
+    "level1",
+    "sharedassets0.assets",
+    "sharedassets1.assets",
+    "resources.assets",
+    "globalgamemanagers.assets",
+    "globalgamemanagers",
+)
 FIELDS = 32  # bytes before a script's own fields
 BONES = ("RightHand", "RightForeArm", "RightArm", "RightShoulder", "Spine2", "Spine1", "Spine")
 CLIPS, CURVES, KEYS = 30, 9, 8  # sim/hub_pose.hpp
+JOINTS = {"HingeJoint2D": 1, "SliderJoint2D": 2, "FixedJoint2D": 8}  # Box2D's b2JointType
+CHAIN = ("Cursor", "Player", "Hub", "Slider", "Handle", "PoleMiddle", "Tip")  # sim/frame.hpp
 F = np.float32
 
 
@@ -51,6 +60,13 @@ class Assets:
 
     def script(self, name: str) -> bytes:
         """return the fields of the level's only script of class `name`, which Unity stores without a layout"""
+        return self._script(name)[FIELDS:]
+
+    def holder(self, name: str) -> tuple[str, int]:
+        """return the key of the game object that holds the level's only script of class `name`"""
+        return self.named("level1", self._script(name), 0)
+
+    def _script(self, name: str) -> bytes:
         found = []
         for (file, _), o in self.objects.items():
             if file == "level1" and o.type.name == "MonoBehaviour":
@@ -58,7 +74,7 @@ class Assets:
                 number, path = struct.unpack_from("<iq", raw, 16)
                 key = self.link(file, {"m_FileID": number, "m_PathID": path})
                 if key in self.objects and self.tree(key)["m_ClassName"] == name:
-                    found.append(raw[FIELDS:])
+                    found.append(raw)
         if len(found) != 1:
             raise SystemExit(f"expected one {name} in the level, found {len(found)}")
         return found[0]
@@ -195,6 +211,172 @@ def animation(assets: Assets, pose: bytes, points: np.ndarray) -> bytes:
     return b"".join(out)
 
 
+class Level:
+    """the level's transforms, bodies and colliders, numbered as scene.bin stores them"""
+
+    def __init__(self, assets: Assets) -> None:
+        self.assets = assets
+        self.objects = [(key, o.type.name) for key, o in assets.objects.items() if key[0] == "level1"]
+        self.transforms: list[tuple[str, int]] = []
+        self.transform_of: dict[tuple[str, int], tuple[str, int]] = {}
+        for key, kind in self.objects:
+            if kind in ("Transform", "RectTransform"):
+                self.transform_of[self.link(assets.tree(key)["m_GameObject"])] = key
+
+    def link(self, pointer: dict) -> tuple[str, int]:
+        return self.assets.link("level1", pointer)
+
+    def chain(self, thing: tuple[str, int]) -> list[tuple[str, int]]:
+        """return the game object `thing` and the ones it hangs from, up to the root"""
+        found = [thing]
+        while father := self.assets.tree(self.transform_of[found[-1]])["m_Father"]["m_PathID"]:
+            found.append(self.link(self.assets.tree(("level1", father))["m_GameObject"]))
+        return found
+
+    def active(self, thing: tuple[str, int]) -> bool:
+        return all(self.assets.tree(t)["m_IsActive"] for t in self.chain(thing))
+
+    def transform(self, thing: tuple[str, int]) -> int:
+        """return the number of a game object's transform, giving one to it and its parents if they have none"""
+        key = self.transform_of[thing]
+        if key not in self.transforms:
+            for t in reversed(self.chain(thing)[1:]):
+                self.transform(t)
+            self.transforms.append(key)
+        return self.transforms.index(key)
+
+    def layer(self, thing: tuple[str, int]) -> int:
+        return self.assets.tree(thing)["m_Layer"]
+
+
+def outline(collider: dict, kind: str) -> tuple[int, list[float]]:
+    """return a collider's shape: 0 and a polygon's points, 1 and a box's size, or 2 and a circle's radius"""
+    if kind == "PolygonCollider2D":
+        return 0, [p[axis] for path in collider["m_Points"]["m_Paths"] for p in path for axis in "xy"]
+    if kind == "BoxCollider2D":
+        return 1, vector(collider["m_Size"])
+    if kind == "CircleCollider2D":
+        return 2, [collider["m_Radius"], 0.0]
+    raise SystemExit(f"the level holds a {kind}, which the simulator does not have")
+
+
+def joint(j: dict, kind: str) -> bytes:
+    """return a joint's Box2D type and its settings as sim/rigidbody.hpp's JointSettings"""
+    motor = j.get("m_Motor", {"m_MotorSpeed": 0.0, "m_MaximumMotorForce": 0.0})
+    limits = j.get("m_AngleLimits") or j.get("m_TranslationLimits") or {"lower": 0.0, "upper": 0.0}
+    settings = floats(
+        *vector(j["m_Anchor"]),
+        *vector(j["m_ConnectedAnchor"]),
+        motor["m_MotorSpeed"],
+        motor["m_MaximumMotorForce"],
+        *limits.values(),
+        j.get("m_Angle", 0.0),
+        j.get("m_DampingRatio", 0.0),
+        j.get("m_Frequency", 0.0),
+    )
+    flags = (
+        "",
+        "m_AutoConfigureConnectedAnchor",
+        "m_AutoConfigureAngle",
+        "m_EnableCollision",
+        "m_UseMotor",
+        "m_UseLimits",
+    )
+    return struct.pack("<i", JOINTS[kind]) + settings + bytes(bool(j.get(f)) for f in flags) + bytes(2)
+
+
+def scene(assets: Assets) -> bytes:
+    """return the level's bodies, colliders and joints as sim/scene.hpp reads them; all arithmetic is done there"""
+    level = Level(assets)
+    if any(kind.endswith("Effector2D") for _, kind in level.objects):
+        raise SystemExit("the level holds an effector, which the simulator does not have")
+    managers = {o.type.name: key for key, o in assets.objects.items() if key[0] == "globalgamemanagers"}
+    physics, tags = assets.tree(managers["Physics2DSettings"]), assets.tree(managers["TagManager"])
+    step = assets.tree(managers["TimeManager"])["Fixed Timestep"]
+
+    def surface(pointer: dict, file: str = "level1") -> list[float]:
+        material = assets.tree(assets.link(file, pointer))
+        return [material["friction"], material["bounciness"]]
+
+    bodies, body_of, colliders, number, joints = [], {}, [], {}, []
+    for key, kind in level.objects:
+        if kind == "Rigidbody2D":
+            b = assets.tree(key)
+            thing = level.link(b["m_GameObject"])
+            if not level.active(thing):
+                continue
+            if not b["m_Simulated"] or b["m_UseAutoMass"] or b["m_UseFullKinematicContacts"]:
+                raise SystemExit("a body uses a setting the simulator does not have")
+            body_of[thing] = len(bodies)
+            bodies.append(
+                struct.pack("<3i", level.transform(thing), level.layer(thing), b["m_BodyType"])
+                + floats(b["m_Mass"], b["m_LinearDrag"], b["m_AngularDrag"], b["m_GravityScale"])
+                + struct.pack("<3i", b["m_SleepingMode"], b["m_CollisionDetection"], b["m_Constraints"])
+            )
+    rigid = {level.link(assets.tree(k)["m_GameObject"]): assets.tree(k) for k, t in level.objects if t == "Rigidbody2D"}
+    shapes = [(key, kind) for key, kind in level.objects if kind.endswith("Collider2D")]
+    for rank, (key, kind) in enumerate(shapes):
+        c = assets.tree(key)
+        thing = level.link(c["m_GameObject"])
+        if not c["m_Enabled"] or not level.active(thing):
+            continue
+        if c["m_UsedByComposite"] or c.get("m_EdgeRadius"):
+            raise SystemExit("a collider uses a setting the simulator does not have")
+        owner = next((t for t in level.chain(thing) if t in body_of), None)
+        own = c["m_Material"]
+        if not own["m_PathID"] and owner:
+            own = rigid[owner]["m_Material"]
+        look = surface(own) if own["m_PathID"] else surface(physics["m_DefaultMaterial"], "globalgamemanagers")
+        shape, points = outline(c, kind)
+        number[key] = len(colliders)
+        colliders.append(
+            struct.pack("<4i", rank, level.transform(thing), body_of.get(owner, -1), level.layer(thing))
+            + floats(*look, c["m_Density"], *vector(c["m_Offset"]))
+            + struct.pack("<3i", c["m_IsTrigger"], shape, len(points) // 2)
+            + floats(*points)
+        )
+    for key, kind in level.objects:
+        if kind in JOINTS and assets.tree(key)["m_Enabled"]:
+            j = assets.tree(key)
+            ends = (
+                level.link(j["m_GameObject"]),
+                level.link(assets.tree(level.link(j["m_ConnectedRigidBody"]))["m_GameObject"]),
+            )
+            if ends[0] in body_of:
+                joints.append(struct.pack("<2i", *(body_of[e] for e in ends)) + joint(j, kind))
+
+    # PotSounds starts with five lists of sounds, then names two materials and, five links on, the collider it changes
+    pot, at = assets.script("PotSounds"), 0
+    for _ in range(5):
+        at += 4 + 12 * struct.unpack_from("<i", pot, at)[0]
+    hammer = assets.script("HammerCollisions")
+    holder = assets.holder("HammerCollisions")
+    tip = next(k for k, _ in shapes if k in number and level.link(assets.tree(k)["m_GameObject"]) == holder)
+    scripts = []
+    for fields, start, collider in ((pot, at, assets.named("level1", pot, at + 60)), (hammer, 12, tip)):
+        thing = assets.holder("PotSounds") if fields is pot else holder
+        looks = [assets.tree(assets.named("level1", fields, start + 12 * i)) for i in range(2)]
+        scripts.append(struct.pack("<2i", level.transform(thing), number[collider]))
+        scripts += [floats(m["friction"], m["bounciness"]) for m in looks]
+
+    names = {assets.tree(thing)["m_Name"]: i for thing, i in body_of.items()}
+    crane = assets.holder("CraneMove")
+    layers = physics["m_LayerCollisionMatrix"]
+    transforms = []
+    for key in level.transforms:
+        t = assets.tree(key)
+        father = t["m_Father"]["m_PathID"]
+        transforms.append(
+            struct.pack("<i", level.transforms.index(("level1", father)) if father else -1)
+            + floats(*vector(t["m_LocalPosition"]), *vector(t["m_LocalRotation"]), *vector(t["m_LocalScale"]))
+        )
+    deadzone = struct.unpack_from("<f", assets.script("PlayerControl"), 36)[0]
+    head = floats(*vector(physics["m_Gravity"]), step, deadzone) + np.array(layers, np.uint32).tobytes()
+    head += struct.pack("<9i", tags["layers"].index("Terrain"), *(names[n] for n in CHAIN), body_of[crane])
+    counted = [struct.pack("<i", len(part)) + b"".join(part) for part in (transforms, bodies, colliders, joints)]
+    return head + b"".join(counted) + b"".join(scripts)
+
+
 def main() -> None:
     game = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else GAME
     out = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else pathlib.Path(__file__).resolve().parent.parent / "recs"
@@ -211,6 +393,7 @@ def main() -> None:
         "curves.bin": curves(assets.script("PlayerControl")),
         "route.bin": route(points),
         "hub/hub.bin": animation(assets, pose, points),
+        "scene.bin": scene(assets),
     }
     kept = [n for n, data in files.items() if (out / n).exists() and (out / n).read_bytes() != data]
     if kept:
