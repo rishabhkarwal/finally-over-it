@@ -36,6 +36,29 @@ double fastest(int hold, double from, double to) {
     }
     return best;
 }
+// the most (sideways, whole) acceleration in m/s2 while the policy asks for full-speed circles and sudden turns
+std::pair<double, double> hardest(int hold, float mm) {
+    double side = 0, all = 0;
+    const double unit = hold * double(mm), second = hold / 120.0; // mm an action for one mouse unit
+    for (int rate = 1; rate <= 40; ++rate) {                      // radians a second, then sudden turns
+        float state[HAND] = {};
+        b2Vec2 was(0.0f, 0.0f);
+        for (int s = 0; s < 400; ++s) {
+            const float angle = rate > 30 ? float(s * s) / float(rate) : float(rate * s * second);
+            const b2Vec2 m = HumanHand{0, 1.0f, mm}.move(state, 48.0f * b2Vec2(std::cos(angle), std::sin(angle)), hold);
+            const double grid = double(HAND_FINEST) / unit;
+            check(std::fabs(std::remainder(m.x, grid)) < 1e-4, "moved finer than a hand can");
+            const double to_ms2 = unit / second / second / 1000;
+            all = std::max(all, double(std::hypot(m.x - was.x, m.y - was.y)) * to_ms2);
+            const double speed = std::hypot(was.x, was.y);
+            if (speed * unit / second > 50) { // mm/s; below it the grid hides the direction
+                side = std::max(side, std::fabs(double(b2Cross(was, m))) / speed * to_ms2);
+            }
+            was = m;
+        }
+    }
+    return {side, all};
+}
 } // namespace
 
 int main() {
@@ -51,14 +74,14 @@ int main() {
         for (int s = 0; s < 12; ++s) {
             m = hand.move(state, b2Vec2(48.0f, 0.0f), 4);
         }
-        check(std::fabs(m.x - HAND_SPEED) < 1e-3f, "did not settle at full speed");
+        check(std::fabs(m.x - HAND_SPEED) < HAND_FINEST / HAND_MM / 4, "did not settle at full speed");
     }
     float state[HAND] = {};
     for (int s = 0; s < 1000; ++s) {
         const float angle = float(s * s);
         const b2Vec2 m =
             HumanHand{s % (HAND_DELAY + 1)}.move(state, 48.0f * b2Vec2(std::cos(angle), std::sin(angle)), 4);
-        check(std::hypot(m.x, m.y) <= HAND_SPEED * 1.00001f, "moved faster than the hand can");
+        check(std::hypot(m.x, m.y) <= HAND_SPEED + HAND_FINEST / HAND_MM / 4, "moved faster than the hand can");
     }
     // stroke from (mm, to twice that), then the fastest 1% of turns (ms) of the quickest and slowest tenth of 74 players
     const double people[][3] = {{3, 47, 78}, {6, 62, 100}, {12, 78, 125}, {25, 94, 156}, {50, 135, 203}};
@@ -70,6 +93,15 @@ int main() {
             check(ms >= quickest && ms <= slowest, "turns unlike a professional");
         }
         std::puts(" ms");
+        for (const float mm : {0.1f, HAND_MM, HAND_MM_MOST}) {
+            const auto [side, all] = hardest(hold, mm);
+            std::printf("  %.2f mm a unit: %.1f m/s2 sideways, %.1f in all\n", double(mm), side, all);
+            // rounding both moves to the finest one adds a little on top, and turns the direction by up to 3 degrees
+            const double slack = std::sqrt(2.0) * 1e-3 * double(HAND_FINEST) / std::pow(hold / 120.0, 2);
+            check(side <= double(HAND_SIDEWAYS) + 0.05 * double(HAND_ACCEL) + slack,
+                  "curved harder than a professional");
+            check(all <= double(HAND_ACCEL) + slack, "pushed harder than a professional");
+        }
     }
     return failed;
 }
