@@ -2,6 +2,8 @@
 
 *Getting Over It with Bennett Foddy*, finished in **48.56 seconds** in the real game. A neural network and a search found the route in a C++ reconstruction of the game.
 
+https://github.com/user-attachments/assets/60a609e6-75b5-4683-92a1-8ddb3588a8e9
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
   <img src="images/climb-light.svg" alt="Height against time: this project reaches the top at 48.56 s, the human record at 58.33 s">
@@ -13,7 +15,7 @@
 | Network alone | 54.596 s |
 | Human record, Oyama Takeshi | 58.326 s |
 
-All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 98.6% of 512 climbs, with a median of 54.95 s.
+All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.85 s.
 
 It also found some faster routes, but I'm not counting them because I don't think they're humanly possible.
 
@@ -32,7 +34,7 @@ My first attempt, last year, learned by watching the screen while the game ran i
 3. A search tries variations on the best climb, suggested by the network, and keeps the faster ones that still reach the top
 4. A plugin sends the mouse moves to the real game
 
-You can also train it with human limits on reaction time, hand speed and how fast the hand turns around.
+You can also train it with [human limits](#human-limits) on the hand that moves the mouse.
 
 ## The network
 
@@ -46,6 +48,25 @@ You can also train it with human limits on reaction time, hand speed and how fas
 | Terrain | 40 rays, 24 from the pot (12 m) and 16 from the hammer tip (4 m), each with distance and surface direction |
 | Route | The way ahead at 4, 8, 16 and 32 m |
 | Place | Where the pot and the hammer tip are in the level, encoded as waves 2 to 64 m long |
+
+## Human limits
+
+All the climbs and results on this page were made without these limits for now. A network is now being trained with them on. Most of the limits come from match recordings of 74 Counter-Strike 2 professionals, using the median player of the 74:
+
+| Limit | Value | Based on |
+|---|---|---|
+| Hand speed | 0.25 m/s | The game: the hammer swings no faster above this. The median professional reaches 1.12 m/s in their fastest 1% of moments |
+| Acceleration | 15.2 m/s² | The median professional's hardest 1% of moments |
+| Sideways acceleration | 5.5 m/s² | The median professional's hardest 0.1% of moments. It limits tight circles and corners |
+| Change of acceleration | 200 m/s³ | Fitted to the professionals' fastest 1% of turns. Turning the hand round takes 67 ms for a 3 mm stroke and 133 ms for a 25 to 50 mm one |
+| Finest move | 0.036 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
+| Reaction delay | Up to 133 ms | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275) |
+
+Distances are for an 800 DPI mouse with the game's sensitivity at its highest. Without the delay, a hand inside these limits can follow the human record's path for the whole climb in the simulator.
+
+Hand error, tiredness, pad size and lifting the mouse are not limited. The network also reads the game's internal state, where a person only sees the screen.
+
+The recordings are from [CS2 Pro Match Demos](https://www.kaggle.com/datasets/zhangx1ang/cs2-s-tier-demos-member-a), and the players' mouse settings from [ProSettings](https://prosettings.net/lists/cs2/).
 
 ## Training
 
@@ -67,11 +88,16 @@ Training speed at 30 actions a second, with no other heavy work running:
 
 | Machine | Memory | Game steps per second | Against real time |
 |---|---|---|---|
+| NVIDIA RTX 3050 | 8 GB | 824,000 | 6,870× |
 | NVIDIA T4 (cloud) | 16 GB | 677,000 | 5,640× |
 | Apple M1 Max, 32-core GPU | 32 GB shared | 368,000 | 3,070× |
+| NVIDIA GTX 1650 | 4 GB | 238,000 | 1,980× |
 | Apple M1 Max, processor only (10 cores) | 32 GB shared | 187,000 | 1,560× |
+| AMD EPYC 9654P, 6 cores | 32 GB | 127,000 | 1,060× |
+| Intel i5-9500, 6 cores | 64 GB | 50,400 | 420× |
 | Arm Neoverse-N1, 4 cores (cloud) | 24 GB | 33,000 | 275× |
 | Intel Xeon 2.2 GHz, 2 cores (cloud) | 30 GB | 18,700 | 156× |
+| Intel Xeon 2.2 GHz, 1 core (cloud) | 12 GB | 8,700 | 73× |
 
 ## Build
 
@@ -93,13 +119,13 @@ Tests that need level data or recordings are skipped, as neither is included. Th
 | Path | Contents |
 |---|---|
 | `sim/`, `env/` | Simulator and its C interface |
-| `gpu/`, `metal/` | CUDA and Metal versions, and the search |
-| `learner/` | PPO, and training on the processor |
+| `backends/` | Shared fast simulator, the CUDA, Metal and processor versions, and the search |
+| `learner/` | PPO and the trainer |
 | `plugin/`, `tools/` | Game plugin and the programs that drive it |
 | `tests/` | Checks against the real game |
 
 ## Licence
 
-[MIT](LICENSE) for this project's own code. Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt), and the solver and collision code in `gpu/` and `metal/` is altered from it. The rewritten game scripts follow the originals, whose rights belong to their owners.
+[MIT](LICENSE) for this project's own code. Box2D, by Erin Catto, keeps its [zlib licence](third_party/box2d/License.txt), and the solver and collision code in `backends/` is altered from it. The rewritten game scripts follow the originals, whose rights belong to their owners.
 
 Unofficial, and not affiliated with or endorsed by Bennett Foddy.
