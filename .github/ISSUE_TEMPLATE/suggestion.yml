@@ -1,0 +1,10 @@
+name: Suggestion
+description: An idea for the trainer, the search or the simulator
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea and what it would improve
+    validations:
+      required: true

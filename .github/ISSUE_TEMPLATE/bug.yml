@@ -1,0 +1,25 @@
+name: Bug
+description: Something is broken, with or without a fix
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong
+      description: Add the fix here if you know it
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      placeholder: Ubuntu 24.04, RTX 3050, CUDA 13.0
+    validations:
+      required: true
