@@ -10,10 +10,10 @@
 | Climb | Time |
 |---|---|
 | Network and search | **48.562 s** |
+| Network alone | 54.596 s |
 | Human record, Oyama Takeshi | 58.326 s |
-| Network alone, in the simulator | 54.97 s |
 
-The first two are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The network hasn't finished a climb in the real game yet, so its time is the median of 512 climbs in the simulator, with random variation in its moves. It reaches the top in 98.6% of them.
+All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 98.6% of 512 climbs, with a median of 54.95 s.
 
 ## Why I made this
 
