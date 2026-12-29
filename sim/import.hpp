@@ -367,6 +367,30 @@ struct GoiImport {
         }
     }
 
+    // a joint's own fields as bytes, laid out like `j`, with the padding the compiler leaves unset made zero
+    static std::vector<std::uint8_t> joint_state(const b2Joint &j, const std::uint8_t *from, std::size_t size) {
+        std::vector<std::uint8_t> bytes(from + sizeof(b2Joint), from + size);
+        const auto *start = reinterpret_cast<const std::uint8_t *>(&j) + sizeof(b2Joint);
+        const std::uint8_t *stop = start - sizeof(b2Joint) + size;
+        const auto clear = [&](const void *begin, const void *end) {
+            std::fill(bytes.begin() + (static_cast<const std::uint8_t *>(begin) - start),
+                      bytes.begin() + (static_cast<const std::uint8_t *>(end) - start), std::uint8_t{0});
+        };
+        if (j.GetType() == e_revoluteJoint) {
+            const auto &r = static_cast<const b2RevoluteJoint &>(j);
+            clear(&r.m_enableMotor + 1, &r.m_maxMotorTorque);
+            clear(&r.m_enableLimit + 1, &r.m_referenceAngle);
+        } else if (j.GetType() == e_prismaticJoint) {
+            const auto &p = static_cast<const b2PrismaticJoint &>(j);
+            clear(&p.m_enableMotor + 1, &p.m_limitState);
+            clear(&p.m_motorMass + 1, stop);
+        } else if (j.GetType() == e_weldJoint) {
+            const auto &w = static_cast<const b2WeldJoint &>(j);
+            clear(&w.m_mass + 1, stop);
+        }
+        return bytes;
+    }
+
     // every field of `w` that differs bit for bit from the snapshot `s` of the game, named
     static std::vector<std::string> diff(const World &w, const Snapshot &s) {
         std::vector<std::string> out;
@@ -409,19 +433,23 @@ struct GoiImport {
                 const b2TreeNode &n = t.m_nodes[k];
                 const auto &game = as<b2TreeNode>(N, static_cast<std::size_t>(k) * sizeof(b2TreeNode));
                 std::string nn = "tree node " + std::to_string(k) + " ";
-                same(out, nn + "aabb", n.aabb, game.aabb);
                 same(out, nn + "parent", n.parent, game.parent);
+                same(out, nn + "height", n.height, game.height);
+                // a free node holds only its place in the free list, which `parent` shares; the rest is leftover memory
+                if (n.height == -1 && game.height == -1) {
+                    continue;
+                }
+                same(out, nn + "aabb", n.aabb, game.aabb);
                 same(out, nn + "children", n.child1, game.child1);
                 same(out, nn + "children", n.child2, game.child2);
-                same(out, nn + "height", n.height, game.height);
             }
         }
         const auto game_joints = joints(s, *w.world);
         i = 0;
         for (b2Joint *j = w.world->GetJointList(); j != nullptr; j = j->GetNext(), ++i) {
             const auto &J = s.at('J', game_joints.at(static_cast<std::size_t>(i)));
-            if (std::memcmp(reinterpret_cast<const std::uint8_t *>(j) + sizeof(b2Joint), J.data() + sizeof(b2Joint),
-                            J.size() - sizeof(b2Joint)) != 0) {
+            if (joint_state(*j, reinterpret_cast<const std::uint8_t *>(j), J.size()) !=
+                joint_state(*j, J.data(), J.size())) {
                 out.push_back("joint " + std::to_string(i) + " state");
             }
         }

@@ -95,6 +95,8 @@ public:
 protected:
 
 	friend class b2Joint;
+	// goi: sim/import.hpp compares its fields
+	friend struct GoiImport;
 
 	b2WeldJoint(const b2WeldJointDef* def);
 

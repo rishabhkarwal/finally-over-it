@@ -153,6 +153,8 @@ public:
 
 protected:
 	friend class b2Joint;
+	// goi: sim/import.hpp compares its fields
+	friend struct GoiImport;
 	friend class b2GearJoint;
 	b2PrismaticJoint(const b2PrismaticJointDef* def);
 
