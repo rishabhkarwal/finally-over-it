@@ -1,0 +1,228 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["UnityPy==1.25.4", "numpy>=2"]
+# ///
+"""read your own copy of the game and write the data the simulator and the trainer need
+
+usage: tools/extract [<game folder>] [<out folder>]
+the game does not run and its files are only read; the output is the game's own data, so keep it to yourself
+"""
+
+import math
+import pathlib
+import plistlib
+import struct
+import sys
+
+import numpy as np
+import UnityPy
+
+GAME = pathlib.Path.home() / "Library/Application Support/Steam/steamapps/common/Getting Over It"
+VERSION = "1.5861"
+FILES = ("level1", "sharedassets0.assets", "sharedassets1.assets", "resources.assets", "globalgamemanagers.assets")
+FIELDS = 32  # bytes before a script's own fields
+BONES = ("RightHand", "RightForeArm", "RightArm", "RightShoulder", "Spine2", "Spine1", "Spine")
+CLIPS, CURVES, KEYS = 30, 9, 8  # sim/hub_pose.hpp
+F = np.float32
+
+
+class Assets:
+    """the game's asset files, with links between them followed"""
+
+    def __init__(self, data: pathlib.Path) -> None:
+        env = UnityPy.load(*(str(data / name) for name in FILES))
+        self.objects = {(o.assets_file.name, o.path_id): o for o in env.objects}
+        self.trees: dict[tuple[str, int], dict] = {}
+
+    def link(self, file: str, pointer: dict) -> tuple[str, int]:
+        """return the key of the object that `pointer`, read from `file`, names"""
+        if pointer["m_FileID"] == 0:
+            return file, pointer["m_PathID"]
+        reader = next(o for (name, _), o in self.objects.items() if name == file)
+        path = reader.assets_file.externals[pointer["m_FileID"] - 1].path
+        return path.rsplit("/", 1)[-1], pointer["m_PathID"]
+
+    def tree(self, key: tuple[str, int]) -> dict:
+        """return an object's fields"""
+        if key not in self.trees:
+            self.trees[key] = self.objects[key].parse_as_dict()
+        return self.trees[key]
+
+    def script(self, name: str) -> bytes:
+        """return the fields of the level's only script of class `name`, which Unity stores without a layout"""
+        found = []
+        for (file, _), o in self.objects.items():
+            if file == "level1" and o.type.name == "MonoBehaviour":
+                raw = o.get_raw_data()
+                number, path = struct.unpack_from("<iq", raw, 16)
+                key = self.link(file, {"m_FileID": number, "m_PathID": path})
+                if key in self.objects and self.tree(key)["m_ClassName"] == name:
+                    found.append(raw[FIELDS:])
+        if len(found) != 1:
+            raise SystemExit(f"expected one {name} in the level, found {len(found)}")
+        return found[0]
+
+    def named(self, file: str, fields: bytes, at: int) -> tuple[str, int]:
+        """return the key of the object named by the link at byte `at` of a script's fields"""
+        number, path = struct.unpack_from("<iq", fields, at)
+        return self.link(file, {"m_FileID": number, "m_PathID": path})
+
+
+def floats(*values: float) -> bytes:
+    """return `values` as the game's 32-bit floats"""
+    return np.asarray(values, F).tobytes()
+
+
+def curves(player: bytes) -> bytes:
+    """return PlayerControl's three AnimationCurves as sim/dump_reader.hpp reads them, with no samples"""
+    at = 4 * 17
+    found = []
+    for _ in range(3):
+        count = struct.unpack_from("<i", player, at)[0]
+        keys = player[at + 4 : at + 4 + 16 * count]
+        wraps = player[at + 4 + 16 * count : at + 12 + 16 * count]
+        at += 16 + 16 * count  # a rotation order follows the wraps
+        cache = struct.pack("<i6f", 0, math.inf, 0, 0, 0, 0, 0)
+        found.append(struct.pack("<i", count) + cache + wraps + keys + struct.pack("<i", 0))
+    trackpad, mouse, stick = found
+    return mouse + trackpad + stick
+
+
+def vector(v: dict) -> list[float]:
+    """return a stored vector or rotation as a list"""
+    return [v[axis] for axis in "xyzw" if axis in v]
+
+
+def spline(assets: Assets, pose: bytes) -> np.ndarray:
+    """return the points of the line through the level that sets the player's depth"""
+    script = assets.objects[assets.named("level1", pose, 236)].get_raw_data()
+    owner = assets.tree(assets.named("level1", script, 0))
+    line = assets.tree(assets.link("level1", owner["m_Component"][0]["component"]))
+    points = [assets.tree(assets.link("level1", p)) for p in line["m_Children"]]
+    return np.array([vector(p["m_LocalPosition"]) for p in points], F)
+
+
+def route(points: np.ndarray) -> bytes:
+    """return each point's x and y with the length of the line up to it"""
+    steps = np.diff(points[:, :2].astype(np.float64), axis=0)
+    lengths = np.concatenate([[0.0], np.cumsum(np.hypot(steps[:, 0], steps[:, 1]))])
+    return np.column_stack([points[:, :2], lengths.astype(F)]).tobytes()
+
+
+def turn(degrees: list[float]) -> bytes:
+    """return the rotation Unity's Animator makes of three angles, in the same order of 32-bit steps"""
+
+    def wave(x: np.float32) -> np.float32:
+        t = abs(x - np.rint(x))
+        u = F(0.25) - t
+        u2 = u * u
+        u4 = u2 * u2
+        p = (u2 * F(-76.5686188) + F(81.6018219)) * u4 + (u2 * F(-41.3416595) + F(6.283185005))
+        return ((u4 * u4) * F(39.657032) + p) * u
+
+    turns = [F(d) * F(0.0174532924) * F(0.5) * F(0.159154937) for d in degrees]
+    c = [wave(t) for t in turns]
+    s = [wave(t - F(0.25)) for t in turns]
+    a, b, d, e = c[2] * s[0], s[0] * s[2], s[2] * c[0], c[0] * c[2]
+    return floats(a * c[1] + d * s[1], -(b * c[1]) + e * s[1], d * c[1] - a * s[1], e * c[1] + b * s[1])
+
+
+def streamed(clip: dict, curve: int) -> list[bytes]:
+    """return one curve's keys: time, then the cubic from there"""
+    data = clip["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["data"]
+    raw = struct.pack(f"<{len(data)}I", *data)
+    keys = []
+    at = 0
+    while at < len(raw):
+        time, count = raw[at : at + 4], struct.unpack_from("<i", raw, at + 4)[0]
+        at += 8
+        for _ in range(count):
+            if struct.unpack_from("<i", raw, at)[0] == curve:
+                keys.append(time + raw[at + 4 : at + 20])
+            at += 20
+    return keys
+
+
+def animation(assets: Assets, pose: bytes, points: np.ndarray) -> bytes:
+    """return the right hand's animation, laid out as HubAnimation in sim/hub_pose.hpp"""
+    animator = assets.named("level1", pose, 12)
+    key = assets.link("level1", assets.tree(animator)["m_Controller"])
+    names = dict(assets.tree(assets.link("level1", assets.tree(animator)["m_Avatar"]))["m_TOS"])
+    controller = assets.tree(key)
+    names |= dict(controller["m_TOS"])
+    clips = [assets.link(key[0], p) for p in controller["m_AnimationClips"]]
+
+    arms = controller["m_Controller"]["m_StateMachineArray"][1]["data"]
+    state = arms["m_StateConstantArray"][0]["data"]
+    nodes = [n["data"] for n in state["m_BlendTreeConstantArray"][0]["data"]["m_NodeArray"]]
+    blend = nodes[0]["m_Blend2dData"]["data"]
+    poses = [nodes[i]["m_ClipID"] for i in nodes[0]["m_ChildIndices"]]
+    if len(poses) != CLIPS:
+        raise SystemExit(f"expected {CLIPS} arm poses, found {len(poses)}")
+
+    out = [floats(*vector(p)) for p in blend["m_ChildPositionArray"] + blend["m_ChildPairVectorArray"]]
+    out.append(floats(*blend["m_ChildPairAvgMagInvArray"]))
+    near = [[n for n in q["m_NeighborArray"] if n != i] for i, q in enumerate(blend["m_ChildNeighborListArray"])]
+    out.append(np.array([len(n) for n in near], np.int32).tobytes())
+    out.append(np.array([n + [0] * (CLIPS - len(n)) for n in near], np.int32).tobytes())
+    for clip_id in poses:
+        clip = assets.tree(clips[clip_id])
+        held = clip["m_MuscleClip"]["m_Clip"]["data"]["m_ConstantClip"]["data"]
+        bound = clip["m_ClipBindingConstant"]["genericBindings"]
+        first = {names.get(b["path"], "").rsplit(":", 1)[-1]: 3 * i for i, b in enumerate(bound)}
+        out += [turn(held[first[bone] : first[bone] + 3]) for bone in BONES]
+
+    breathe = assets.tree(clips[0])
+    muscle = breathe["m_MuscleClip"]
+    chosen = range(3, 3 + CURVES)  # the shoulder's position, then the scales of Spine1 and Spine2
+    keys = [streamed(breathe, c) for c in chosen]
+    if max(map(len, keys)) > KEYS:
+        raise SystemExit(f"a breathing curve has more than {KEYS} keys")
+    out.append(floats(F(muscle["m_StopTime"]) - F(muscle["m_StartTime"])))
+    out.append(floats(*(muscle["m_ValueArrayDelta"][c]["m_Start"] for c in chosen)))
+    out += [b"".join(k).ljust(20 * KEYS, b"\0") for k in keys]
+    out.append(np.array([len(k) for k in keys], np.int32).tobytes())
+    out.append(points.tobytes())
+
+    # the simulator sets the dude's position and the scales of Spine1 and Spine2 itself, so these need not match a dump
+    bone = assets.named("level1", pose, 12 * 11)
+    for i in range(len(BONES) + 2):
+        bone = assets.link("level1", assets.tree(bone)["m_Father"])
+        local = assets.tree(bone)
+        place = [0.0, 0.522, 0.0] if i == 0 else vector(local["m_LocalPosition"])  # PoseControl.Start sets the hand's
+        out.append(floats(*place, 0, *vector(local["m_LocalRotation"]), *vector(local["m_LocalScale"]), 0))
+    return b"".join(out)
+
+
+def main() -> None:
+    game = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else GAME
+    out = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else pathlib.Path(__file__).resolve().parent.parent / "recs"
+    contents = game / "GettingOverIt.app/Contents"
+    if not contents.is_dir():
+        raise SystemExit(f"no GettingOverIt.app in {game}; usage: tools/extract <game folder>")
+    version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    if version != VERSION:
+        raise SystemExit(f"this is version {version} of the game; the simulator copies {VERSION} for macOS")
+    assets = Assets(contents / "Resources/Data")
+    pose = assets.script("PoseControl")
+    points = spline(assets, pose)
+    files = {
+        "curves.bin": curves(assets.script("PlayerControl")),
+        "route.bin": route(points),
+        "hub/hub.bin": animation(assets, pose, points),
+    }
+    kept = [n for n, data in files.items() if (out / n).exists() and (out / n).read_bytes() != data]
+    if kept:
+        raise SystemExit(
+            f"{', '.join(kept)} in {out} would be overwritten with other data; move or name another folder"
+        )
+    for name, data in files.items():
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        print(f"{path}: {len(data)} bytes")
+
+
+if __name__ == "__main__":
+    main()
