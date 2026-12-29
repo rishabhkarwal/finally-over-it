@@ -79,7 +79,7 @@ struct Archive {
 // a learner that shares the env's memory reads the views there; the others get a packed copy
 template <class Learner> struct Eyes {
     static constexpr bool SHARED_VIEWS = requires(Learner l, goi::Rollout r) { l.act_on(0, nullptr, 0, 0, 0, 0, r); };
-    std::vector<float> raw, x;
+    std::vector<float> raw, x, some;
     const float *pack(const Env &env, int n) {
         raw.resize(size_t(n) * VIEW);
         goi::in_blocks(n, [&](int from, int to, int) {
@@ -100,12 +100,16 @@ template <class Learner> struct Eyes {
             ppo.act(&r.x[at * VIEW], r.envs, &r.action[at * 2], &r.logp[at], &r.value[at]);
         }
     }
-    void values(Learner &ppo, const Env &env, int part, int from, int n, float *value) {
-        if constexpr (SHARED_VIEWS) {
-            ppo.values_on(part, env.raw(), VIEW_STRIDE, from, n, value);
-        } else {
-            x.resize(size_t(n) * VIEW);
-            ppo.normalise(pack(env, n), n, x.data()), ppo.values(x.data(), n, value);
+    // the values of the worlds in `who`, each written to its place in `value`
+    void values_of(Learner &ppo, const Env &env, const std::vector<int> &who, std::vector<float> &value) {
+        const int n = int(who.size());
+        raw.resize(size_t(n) * VIEW), x.resize(size_t(n) * VIEW), some.resize(size_t(n));
+        for (int k = 0; k < n; ++k) {
+            std::memcpy(&raw[size_t(k) * VIEW], env.views()[who[size_t(k)]].v, VIEW * sizeof(float));
+        }
+        ppo.normalise(raw.data(), n, x.data()), ppo.values(x.data(), n, some.data());
+        for (int k = 0; k < n; ++k) {
+            value[size_t(who[size_t(k)])] = some[size_t(k)];
         }
     }
 };
@@ -360,9 +364,16 @@ template <class Learner> int train(int argc, char **argv) {
             const int from = part * env.each, to = std::min(n, from + env.each);
             std::vector<std::pair<int, const Start *>> restart;
             std::vector<std::pair<int, Start *>> keepers;
+            std::vector<int> asked; // worlds whose value after the step no later step will give
             for (int s = 0; s < STEPS; ++s) {
                 const size_t at = size_t(s) * size_t(n);
                 eyes.act(ppo, env, part, s, from, to - from, r);
+                // where the last step led is where this one starts, so its value is known unless the world restarted
+                for (int t = from; !Eyes<Learner>::SHARED_VIEWS && s > 0 && t < to; ++t) {
+                    if (const size_t last = at - size_t(n) + size_t(t); !r.done[last]) {
+                        r.next_value[last] = r.value[at + size_t(t)];
+                    }
+                }
                 for (int t = from; t < to; ++t) {
                     const float *a = &r.action[(at + size_t(t)) * 2];
                     const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
@@ -372,7 +383,9 @@ template <class Learner> int train(int argc, char **argv) {
                 env.step(part, HOLD);
                 const double took = seconds(sim);
                 // the value of where each step led, before any restart
-                eyes.values(ppo, env, part, from, to - from, &after[size_t(from)]);
+                if constexpr (Eyes<Learner>::SHARED_VIEWS) {
+                    ppo.values_on(part, env.raw(), VIEW_STRIDE, from, to - from, &after[size_t(from)]);
+                }
                 const std::scoped_lock only(shared);
                 simTime += took / env.parts();
                 for (int t = from; t < to; ++t) {
@@ -411,6 +424,9 @@ template <class Learner> int train(int argc, char **argv) {
                                 ended[i] = bad            ? 2
                                            : gone || fell ? 3
                                                           : finished;
+                    if (!ended[i] && (over || s + 1 == STEPS)) {
+                        asked.push_back(t);
+                    }
                     const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
                     const int b = int(v.progress / BIN);
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
@@ -424,6 +440,10 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                 }
                 env.save(keepers), keepers.clear();
+                if constexpr (!Eyes<Learner>::SHARED_VIEWS) {
+                    eyes.values_of(ppo, env, asked, after);
+                }
+                asked.clear();
                 restart.clear(), weigh();
                 for (int t = from; t < to; ++t) {
                     const size_t i = size_t(t);
