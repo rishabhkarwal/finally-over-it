@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include "blocks.hpp"
+#include "sparse.hpp"
 
 #ifdef __APPLE__
 #include <Accelerate/Accelerate.h>
@@ -51,9 +52,20 @@ struct Mlp {
     int in;
     int hidden;
     int out;
+#ifdef __APPLE__
+    float skip_below = 0.0F; // Accelerate's matrix unit is left to multiply the zeros
+#else
+    // skip the zeros of a layer with a smaller share of its values on than this:
+    //   ms for 512³   7%   31%   45%   60%   BLAS
+    //   AVX-512      0.54  1.29  1.72  2.17  2.56
+    //   AVX2         0.56  1.34  1.80  2.31  2.48
+    //   NEON         1.78  4.54  6.12  7.84  6.84
+    float skip_below = 0.5F;
+#endif
 
     struct Work {
         std::vector<float> h1, h2, y, d1, d2;
+        sparse::Scratch scratch;
     };
 
     [[nodiscard]] std::size_t size() const {
@@ -74,22 +86,22 @@ struct Mlp {
 
     void forward(const float *p, const float *x, int n, Work &w) const {
         const float *second = p + area(in + 1, hidden);
-        affine(p, x, n, in, hidden, w.h1);
+        affine(p, x, n, in, hidden, w.h1, w.scratch);
         relu(w.h1);
-        affine(second, w.h1.data(), n, hidden, hidden, w.h2);
+        affine(second, w.h1.data(), n, hidden, hidden, w.h2, w.scratch);
         relu(w.h2);
-        affine(second + area(hidden + 1, hidden), w.h2.data(), n, hidden, out, w.y);
+        affine(second + area(hidden + 1, hidden), w.h2.data(), n, hidden, out, w.y, w.scratch);
     }
 
     // adds the gradient of a loss whose derivative by the outputs is dy
     void backward(const float *p, const float *x, const float *dy, int n, Work &w, float *grad) const {
         const std::size_t second = area(in + 1, hidden);
         const std::size_t head = second + area(hidden + 1, hidden);
-        add_layer_grad(w.h2.data(), dy, n, hidden, out, grad + head);
-        pull_back(p + head, dy, n, hidden, out, w.h2, w.d2);
-        add_layer_grad(w.h1.data(), w.d2.data(), n, hidden, hidden, grad + second);
-        pull_back(p + second, w.d2.data(), n, hidden, hidden, w.h1, w.d1);
-        add_layer_grad(x, w.d1.data(), n, in, hidden, grad);
+        add_layer_grad(w.h2.data(), dy, n, hidden, out, grad + head, w.scratch);
+        pull_back(p + head, dy, n, hidden, out, w.h2, w.d2, w.scratch);
+        add_layer_grad(w.h1.data(), w.d2.data(), n, hidden, hidden, grad + second, w.scratch);
+        pull_back(p + second, w.d2.data(), n, hidden, hidden, w.h1, w.d1, w.scratch);
+        add_layer_grad(x, w.d1.data(), n, in, hidden, grad, w.scratch);
     }
 
     // writes a smaller net's numbers into this one's; the weights from added inputs and nodes to its nodes become 0
@@ -121,24 +133,49 @@ struct Mlp {
             v = std::max(v, 0.0F);
         }
     }
-    static void affine(const float *p, const float *x, int n, int from, int to, std::vector<float> &y) {
+    // whether to skip the zeros of n × width values before a product with `other` columns; the head is too narrow
+    [[nodiscard]] bool skips(const float *x, int n, int width, int other) const {
+        const auto all = static_cast<std::ptrdiff_t>(area(n, width));
+        return std::min(width, other) >= sparse::COLUMNS / 2 &&
+               static_cast<float>(all - std::count(x, x + all, 0.0F)) < skip_below * static_cast<float>(all);
+    }
+    void affine(const float *p, const float *x, int n, int from, int to, std::vector<float> &y,
+                sparse::Scratch &scratch) const {
         y.resize(area(n, to));
         for (int i = 0; i < n; i++) {
             std::copy_n(p + area(from, to), to, y.data() + area(i, to));
         }
+        if (skips(x, n, from, to)) {
+            sparse::add_product(x, p, n, from, to, y.data(), scratch);
+            return;
+        }
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, to, from, 1.0F, x, from, p, to, 1.0F, y.data(), to);
     }
-    static void add_layer_grad(const float *x, const float *dy, int n, int from, int to, float *grad) {
-        cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, from, to, n, 1.0F, x, from, dy, to, 1.0F, grad, to);
+    void add_layer_grad(const float *x, const float *dy, int n, int from, int to, float *grad,
+                        sparse::Scratch &scratch) const {
+        if (skips(dy, n, to, from)) {
+            scratch.sum.assign(area(to, from), 0.0F);
+            sparse::add_product(sparse::flip(dy, n, to, scratch.left), x, to, n, from, scratch.sum.data(), scratch);
+            const float *sum = sparse::flip(scratch.sum.data(), to, from, scratch.right);
+            cblas_saxpy(static_cast<int>(area(from, to)), 1.0F, sum, 1, grad, 1);
+        } else {
+            cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, from, to, n, 1.0F, x, from, dy, to, 1.0F, grad, to);
+        }
         // row by row through BLAS: the compiler cannot vectorise this loop while grad may alias dy
         for (int i = 0; i < n; i++) {
             cblas_saxpy(to, 1.0F, dy + area(i, to), 1, grad + area(from, to), 1);
         }
     }
-    static void pull_back(const float *p, const float *dy, int n, int from, int to, const std::vector<float> &h,
-                          std::vector<float> &dx) {
-        dx.resize(area(n, from));
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, from, to, 1.0F, dy, to, p, to, 0.0F, dx.data(), from);
+    void pull_back(const float *p, const float *dy, int n, int from, int to, const std::vector<float> &h,
+                   std::vector<float> &dx, sparse::Scratch &scratch) const {
+        if (skips(dy, n, to, from)) {
+            dx.assign(area(n, from), 0.0F);
+            sparse::add_product(dy, sparse::flip(p, from, to, scratch.right), n, to, from, dx.data(), scratch);
+        } else {
+            dx.resize(area(n, from));
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, from, to, 1.0F, dy, to, p, to, 0.0F, dx.data(),
+                        from);
+        }
         // a product, because a choice here compiles to a branch the CPU mispredicts for half the units
         std::transform(dx.begin(), dx.end(), h.begin(), dx.begin(),
                        [](float d, float v) { return d * static_cast<float>(v > 0.0F); });

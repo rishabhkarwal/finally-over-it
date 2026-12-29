@@ -111,6 +111,7 @@ target_compile_definitions(goi_learner INTERFACE ACCELERATE_NEW_LAPACK)
 target_link_libraries(goi_learner INTERFACE BLAS::BLAS)
 add_executable(ppo_gate tests/ppo_gate.cpp)
 target_link_libraries(ppo_gate PRIVATE goi_learner)
+target_compile_options(ppo_gate PRIVATE -march=native) # the zero-skipping product has a version for each width
 add_test(NAME ppo_gate COMMAND ppo_gate)
 # the learner splits the work itself, so BLAS threads on top would fight over the cores
 set_tests_properties(ppo_gate PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")

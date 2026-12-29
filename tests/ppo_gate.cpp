@@ -61,6 +61,38 @@ void gradient(bool taught) {
            taught ? "relative gradient error under a teacher" : "relative gradient error", std::sqrt(error / size));
 }
 
+// skipping the zeros must give what BLAS gives, also where a layer does not fill the last strip
+void skips_zeros() {
+    constexpr int N = 300;
+    goi::Mlp net{.in = 70, .hidden = 150, .out = 3};
+    std::mt19937_64 rng = goi::Ppo({.inputs = 1, .actions = 1, .hidden = 1}, 4).rng;
+    std::normal_distribution<float> normal;
+    std::vector<float> p(net.size()), x(70UL * N), dy(3UL * N);
+    for (std::vector<float> *v : {&p, &x, &dy}) {
+        std::generate(v->begin(), v->end(), [&] { return normal(rng); });
+    }
+    std::vector<float> out[2], grad[2];
+    for (const int skip : {0, 1}) {
+        net.skip_below = skip == 1 ? 2.0F : 0.0F;
+        goi::Mlp::Work w;
+        net.forward(p.data(), x.data(), N, w);
+        grad[skip].resize(net.size());
+        net.backward(p.data(), x.data(), dy.data(), N, w, grad[skip].data());
+        out[skip] = w.y;
+    }
+    const auto apart = [](const std::vector<float> &a, const std::vector<float> &b) {
+        double error = 0;
+        double size = 0;
+        for (std::size_t i = 0; i < a.size(); i++) {
+            error += (a[i] - b[i]) * (a[i] - b[i]);
+            size += a[i] * a[i];
+        }
+        return std::sqrt(error / size);
+    };
+    expect(apart(out[0], out[1]) < 1e-5, "answers with the zeros skipped, relative error", apart(out[0], out[1]));
+    expect(apart(grad[0], grad[1]) < 1e-5, "gradient with the zeros skipped", apart(grad[0], grad[1]));
+}
+
 // a batch shared between cores must give the mean gradient of its parts, each small enough for one core
 void shared() {
     constexpr int PARTS = 5;
@@ -217,6 +249,7 @@ void learns() {
 int main() {
     gradient(false);
     gradient(true);
+    skips_zeros();
     shared();
     learns();
     return failures == 0 ? 0 : 1;
