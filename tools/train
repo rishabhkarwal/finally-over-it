@@ -39,13 +39,13 @@ build_cpu() {
 case $backend in
 cuda) program=build/train_gpu ;;
 metal) program=build/metal_train ;;
-cpu)
-    program=build/train_cpu
-    # the trainer splits the work itself, so BLAS threads on top would fight over the cores
-    export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-    ;;
+cpu) program=build/train_cpu ;;
 *) echo "BACKEND is cuda, metal or cpu, not $backend" >&2 && exit 2 ;;
 esac
+if [ "$backend" != cuda ]; then
+    # the trainer splits the work itself, so BLAS threads on top would fight over the cores
+    export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+fi
 if [ ! -x "$program" ] || [ -n "$(find gpu metal learner sim third_party CMakeLists.txt -newer "$program" -type f | head -n 1)" ]; then
     if [ "$backend" = metal ]; then metal/build.sh train; else "build_$backend"; fi >&2
 fi
