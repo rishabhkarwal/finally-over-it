@@ -143,7 +143,8 @@ endforeach()
 # vector lanes as wide as the machine that builds; -ffp-contract=off keeps FMA out of the wider instruction sets too
 add_library(goi_lanes INTERFACE)
 target_include_directories(goi_lanes INTERFACE learner)
-target_compile_options(goi_lanes INTERFACE ${NATIVE})
+# the lanes never cross object files, so how a call passes vectors wider than the machine's does not matter
+target_compile_options(goi_lanes INTERFACE ${NATIVE} -Wno-psabi)
 target_link_libraries(goi_lanes INTERFACE goi_compact)
 add_executable(lanes_gate tests/lanes_gate.cpp)
 target_link_libraries(lanes_gate PRIVATE goi_lanes)
