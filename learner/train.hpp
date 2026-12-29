@@ -197,9 +197,14 @@ template <class Learner> int train(int argc, char **argv) {
     const int n = std::atoi(argv[3]);
     std::filesystem::create_directories(dir);
     Captures c(argv + 4);
-    if (std::getenv("CLIMB")) {
+    // STARTS=<climb.moves> practises from the states of a known climb, and takes neither its moves nor its pace
+    const char *along = std::getenv("STARTS");
+    if (along && std::getenv("CLIMB")) {
+        throw std::runtime_error("CLIMB already practises from its states; leave out STARTS");
+    }
+    if (along || std::getenv("CLIMB")) {
         if (!std::getenv("CLOCK") || !std::getenv("BREATH_AT")) {
-            throw std::runtime_error("CLIMB needs the CLOCK and BREATH_AT it was made for");
+            throw std::runtime_error("CLIMB and STARTS need the CLOCK and BREATH_AT it was made for");
         }
         start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
     }
@@ -276,6 +281,10 @@ template <class Learner> int train(int argc, char **argv) {
     if (const char *path = std::getenv("CLIMB")) {
         known = follow(c, first, path, raced), pace = known.reached;
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
+    }
+    if (along) {
+        follow(c, first, along, raced);
+        std::printf("practising from %d parts of a known climb\n", raced.filled());
     }
     if (const char *weight = std::getenv("IMITATE")) {
         if (pace.empty()) {
