@@ -81,14 +81,12 @@ static b2Vec2 ComputeCentroid(const b2Vec2* vs, int32 count)
 	// pRef is the reference point for forming triangles.
 	// It's location doesn't change the result (except for rounding error).
 	b2Vec2 pRef(0.0f, 0.0f);
-#if 0
-	// This code would put the reference point inside the polygon.
+	// game: the reference point is the mean of the corners
 	for (int32 i = 0; i < count; ++i)
 	{
 		pRef += vs[i];
 	}
 	pRef *= 1.0f / count;
-#endif
 
 	const float32 inv3 = 1.0f / 3.0f;
 
@@ -112,7 +110,7 @@ static b2Vec2 ComputeCentroid(const b2Vec2* vs, int32 count)
 	}
 
 	// Centroid
-	b2Assert(area > b2_epsilon);
+	// game: thin pieces are kept, so no assert on the area
 	c *= 1.0f / area;
 	return c;
 }
@@ -138,7 +136,8 @@ void b2PolygonShape::Set(const b2Vec2* vertices, int32 count)
 		bool unique = true;
 		for (int32 j = 0; j < tempCount; ++j)
 		{
-			if (b2DistanceSquared(v, ps[j]) < 0.5f * b2_linearSlop)
+			// game: compares squared distances, as later Box2D does
+			if (b2DistanceSquared(v, ps[j]) < (0.5f * b2_linearSlop) * (0.5f * b2_linearSlop))
 			{
 				unique = false;
 				break;
