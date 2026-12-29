@@ -61,7 +61,7 @@ if [ -n "${FILM:-}" ]; then
     defaults write $D MotionBlur -int 1
     defaults write $D SubtitlesOn -int 0
     defaults write $D CursorOn -int 0
-    ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s $GOI_FILM_SIZE -framerate 60 -i "tcp://127.0.0.1:$GOI_FILM_PORT?listen&listen_timeout=200000" -vf vflip \
+    ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s $GOI_FILM_SIZE -framerate 60 -i "tcp://127.0.0.1:$GOI_FILM_PORT?listen&listen_timeout=200000" -vf vflip,tpad=stop_mode=clone:stop_duration=1.2 \
         -c:v libx264 -preset fast -crf 12 -pix_fmt yuv420p "$FILM" &
     film=$!
 fi

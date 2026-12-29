@@ -25,7 +25,14 @@ namespace Goi
         bool ended;
         GUIStyle left, right, strong, small, big, lead;
         readonly Glass glass = new Glass();
-        static readonly Color Ahead = new Color(0.49f, 1f, 0.66f), Behind = new Color(1f, 0.6f, 0.55f);
+        static readonly Color Ahead = new Color(0.49f, 1f, 0.66f), Slower = new Color(1f, 0.6f, 0.55f);
+
+        // the colour of the record's climber
+        internal static readonly Color Record = new Color(0.5f, 0.8f, 1f);
+
+        // for the film: when this run ended, and how much longer the first reference took
+        internal string Finish => Seconds(passed[passed.Length - 1]);
+        internal string Behind => Seconds(times[times.Length - 1][0] - passed[passed.Length - 1]);
 
         internal void Begin(string table)
         {
@@ -60,6 +67,11 @@ namespace Goi
         {
             if (ended)
             {
+                // a film goes on to the record's finish, and so does its clock
+                if (names != null && GetComponent<Film>() != null)
+                {
+                    clock = Mathf.Max(clock, Mathf.Min(clock + Time.fixedDeltaTime, times[names.Length - 1][0]));
+                }
                 return;
             }
             clock = played;
@@ -120,7 +132,7 @@ namespace Goi
             // the top right corner, since a climber seldom goes there
             float x = Screen.width / Scale - EDGE - width - PAD;
             glass.Draw(Scaled(x - PAD, EDGE, width + 2 * PAD, HEAD + ROW * shown.Count + PAD / 2), 30f * Scale, 1f);
-            GUI.color = Color.white;
+            GUI.color = ended && clock > passed[names.Length - 1] ? Record : Color.white;
             GUI.Label(Scaled(x, EDGE + 14, NAME, HEAD - 26), Seconds(clock), big);
             int last = System.Array.FindLastIndex(passed, t => t >= 0f);
             for (int r = 0; r < references.Length; r++)
@@ -130,7 +142,7 @@ namespace Goi
                 if (last >= 0 && times[last][r] >= 0f)
                 {
                     float gap = passed[last] - times[last][r];
-                    GUI.color = gap <= 0f ? Ahead : Behind;
+                    GUI.color = gap <= 0f ? Ahead : Slower;
                     GUI.Label(Scaled(x + NAME + (r + 1) * TIME, EDGE + 36, TIME, 24), Gap(gap), lead);
                 }
             }
@@ -153,7 +165,7 @@ namespace Goi
                     float t = times[i][r], gap = passed[i] - t;
                     string text = t < 0f ? "-" : done ? Gap(gap) : Seconds(t);
                     Cell(x, row, r + 2, done ? strong : right, text,
-                        !done || t < 0f ? plain : gap <= 0f ? Ahead : Behind);
+                        !done || t < 0f ? plain : gap <= 0f ? Ahead : Slower);
                 }
             }
         }

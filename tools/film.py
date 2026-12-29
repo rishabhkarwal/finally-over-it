@@ -10,7 +10,7 @@ import struct
 import sys
 
 RATE, EVERY = 120, 4  # physics steps a second, and steps a pose
-END = 52.8  # seconds from the first move, when the record's climber reaches the top
+END = 52.9  # seconds from the first move, when the record ends
 TOP = 467.0  # height of the pot when the credits start
 ASPECT = 16 / 9
 CLOSE, WIDE, FAR = 6.0, 8.5, 14.0  # half heights in metres: the first shot, following one climber, and the widest
@@ -64,6 +64,8 @@ def zoom(a: tuple[float, ...], b: tuple[float, ...], part: float) -> tuple[float
 def main() -> None:
     you, ghost = pots(sys.argv[1]), pots(sys.argv[2])
     n = int(END * RATE / EVERY) + 1
+    # its recording stops a few poses short
+    ghost += [ghost[-1]] * 3
     if len(ghost) < n or you[-1][1] < TOP:
         raise SystemExit(f"the ghost must last {END} s, and the climb must reach the top")
     you += [you[-1]] * (n - len(you))

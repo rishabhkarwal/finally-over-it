@@ -20,7 +20,7 @@ namespace Goi
         int frame = -1;
         NetworkStream to;
         Texture2D picture;
-        GUIStyle style;
+        GUIStyle bold, plain;
         readonly Glass yours = new Glass(), theirs = new Glass();
 
         // null unless GOI_FILM names a camera path and GOI_FILM_PORT the port
@@ -65,24 +65,34 @@ namespace Goi
             float seen = Mathf.Clamp01(main.orthographicSize / NAMED - 1f);
             if (seen > 0f)
             {
-                Name(main, yours, You, "This climb: finished", new Color(1f, 1f, 1f, seen));
-                Name(main, theirs, Ghost, "WR", new Color(0.5f, 0.8f, 1f, seen));
+                var hud = GetComponent<Hud>();
+                Name(main, yours, You, "AI", "Finished in " + hud.Finish, Color.white, seen);
+                Name(main, theirs, Ghost, "WR", hud.Behind + " s behind", Hud.Record, seen);
             }
         }
 
-        void Name(Camera main, Glass glass, Vector2 pot, string text, Color colour)
+        void Name(Camera main, Glass glass, Vector2 pot, string name, string result, Color colour, float seen)
         {
             float line = Screen.height / 36f;
-            style = style ?? Hud.Text(26f, true, TextAnchor.MiddleLeft);
+            bold = bold ?? Hud.Text(26f, true, TextAnchor.MiddleLeft);
+            plain = plain ?? Hud.Text(19f, false, TextAnchor.MiddleLeft);
+            colour.a = seen;
             Vector3 at = main.WorldToScreenPoint(pot);
-            var box = new Rect(at.x + line, Screen.height - at.y - 0.75f * line, 12f * line, 1.5f * line);
+            float y = Screen.height - at.y;
+            float wide = plain.CalcSize(new GUIContent(result)).x;
+            glass.Draw(new Rect(at.x + 0.7f * line, y - 1.25f * line, wide + 1.5f * line, 2.5f * line), 0.65f * line,
+                seen);
             // a dot marks the climber, who is a few pixels high here
-            var dot = new Rect(at.x - line / 6f, Screen.height - at.y - line / 6f, line / 3f, line / 3f);
-            float wide = style.CalcSize(new GUIContent(text)).x + line;
-            glass.Draw(new Rect(box.x - line / 2f, box.y, wide, box.height), box.height / 2f, colour.a);
+            float dot = line / 5f;
+            Glass.Round(new Rect(at.x - dot, y - dot, 2f * dot, 2f * dot), Texture2D.whiteTexture, colour, 0f, dot);
+            // the font sits low in its line
+            var box = new Rect(at.x + 1.45f * line, y - 1.15f * line - 0.17f * bold.fontSize, wide, 1.3f * line);
             GUI.color = colour;
-            GUI.DrawTexture(dot, Texture2D.whiteTexture);
-            GUI.Label(box, text, style);
+            GUI.Label(box, name, bold);
+            box.y = y + 0.05f * line - 0.17f * plain.fontSize;
+            box.height = line;
+            GUI.color = new Color(0.8f, 0.82f, 0.86f, seen);
+            GUI.Label(box, result, plain);
         }
 
         IEnumerator Shoot()
