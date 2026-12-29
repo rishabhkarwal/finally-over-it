@@ -82,9 +82,11 @@ template <class Learner> struct Eyes {
     std::vector<float> raw, x;
     const float *pack(const Env &env, int n) {
         raw.resize(size_t(n) * VIEW);
-        for (int t = 0; t < n; ++t) {
-            std::memcpy(&raw[size_t(t) * VIEW], env.views()[t].v, VIEW * sizeof(float));
-        }
+        goi::in_blocks(n, [&](int from, int to, int) {
+            for (int t = from; t < to; ++t) {
+                std::memcpy(&raw[size_t(t) * VIEW], env.views()[t].v, VIEW * sizeof(float));
+            }
+        });
         return raw.data();
     }
     // worlds [from, from + n) of one part; a learner without act_on has one part, which is every world

@@ -3,7 +3,6 @@
 // PPO on the CPU: Gaussian policy and value MLPs over BLAS, the reference later GPU learners are checked against
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -14,9 +13,9 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
+#include "blocks.hpp"
 
 #ifdef __APPLE__
 #include <Accelerate/Accelerate.h>
@@ -46,25 +45,6 @@ struct PpoConfig {
     float limit = 4.0F; // the env clamps actions here, so a mean far past it leaves noise nothing to try
     float bound = 0.0F; // weight of the pull that brings such a mean back
 };
-
-// runs f(from, to, worker) over 0 to n on every core, in blocks small enough for a block's layers to stay in cache
-constexpr int BLOCK = 512;
-inline int crew_for(int n) {
-    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, std::max(1, (n + BLOCK - 1) / BLOCK));
-}
-template <class F> void in_blocks(int n, const F &f, int size = BLOCK) {
-    std::atomic<int> next = 0;
-    const auto work = [&](int worker) {
-        for (int from = next.fetch_add(size); from < n; from = next.fetch_add(size)) {
-            f(from, std::min(n, from + size), worker);
-        }
-    };
-    std::vector<std::jthread> others;
-    for (int k = 1; k < crew_for(n); k++) {
-        others.emplace_back(work, k);
-    }
-    work(0);
-}
 
 // two ReLU layers and a linear head; the parameters live in one flat array owned by the caller
 struct Mlp {

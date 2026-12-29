@@ -1,11 +1,10 @@
 // many worlds on the processor's threads, with the same interface as metal/metal_env.hpp
 #pragma once
 #include <algorithm>
-#include <atomic>
 #include <memory>
-#include <thread>
 #include <utility>
 #include <vector>
+#include "blocks.hpp"
 #include "captures.hpp"
 #include "lanes.hpp"
 
@@ -21,6 +20,9 @@ struct Env {
         frame_level_.collider = c.collider.data(), frame_level_.info = c.info.data(),
         frame_level_.craneX = c.crane.data(), frame_level_.craneFrames = int(c.crane.size()),
         frame_level_.hand = {c.hand.data(), c.breath.data(), c.fl.hand.from};
+        for (int k = 0; k < goi::crew_for(n, GROUP); ++k) {
+            crew_.push_back(std::make_unique<FrameGroup>());
+        }
     }
     b2Vec2 *mouse() { return mouse_.data(); }
     float *hands() { return hand_.data(); } // HAND floats a world, copied into its view
@@ -31,18 +33,10 @@ struct Env {
 
     void step(int, int frames) { step(frames); }
     void step(int frames) {
-        std::atomic<int> next = 0;
-        const auto work = [&] {
-            const auto group = std::make_unique<FrameGroup>();
-            for (int t = next.fetch_add(GROUP); t < n; t = next.fetch_add(GROUP)) {
-                step_group(*group, size_t(t), std::min(GROUP, n - t), frames);
-            }
-        };
-        std::vector<std::jthread> crew;
-        for (unsigned k = 1; k < std::thread::hardware_concurrency(); ++k) {
-            crew.emplace_back(work);
-        }
-        work();
+        goi::in_blocks(
+            n,
+            [&](int from, int to, int worker) { step_group(*crew_[size_t(worker)], size_t(from), to - from, frames); },
+            GROUP);
     }
     void restore(const std::vector<std::pair<int, const Start *>> &list) {
         for (const auto &[t, s] : list) {
@@ -79,4 +73,5 @@ struct Env {
     std::vector<uint32> overflow_;
     std::vector<b2Vec2> mouse_;
     std::vector<float> hand_;
+    std::vector<std::unique_ptr<FrameGroup>> crew_;
 };
