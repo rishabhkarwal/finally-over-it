@@ -45,11 +45,11 @@ struct PpoConfig {
     float max_grad_norm = 0.5F;
     float target_kl = 0.03F;
     float limit = 4.0F; // the env clamps actions here, so a mean far past it leaves noise nothing to try
-#if defined(__aarch64__) && !defined(__APPLE__)
-    bool halves = true; // multiply in half precision; weights and updates stay in 32 bits
-#else
+#ifdef __APPLE__
     // Accelerate's matrix unit is faster: 43,300 actions/s against 34,000 on an M1 Max
-    bool halves = false; // x86 rounds to fewer digits than arm, and no paired training has checked that yet
+    bool halves = false;
+#else
+    bool halves = true; // multiply in half precision where the processor can; weights and updates stay in 32 bits
 #endif
     float bound = 0.0F; // weight of the pull that brings such a mean back
 };
