@@ -2,9 +2,7 @@
 
 *Getting Over It with Bennett Foddy*, finished in **47.33 seconds** in the real game. A neural network and a search found the route in a C++ reconstruction of the game.
 
-https://github.com/user-attachments/assets/60a609e6-75b5-4683-92a1-8ddb3588a8e9
-
-The video shows the best climb before this one, 48.56 s.
+https://github.com/user-attachments/assets/ae010dea-b473-4577-b9e0-bea82f3ec007
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
