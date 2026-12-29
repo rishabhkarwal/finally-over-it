@@ -253,3 +253,60 @@ inline f64 atan2(f64 y, f64 x) {
     return f64(r.b | sign, true);
 }
 } // namespace mstd
+
+// a pair of floats whose sum carries about 48 bits: a tenth of the cost of f64
+namespace pairs {
+inline float2 sum(float a, float b) {
+    const float s = a + b, t = s - a;
+    return float2(s, (a - (s - t)) + (b - t));
+}
+inline float2 tidy(float2 a) {
+    const float s = a.x + a.y;
+    return float2(s, a.y - (s - a.x));
+}
+inline float2 add(float2 a, float2 b) {
+    const float2 s = sum(a.x, b.x);
+    return tidy(float2(s.x, s.y + (a.y + b.y)));
+}
+inline float2 mul(float2 a, float2 b) {
+    const float p = a.x * b.x;
+    return tidy(float2(p, fma(a.x, b.x, -p) + (a.x * b.y + a.y * b.x)));
+}
+// whether every value within `error` of the pair rounds to the same float
+inline bool sure(float2 a, float error) {
+    return a.x + (a.y - error) == a.x + (a.y + error);
+}
+} // namespace pairs
+
+// sine, cosine and 1 where both are sure to round as goi::sincosf's doubles do, else a 0 in z
+inline float3 quick_sincosf(float x) {
+    using namespace pairs;
+    if (x == 0.0f) {
+        return float3(x, 1.0f, 1.0f);
+    }
+    if (!(fabs(x) >= 0x1p-40f && fabs(x) <= 64.0f)) {
+        return float3(0.0f);
+    }
+    const float2 turn = float2(0x1.45f306p-1f, 0x1.b93910p-26f);
+    const float p = x * turn.x, n = rint(p);
+    const float2 r = add(float2(p - n, 0.0f), sum(fma(x, turn.x, -p), x * turn.y));
+    if (fabs(fabs(r.x) - 0.5f) < 0x1p-16f) {
+        return float3(0.0f); // the doubles may round to the other quadrant
+    }
+    const float2 r2 = mul(r, r);
+    const float2 s = mul(
+        add(mul(r2, add(float2(-0x1.ef09acp+3f, 0x1.6c38b4p-22f), r2)), float2(0x1.e97264p+7f, 0x1.c6d7b2p-18f)),
+        mul(add(mul(add(float2(-0x1.c3d3eep+3f, -0x1.3e1c50p-23f), r2), r2), float2(0x1.44921ap+5f, 0x1.8786c0p-22f)),
+            mul(float2(0x1.4bc89ap-13f, -0x1.6cd97ap-38f), r)));
+    const float2 c = mul(
+        add(mul(r2, add(float2(-0x1.d6f5aep+3f, 0x1.9373c8p-25f), r2)), float2(0x1.2c6b9cp+7f, 0x1.fe23e8p-19f)),
+        mul(add(mul(add(float2(-0x1.0bc03ap+3f, 0x1.357e7ep-22f), r2), r2), float2(0x1.d78212p+2f, 0x1.e26f04p-24f)),
+            float2(0x1.d9c364p-11f, 0x1.d2e43ap-36f)));
+    const float turned = n != 0.0f ? fabs(x) * 0x1p-46f : 0.0f;
+    if (!sure(s, fabs(s.x) * 0x1p-41f + turned) || !sure(c, 0x1p-41f + turned)) {
+        return float3(0.0f);
+    }
+    const int q = int(n);
+    const float2 v = q & 1 ? float2(c.x, -s.x) : float2(s.x, c.x);
+    return float3(q & 2 ? -v : v, 1.0f);
+}

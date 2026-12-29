@@ -71,6 +71,13 @@ inline int32_t truncate_to_int(double v) {
 // same bits as x86_64 macOS's __sincosf_stret with SSE4.1, the variant the game gets under Rosetta
 [[nodiscard]] inline SinCos sincosf(float x) {
     using namespace sincosf_detail;
+#ifdef __METAL_PORT__
+    // Metal has no doubles: pairs of floats settle all but a few inputs
+    const float3 quick = quick_sincosf(x);
+    if (quick.z != 0.0F) {
+        return {quick.x, quick.y};
+    }
+#endif
     const uint32_t abs_bits = std::bit_cast<uint32_t>(x) & 0x7fffffffU;
     const uint32_t biased = abs_bits - 0x41000000U;
     const double xd = x;
