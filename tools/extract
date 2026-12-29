@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.12"
+# requires-python = ">=3.12,<3.15"
 # dependencies = ["UnityPy==1.25.4", "numpy>=2"]
 # ///
 """read your own copy of the game and write the data the simulator and the trainer need
