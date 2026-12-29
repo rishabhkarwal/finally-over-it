@@ -30,7 +30,9 @@ constexpr float LOST =
     10.0f; // this far off the route its nearest point means nothing: the ground right of the mountain reads as s = 194
 constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, at the price of never moving again
 constexpr float GAIN = 12.0f; // progress that makes a practice start a success, as a win does
-constexpr int BINS_KEPT = 256, PER_BIN = 8;
+constexpr int BINS_KEPT = 256, PER_BIN = 32;
+constexpr int STALL = 1200 / HOLD; // actions without new ground that end the episode as a fall does
+constexpr float KEPT_SPEED = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
 #include "clock.hpp"
 
 struct Archive {
@@ -281,7 +283,9 @@ template <class Learner> int train(int argc, char **argv) {
         }
         ppo.demonstrate(known.seen, known.action, float(std::atof(weight)));
     }
-    const float cost = pace.empty() ? 0.002f * float(HOLD) / 4 : 0.01f; // of an action
+    const char *second = std::getenv("TIME_COST"); // reward lost a second, without CLIMB
+    const float cost =
+        pace.empty() ? (second ? float(std::atof(second)) : 0.06f) * float(HOLD) / 120 : 0.01f; // of an action
     // a fall worth 0 would beat being stuck, whose value is below 0
     const float hopeless = -cost / (1.0f - ppo.config.gamma);
     const auto pace_at = [&](float s) {
@@ -291,6 +295,7 @@ template <class Learner> int train(int argc, char **argv) {
     };
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
+    std::vector<int> still(size_t(n), 0); // actions since the last new ground
     const HumanHand human = human_hand();
     // DRILL="<from> <to>": practice keeps to the ground the climb covered between these seconds of it
     float drill[2] = {0, INFINITY};
@@ -340,7 +345,8 @@ template <class Learner> int train(int argc, char **argv) {
             }
         }
         moves[i].clear(), pots[i].clear();
-        startAt[i] = best[i] = from->v.progress, age[i] = old, fromStart[i] = from == &first, timed[i] = old != 0;
+        startAt[i] = best[i] = from->v.progress, age[i] = old, still[i] = 0, fromStart[i] = from == &first,
+        timed[i] = old != 0;
         restart.push_back({t, from});
     };
     // staggered ages, so the cut-offs do not all land in one rollout
@@ -414,6 +420,8 @@ template <class Learner> int train(int argc, char **argv) {
                     r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
                     rewards += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
+                    still[i] = fresh ? 0 : still[i] + 1;
+                    const bool stalled = !bad && !finished && !floating && still[i] >= STALL;
                     if (fresh) {
                         best[i] = v.progress;
                     }
@@ -423,18 +431,18 @@ template <class Learner> int train(int argc, char **argv) {
                         late += 0.01f * (float(age[i] + 1) - pace_at(best[i]) + pace_at(startAt[i]) - late);
                     }
                     const bool over =
-                        bad || finished || gone || fell || ++age[i] >= (fromStart[i] ? EPISODE : PRACTICE);
+                        bad || finished || gone || fell || stalled || ++age[i] >= (fromStart[i] ? EPISODE : PRACTICE);
                     r.done[at + i] = over, broken += bad, wins += finished, won[i] = finished, lost += gone,
-                                ended[i] = bad            ? 2
-                                           : gone || fell ? 3
-                                                          : finished;
+                                ended[i] = bad                       ? 2
+                                           : gone || fell || stalled ? 3
+                                                                     : finished;
                     if (!ended[i] && (over || s + 1 == STEPS)) {
                         asked.push_back(t);
                     }
                     const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
                     const int b = int(v.progress / BIN);
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
-                    if (!over && fresh && (floating || speed < 1.0f) && b >= 0 && b < BINS_KEPT) {
+                    if (!over && fresh && (floating || speed < KEPT_SPEED) && b >= 0 && b < BINS_KEPT) {
                         auto &keep = archive.bin[size_t(b)];
                         if (keep.size() < PER_BIN) {
                             keepers.push_back({t, &keep.emplace_back()}), keep.back().v = v;
