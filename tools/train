@@ -2,7 +2,7 @@
 # train on the fastest hardware here: an NVIDIA card, an Apple silicon GPU, else the processor; builds what it needs
 # usage: tools/train <run dir> <minutes> <worlds> <frames.bin>...   BACKEND=cuda|metal|cpu overrides the choice
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 card=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '. ') || card=
 if [ -n "${BACKEND:-}" ]; then
     backend=$BACKEND
@@ -28,7 +28,7 @@ build_cuda() {
         done
         export BLAS
     fi
-    gpu/build.sh train
+    backends/cuda/build.sh train
 }
 build_cpu() {
     # clang makes the faster trainer: 28,600 actions/s against g++ at 25,300 on 6 EPYC cores
@@ -46,7 +46,7 @@ if [ "$backend" != cuda ]; then
     # the trainer splits the work itself, so BLAS threads on top would fight over the cores
     export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 fi
-if [ ! -x "$program" ] || [ -n "$(find gpu metal learner sim third_party CMakeLists.txt -newer "$program" -type f | head -n 1)" ]; then
-    if [ "$backend" = metal ]; then metal/build.sh train; else "build_$backend"; fi >&2
+if [ ! -x "$program" ] || [ -n "$(find backends learner sim third_party CMakeLists.txt -newer "$program" -type f | head -n 1)" ]; then
+    if [ "$backend" = metal ]; then backends/metal/build.sh train; else "build_$backend"; fi >&2
 fi
 exec "$program" "$@"

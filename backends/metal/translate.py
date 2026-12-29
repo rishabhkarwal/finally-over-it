@@ -5,8 +5,8 @@ import struct
 import subprocess
 import sys
 
-ROOT = "metal/unit.cpp"
-KEEP = ("metal/", "gpu/", "sim/", "third_party/", "build/narrow_src/", "./")
+ROOT = "backends/metal/unit.cpp"
+KEEP = ("backends/metal/", "backends/common/", "sim/", "third_party/", "build/narrow_src/", "./")
 SMALL = {"b2Vec2", "b2Vec3", "b2Rot", "b2Transform", "b2Mat22", "b2Mat33", "b2AABB", "b2Sweep"}
 # where references and pointers to each type point; every other type lives in thread memory
 SPACE = {
@@ -93,7 +93,7 @@ def flatten() -> str:
             "-D__METAL_PORT__",
             "-DNDEBUG",
             "-Isim",
-            "-Igpu",
+            "-Ibackends/common",
             "-Ithird_party/box2d",
             "-Ibuild",
             ROOT,
@@ -318,7 +318,7 @@ def translate(text: str) -> str:
 
 if __name__ == "__main__":
     source = flatten()
-    for start in open("metal/drop.txt").read().splitlines():
+    for start in open("backends/metal/drop.txt").read().splitlines():
         source = drop_class(source, start)
     source = drop_block(source, r"template <int KIND> inline void narrow\([^{]*\{")
     for loader in (
@@ -328,5 +328,5 @@ if __name__ == "__main__":
         source = drop_block(source, loader)
     body = translate(source)
     open(sys.argv[1], "w").write(
-        open("metal/prelude.metal").read() + body + "".join(open(f).read() for f in sys.argv[2:])
+        open("backends/metal/prelude.metal").read() + body + "".join(open(f).read() for f in sys.argv[2:])
     )

@@ -7,8 +7,8 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-exception-escape,
   -portability-avoid-pragma-once
-# gpu/ packs worlds in 32-bit words; clang-tidy's rewrites there change the GPU code it compiles to
-ExcludeHeaderFilterRegex: 'gpu/'
+# both pack worlds in 32-bit words; clang-tidy's rewrites there change the GPU code it compiles to
+ExcludeHeaderFilterRegex: 'backends/(common|cuda)/'
 CheckOptions:
   bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
 WarningsAsErrors: '*'

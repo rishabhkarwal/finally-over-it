@@ -1,4 +1,4 @@
-// many worlds on an NVIDIA card, with the same interface as metal/env.hpp
+// many worlds on an NVIDIA card, with the same interface as metal/metal_env.hpp
 // states live on the device word by word, so they are saved and restored in batches
 #pragma once
 #include <atomic>

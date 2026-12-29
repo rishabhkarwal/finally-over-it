@@ -125,7 +125,7 @@ set_tests_properties(ppo_gate PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP
 
 # the GPU source built for the CPU, frame by frame beside stock Box2D; the pragmas and empty arrays suit CUDA
 add_library(goi_compact INTERFACE)
-target_include_directories(goi_compact INTERFACE gpu)
+target_include_directories(goi_compact INTERFACE backends/common)
 target_compile_options(goi_compact INTERFACE -fno-access-control -Wno-unknown-pragmas -Wno-zero-length-array)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(goi_compact INTERFACE -Wno-class-memaccess -Wno-pedantic -Wno-extra)
@@ -162,4 +162,5 @@ add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
 
 add_executable(train_cpu learner/train.cpp)
+target_include_directories(train_cpu PRIVATE backends/cpu)
 target_link_libraries(train_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
