@@ -1,19 +1,36 @@
 // many worlds on the Apple GPU: hold a mouse delta for some frames each, then observe
-// worlds and frames sit in unified memory, so a state is saved or restored by copying it while no step runs
+// worlds and frames sit in unified memory, so a state is saved or restored by copying it while no step runs,
+// and the processor's cores can step some of the worlds at the same time
 #pragma once
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include "captures.hpp"
+#include "cores.hpp"
 #include "metal.hpp"
+
+// makes this thread round subnormals to 0, as the GPU does, so a world goes the same way on either
+class FlushSubnormals {
+  public:
+    FlushSubnormals() { __builtin_arm_wsr64("fpcr", before_ | 1ull << 24); }
+    ~FlushSubnormals() { __builtin_arm_wsr64("fpcr", before_); }
+    FlushSubnormals(const FlushSubnormals &) = delete;
+    FlushSubnormals &operator=(const FlushSubnormals &) = delete;
+
+  private:
+    uint64_t before_ = __builtin_arm_rsr64("fpcr");
+};
 
 struct Env {
     struct Stage {
         const char *name;
         id<MTLComputePipelineState> p;
-        int threads, plan;
+        int plan;
         double ms;
     };
+    static constexpr int CORES = -2; // the plan of the stage that the processor runs
     static constexpr int GROUP = 32, WORLD_BINS = 2 * (2 + (FC + 1) * (FC + 1) + Any::C + 1);
     int n, each; // worlds in all and in each part
     Gpu g{slurp("build/goi.metal")};
@@ -26,7 +43,10 @@ struct Env {
     std::vector<RoutePoint> route = load_route();
     std::vector<float> hand;
 
-    Env(const Captures &c, int count) : n(count), each(count), hand(size_t(count) * HAND) {
+    double share = std::getenv("SHARE") ? std::atof(std::getenv("SHARE")) : -1; // of the worlds, the GPU's; -1 finds it
+
+    Env(const Captures &c, int count)
+        : n(count), each(count), hand(size_t(count) * HAND), cores_(c, count), split_(share < 0 ? 0.5 : share) {
         Level lv = c.lv;
         FrameLevel fl = c.fl;
         // the level holds GPU addresses where the host's holds pointers
@@ -53,7 +73,7 @@ struct Env {
                                    4 * (slots + other),
                                    sizeof(FullWorld) * slots,
                                    sizeof(AnyWorld) * other,
-                                   size_t(64),
+                                   size_t(16 * 6),
                                    size_t(4),
                                    sizeof(Middle) * other,
                                    4 * (other + 1),
@@ -61,17 +81,17 @@ struct Env {
                                    sizeof(Observation) * N,
                                    4 * N,
                                    route.size() * sizeof(RoutePoint),
-                                   sizeof(View) * N}) {
+                                   sizeof(View) * N,
+                                   4 * (2 + 6 * N)}) {
             bound.push_back(g.buffer(bytes));
             if (!bound.back()) {
                 throw std::runtime_error("Env: no memory for " + std::to_string(bytes) + " bytes; use fewer worlds");
             }
         }
         std::memcpy(bound[2].contents, &lv, sizeof lv), std::memcpy(bound[3].contents, &fl, sizeof fl),
-            std::memcpy(bound[12].contents, &n, 4),
             std::memcpy(bound[18].contents, route.data(), route.size() * sizeof(RoutePoint));
         check_sizes();
-        const std::array<std::pair<const char *, int>, 11> order{{{"begin", -1},
+        const std::array<std::pair<const char *, int>, 16> order{{{"begin", -1},
                                                                   {"plan", -1},
                                                                   {"sort_islands", -1},
                                                                   {"solve_free", 0},
@@ -79,11 +99,16 @@ struct Env {
                                                                   {"chain_init", 2},
                                                                   {"chain_velocity", 2},
                                                                   {"position_first", 2},
-                                                                  {"position_rest", 2},
+                                                                  {"plan_late", -1},
+                                                                  {"position_rest", 4},
                                                                   {"solve_rest", 3},
-                                                                  {"finish", -1}}};
+                                                                  {"finish", -1},
+                                                                  {"plan_late", -1},
+                                                                  {"impact_times", 5},
+                                                                  {"impacts", CORES},
+                                                                  {"tail", -1}}};
         for (const auto &[name, plan] : order) {
-            stages.push_back({name, g.pipeline(name), std::strcmp(name, "plan") ? n : 1, plan, 0});
+            stages.push_back({name, plan == CORES ? nil : g.pipeline(name), plan, 0});
         }
         look = g.pipeline("look");
     }
@@ -102,7 +127,28 @@ struct Env {
 
     int parts() const { return 1; }
     void step(int, int frames) { step(frames); }
-    void step(int frames) { std::fill_n(hold(), n, uint32(frames)), step(); }
+    // the GPU takes the first worlds and the cores the rest, split so that both finish together
+    void step(int frames) {
+        const int on_gpu = std::min(n, int(std::lround(split_ * n / GROUP)) * GROUP);
+        id<MTLCommandBuffer> cb = nil;
+        if (on_gpu > 0) {
+            std::fill_n(hold(), on_gpu, uint32(frames));
+            cb = start(on_gpu, uint32(frames));
+        }
+        const auto began = std::chrono::steady_clock::now();
+        cores_.step<FlushSubnormals>(
+            {worlds(), this->frames(), mouse(), hand.data(), buffer<View>(19), buffer<uint32>(17)}, on_gpu, n, frames);
+        const double cores_took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        if (cb == nil) {
+            return;
+        }
+        const double gpu_took = finish(cb, on_gpu) * 1e-3;
+        if (share < 0 && on_gpu < n && frames > 0) {
+            const double gpu_rate = on_gpu / gpu_took;
+            split_ += 0.2 * (gpu_rate / (gpu_rate + (n - on_gpu) / cores_took) - split_);
+            split_ = std::clamp(split_, 0.05, 0.95);
+        }
+    }
     void restore(const std::vector<std::pair<int, const Start *>> &list) {
         for (const auto &[t, s] : list) {
             worlds()[t] = s->w, frames()[t] = s->f, buffer<View>(19)[t] = s->v;
@@ -119,23 +165,59 @@ struct Env {
         for (int t = 0; t < n; ++t) {
             most = std::max(most, hold()[t]);
         }
+        finish(start(n, most), n);
+    }
+
+  private:
+    // sets the first `count` worlds going
+    id<MTLCommandBuffer> start(int count, uint32 frames) {
+        std::memcpy(bound[12].contents, &count, 4);
         id<MTLCommandBuffer> cb = [g.queue commandBuffer];
-        for (uint32 frame = 0; frame < most; ++frame) {
+        helper_ = std::jthread([this, from = turn_, frames](const std::stop_token &stop) { help(from, frames, stop); });
+        for (uint32 frame = 0; frame < frames; ++frame) {
             for (Stage &s : stages) {
-                encode(cb, s.p, s.threads, s.plan, frame);
+                if (s.plan == CORES) {
+                    [cb encodeSignalEvent:event_ value:turn_ + 1], [cb encodeWaitForEvent:event_ value:turn_ + 2];
+                    turn_ += 2;
+                    if (timed) {
+                        s.ms += run(cb), cb = [g.queue commandBuffer];
+                    }
+                    continue;
+                }
+                encode(cb, s.p, std::strncmp(s.name, "plan", 4) ? count : 1, s.plan, frame);
                 if (timed) {
                     s.ms += run(cb), cb = [g.queue commandBuffer];
                 }
             }
         }
-        encode(cb, look, n, -1, 0);
-        run(cb);
-        for (int t = 0; t < n; ++t) {
-            std::copy_n(&hand[size_t(t) * HAND], HAND, &buffer<View>(19)[t].v[FIRST_HAND]);
+        encode(cb, look, count, -1, 0);
+        [cb commit];
+        return cb;
+    }
+    // one world's impacts can run on for long, which a core gets through far sooner than a GPU thread
+    void help(uint64_t turn, uint32 frames, const std::stop_token &stop) {
+        const uint32 *impact = buffer<uint32>(20);
+        for (uint32 frame = 0; frame < frames; ++frame, turn += 2) {
+            while (![event_ waitUntilSignaledValue:turn + 1 timeoutMS:100]) {
+                if (stop.stop_requested()) {
+                    return;
+                }
+            }
+            dispatch_apply(impact[1], dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t k) {
+              const FlushSubnormals flush;
+              const size_t t = impact[2 + k];
+              cores_.impacts(worlds()[t], this->frames()[t]);
+            });
+            event_.signaledValue = turn + 2;
         }
     }
-
-  private:
+    double finish(id<MTLCommandBuffer> cb, int count) {
+        const double took = wait(cb);
+        for (int t = 0; t < count; ++t) {
+            std::copy_n(&hand[size_t(t) * HAND], HAND, &buffer<View>(19)[t].v[FIRST_HAND]);
+        }
+        return took;
+    }
     void encode(id<MTLCommandBuffer> cb, id<MTLComputePipelineState> p, int threads, int plan, uint32 frame) const {
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
         [e setComputePipelineState:p];
@@ -158,7 +240,11 @@ struct Env {
         [e endEncoding];
     }
     double run(id<MTLCommandBuffer> cb) {
-        [cb commit], [cb waitUntilCompleted];
+        [cb commit];
+        return wait(cb);
+    }
+    double wait(id<MTLCommandBuffer> cb) {
+        [cb waitUntilCompleted];
         if (cb.error) {
             throw std::runtime_error(cb.error.localizedDescription.UTF8String);
         }
@@ -181,4 +267,10 @@ struct Env {
             throw std::runtime_error("Env: the GPU lays out a struct differently from the CPU");
         }
     }
+
+    Cores cores_;
+    double split_;
+    id<MTLSharedEvent> event_ = [g.device newSharedEvent];
+    uint64_t turn_ = 0;
+    std::jthread helper_;
 };

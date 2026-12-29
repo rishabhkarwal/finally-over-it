@@ -53,9 +53,7 @@ int main(int argc, char **argv) {
     Frame *ff = host.frameIn.data();
     Observation *ws = want.data();
     dispatch_apply(size_t(made), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t t) {
-      // the Mac's FPCR bit 24 flushes subnormal inputs and results
-      const uint64_t old = __builtin_arm_rsr64("fpcr");
-      __builtin_arm_wsr64("fpcr", old | 1ull << 24);
+      const FlushSubnormals flush;
       for (int s = 0; s < calls; ++s) {
           const Act a = act(int(t), s);
           if (a.restore >= 0) {
@@ -67,7 +65,6 @@ int main(int argc, char **argv) {
           observe(h->fl, fw[t], ff[t], ws[t * size_t(calls) + size_t(s)]);
           view(h->lv, h->fl, route->data(), int(route->size()), fw[t], ff[t], vs[t * size_t(calls) + size_t(s)]);
       }
-      __builtin_arm_wsr64("fpcr", old);
     });
 
     double frames = 0;

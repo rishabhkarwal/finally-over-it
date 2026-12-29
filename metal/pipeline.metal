@@ -93,7 +93,24 @@ struct DeviceWorld {
         device atomic_uint *unfinished [[buffer(14)]], const device uint *hold [[buffer(15)]],                         \
         device Observation *seen [[buffer(16)]], device uint *overflow [[buffer(17)]],                                 \
         const device RoutePoint *route [[buffer(18)]], device View *views [[buffer(19)]],                              \
-        constant uint &frame [[buffer(20)]], constant uint &points [[buffer(21)]], uint t [[thread_position_in_grid]]
+        device atomic_uint *impact [[buffer(20)]], constant uint &frame [[buffer(21)]],                                \
+        constant uint &points [[buffer(22)]], uint t [[thread_position_in_grid]]
+
+// impact holds two counts, the worlds that were struck, a flag for each world that is listed there, and the contacts
+// near enough to hit within the step as world << 8 | contact
+constexpr constant uint NEAR = 0, STRUCK = 1;
+inline uint struck_at(uint k) {
+    return 2 + k;
+}
+inline uint listed_at(uint n, uint t) {
+    return 2 + n + t;
+}
+inline uint near_at(uint n, uint k) {
+    return 2 + 2 * n + k;
+}
+inline uint near_capacity(uint n) {
+    return 4 * n;
+}
 
 // a world whose hold is over has no islands and is left alone
 kernel void begin(SHARED) {
@@ -127,6 +144,8 @@ kernel void begin(SHARED) {
 // the first slot of each bin and the size of each kind's dispatch; the counts go back to zero for the next frame
 kernel void plan(SHARED) {
     atomic_store_explicit(unfinished, 0u, memory_order_relaxed);
+    atomic_store_explicit(&impact[NEAR], 0u, memory_order_relaxed);
+    atomic_store_explicit(&impact[STRUCK], 0u, memory_order_relaxed);
     for (int k = 0; k < KINDS; ++k) {
         uint sum = 0;
         for (int q = FIRST_BIN[k]; q < FIRST_BIN[k + 1]; ++q) {
@@ -135,6 +154,15 @@ kernel void plan(SHARED) {
         }
         sum = min(sum, capacity(k, n));
         plans[k] = Plan{packed_uint3((sum + GROUP - 1) / GROUP, 1, 1), sum};
+    }
+}
+
+// the size of the dispatches whose work is gathered as the frame goes on
+kernel void plan_late(SHARED) {
+    const uint late[] = {atomic_load_explicit(unfinished, memory_order_relaxed),
+                         min(atomic_load_explicit(&impact[NEAR], memory_order_relaxed), near_capacity(n))};
+    for (int k = 0; k < 2; ++k) {
+        plans[KINDS + k] = Plan{packed_uint3((late[k] + GROUP - 1) / GROUP, 1, 1), late[k]};
     }
 }
 
@@ -171,7 +199,7 @@ template <class S> inline void solve_kind(int kind, SHARED) {
 }
 #define PASS                                                                                                           \
     w, f, lv, fl, mouse, islands, place, count, list, full, any_, plans, n, middle, unfinished, hold, seen, overflow,  \
-        route, views, frame, points, t
+        route, views, impact, frame, points, t
 kernel void solve_free(SHARED) {
     solve_kind<Free1>(SOLVE_FREE, PASS);
 }
@@ -226,7 +254,7 @@ kernel void position_first(SHARED) {
     }
 }
 kernel void position_rest(SHARED) {
-    if (t >= atomic_load_explicit(unfinished, memory_order_relaxed)) {
+    if (t >= plans[KINDS].count) {
         return;
     }
     const uint at = atomic_load_explicit(&unfinished[1 + t], memory_order_relaxed);
@@ -247,12 +275,17 @@ kernel void solve_rest(SHARED) {
     put(any_[t], x);
 }
 
+inline void strike(device atomic_uint *impact, uint n, uint at) {
+    if (!atomic_exchange_explicit(&impact[listed_at(n, at)], 1u, memory_order_relaxed)) {
+        const uint k = atomic_fetch_add_explicit(&impact[STRUCK], 1u, memory_order_relaxed);
+        atomic_store_explicit(&impact[struck_at(k)], at, memory_order_relaxed);
+    }
+}
 kernel void finish(SHARED) {
     if (frame >= hold[t]) {
         return;
     }
     const Islands s = islands[t];
-    const b2TimeStep step = time_step(w[t], fl.dt, 300, 30);
     FrameListener l{lv, fl, f[t]};
     for (int k = 0; k < s.n; ++k) {
         int kind;
@@ -271,7 +304,43 @@ kernel void finish(SHARED) {
         }
     }
     step_sync(lv, w[t], s.bodies);
-    step_impacts(lv, w[t], step, l);
+    atomic_store_explicit(&impact[listed_at(n, t)], 0u, memory_order_relaxed);
+    for (int k = 0; k < w[t].nc; ++k) {
+        const uint slot = w[t].order[k];
+        device WContact &c = w[t].c[slot];
+        if (!may_hit(lv, w[t], c)) {
+            continue;
+        }
+        if (stays_clear(lv, w[t], c)) {
+            c.toi = 1.0f, c.flags |= C_TOI;
+            continue;
+        }
+        const uint at = atomic_fetch_add_explicit(&impact[NEAR], 1u, memory_order_relaxed);
+        if (at < near_capacity(n)) {
+            atomic_store_explicit(&impact[near_at(n, at)], t << 8 | slot, memory_order_relaxed);
+        } else {
+            strike(impact, n, t); // solve_toi works out the times that are missing
+        }
+    }
+}
+// every body is still at the start of its step here
+kernel void impact_times(SHARED) {
+    if (t >= plans[KINDS + 1].count) {
+        return;
+    }
+    const uint from = atomic_load_explicit(&impact[near_at(n, t)], memory_order_relaxed), at = from >> 8;
+    device WContact &c = w[at].c[from & 255];
+    c.toi = impact_time(lv, w[at], c, 0.0f), c.flags |= C_TOI;
+    if (c.toi <= TOI_END) {
+        strike(impact, n, at);
+    }
+}
+kernel void tail(SHARED) {
+    if (frame >= hold[t]) {
+        return;
+    }
+    FrameListener l{lv, fl, f[t]};
+    step_tail(lv, w[t], time_step(w[t], fl.dt, 300, 30), l);
     frame_end(lv, fl, w[t], f[t], f[t].cursorBefore);
 }
 kernel void look(SHARED) {
