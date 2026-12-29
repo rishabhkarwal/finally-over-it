@@ -3,12 +3,19 @@
 #pragma once
 #include "frame_world.hpp"
 
+// two vectors at a time keep the core busy while a sum waits for the one before; g++ splits wide vectors badly
+// s of physics a round, one vector then two, clang: ARM 4.9 4.5, AVX2 1.7 1.3, SSE2 2.1 2.0, AVX-512 1.2 1.2
+#if defined(__clang__)
+constexpr int VECTORS_AT_ONCE = 2;
+#else
+constexpr int VECTORS_AT_ONCE = 1;
+#endif
 #if defined(__AVX512F__)
 constexpr int LANES = 16;
 #elif defined(__AVX__)
-constexpr int LANES = 8;
+constexpr int LANES = 8 * VECTORS_AT_ONCE;
 #else
-constexpr int LANES = 4;
+constexpr int LANES = 4 * VECTORS_AT_ONCE;
 #endif
 
 // every expression keeps the scalar solver's order, and both sides of a branch run with a mask to pick, so bits match
