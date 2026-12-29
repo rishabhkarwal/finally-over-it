@@ -3,6 +3,7 @@
 // usage: CLOCK= BREATH_AT= explore_gpu <ppo.bin> <climb.moves> <out dir> <minutes> <worlds> <frames.bin>...
 // PRACTISE="<y from> <y to>" starts only in that part of the level, or from a saving to carry it on up the climb
 // WAYS="<way.moves> ..." also fills cells from the savings of earlier runs
+// AVOID keeps the pot out of a part of the level (climb.hpp)
 #define SURE // worlds where the game would read leftover memory are dropped
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
@@ -134,6 +135,9 @@ int main(int argc, char **argv) {
                 best = s; // the file may go on after the win
                 break;
             }
+            if (ruled_out(v)) {
+                throw std::runtime_error("the known climb enters the part to AVOID");
+            }
             const uint64_t key = cell_of(v, SPEED);
             Cell *cell = claim(v, s);
             // every state of the climb is a node, so what follows can be told from it
@@ -159,7 +163,7 @@ int main(int argc, char **argv) {
                 const b2Vec2 &move = way[size_t(s) - 1];
                 std::fill_n(env.mouse(), 64, move), env.step(HOLD);
                 const View &v = env.views()[0];
-                if (v.offRoute < 0.0f || env.overflow()[0]) {
+                if (v.offRoute < 0.0f || env.overflow()[0] || ruled_out(v)) {
                     break;
                 }
                 if (node == s - 1 && s < best && move == known[size_t(s) - 1]) {
@@ -310,7 +314,7 @@ int main(int argc, char **argv) {
                 ++time[t];
                 const bool bad = env.overflow()[t] || !std::isfinite(v.progress);
                 broken += bad;
-                if (bad || time[t] >= best) {
+                if (bad || ruled_out(v) || time[t] >= best) {
                     dead[t] = 1;
                     continue;
                 }

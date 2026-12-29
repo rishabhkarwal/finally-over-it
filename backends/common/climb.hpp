@@ -10,6 +10,19 @@ inline uint64_t cell_of(const View &view, float speed) {
            part(v[2 + 7 + 5], speed) << 30 | part(std::atan2(v[2 + 7 * 6 + 1], v[2 + 7 * 6]), 0.8f) << 40;
 }
 
+// AVOID="<x from> <y from> <x to> <y to>": a part of the level the pot may not enter, for moves ruled out by hand
+[[nodiscard]] inline bool ruled_out(const View &v) {
+    static const std::array<float, 4> box = [] {
+        std::array<float, 4> b{1.0f, 1.0f, 0.0f, 0.0f}; // empty
+        if (const char *part = std::getenv("AVOID");
+            part && (std::sscanf(part, "%f %f %f %f", &b[0], &b[1], &b[2], &b[3]) != 4 || b[0] > b[2] || b[1] > b[3])) {
+            throw std::runtime_error("AVOID needs x from, y from, x to, y to");
+        }
+        return b;
+    }();
+    return v.v[0] >= box[0] && v.v[1] >= box[1] && v.v[0] <= box[2] && v.v[1] <= box[3];
+}
+
 // play the moves again from the start in a small batch, with nothing copied, and write them with the pot's path
 // returns the actions until the pot passed y 467, 0 if it did not; throws if the climb does not end in `want`
 inline int write_climb(const Captures &c, const std::vector<b2Vec2> &moves, const View &want, const char *moves_file,

@@ -178,8 +178,8 @@ int main(int argc, char **argv) {
         now.assign(env.views(), env.views() + n);
         for (int t = 0; t < n; ++t) {
             const View &v = now[size_t(t)];
-            out[size_t(t)] |=
-                env.overflow()[t] || !std::isfinite(v.progress) || (v.offRoute > 40.0f && v.v[1] < ZONE_Y);
+            out[size_t(t)] |= env.overflow()[t] || !std::isfinite(v.progress) || ruled_out(v) ||
+                              (v.offRoute > 40.0f && v.v[1] < ZONE_Y);
             if (winner < 0 && !out[size_t(t)] && v.offRoute < 0) {
                 winner = t;
             }
