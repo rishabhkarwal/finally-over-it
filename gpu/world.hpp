@@ -772,6 +772,15 @@ inline bool stays_clear(const Level &lv, const World &w, const WContact &c) {
     return false;
 }
 
+// the time of impact of a contact whose bodies both start at alpha0
+inline float32 impact_time(const Level &lv, const World &w, const WContact &c, float32 alpha0) {
+    b2TOIInput in;
+    in.proxyA.Set(shape_of(lv, c.a), 0), in.proxyB.Set(shape_of(lv, c.b), 0);
+    in.sweepA = sweep_of(lv, w, c.bodyA), in.sweepB = sweep_of(lv, w, c.bodyB), in.tMax = 1.0f;
+    b2TOIOutput out;
+    b2TimeOfImpact(&out, &in);
+    return out.state == b2TOIOutput::e_touching ? b2Min(alpha0 + (1.0f - alpha0) * out.t, 1.0f) : 1.0f;
+}
 inline float32 contact_toi(const Level &lv, World &w, const WContact &c) {
     int bA = c.bodyA, bB = c.bodyB;
     float32 alpha0 = w.b[bA].alpha0;
@@ -780,15 +789,7 @@ inline float32 contact_toi(const Level &lv, World &w, const WContact &c) {
     } else if (w.b[bB].alpha0 < w.b[bA].alpha0) {
         advance_sweep(lv, w, bB, alpha0);
     }
-    if (stays_clear(lv, w, c)) {
-        return 1.0f;
-    }
-    b2TOIInput in;
-    in.proxyA.Set(shape_of(lv, c.a), 0), in.proxyB.Set(shape_of(lv, c.b), 0);
-    in.sweepA = sweep_of(lv, w, bA), in.sweepB = sweep_of(lv, w, bB), in.tMax = 1.0f;
-    b2TOIOutput out;
-    b2TimeOfImpact(&out, &in);
-    return out.state == b2TOIOutput::e_touching ? b2Min(alpha0 + (1.0f - alpha0) * out.t, 1.0f) : 1.0f;
+    return stays_clear(lv, w, c) ? 1.0f : impact_time(lv, w, c, alpha0);
 }
 
 // one event: moves both bodies to alpha, solves what touches there, then finds new contacts
