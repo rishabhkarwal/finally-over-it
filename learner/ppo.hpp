@@ -230,15 +230,24 @@ class Ppo {
     // running mean and spread of the raw inputs, kept with the network since it only makes sense with them
     void observe(const float *raw, int n) {
         const auto inputs = static_cast<std::size_t>(config.inputs);
-        std::vector<double> sum(inputs), squares(inputs);
-        for (std::size_t i = 0; i < static_cast<std::size_t>(n); i++) {
-            for (std::size_t k = 0; k < inputs; k++) {
-                const double q = raw[i * inputs + k];
-                sum[k] += q;
-                squares[k] += q * q;
+        // each block's sum, then sum of squares, added up in order so the core count does not change the bits
+        std::vector<double> part(static_cast<std::size_t>((n + BLOCK - 1) / BLOCK) * 2 * inputs);
+        in_blocks(n, [&](int from, int to, int) {
+            double *sum = &part[static_cast<std::size_t>(from / BLOCK) * 2 * inputs];
+            double *squares = sum + inputs;
+            for (std::size_t i = from; i < static_cast<std::size_t>(to); i++) {
+                for (std::size_t k = 0; k < inputs; k++) {
+                    const double q = raw[i * inputs + k];
+                    sum[k] += q;
+                    squares[k] += q * q;
+                }
             }
+        });
+        for (std::size_t k = 2 * inputs; k < part.size(); k++) {
+            part[k % (2 * inputs)] += part[k];
         }
-        absorb(sum, squares, n);
+        const std::span<const double> all(part);
+        absorb(all.first(inputs), all.subspan(inputs, inputs), n);
     }
 
     // takes in n samples from each input's sum and sum of squares
