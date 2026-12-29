@@ -3,7 +3,7 @@
 // usage: CLOCK= BREATH_AT= explore_gpu <ppo.bin> <climb.moves> <out dir> <minutes> <worlds> <frames.bin>...
 // PRACTISE="<y from> <y to>" starts only in that part of the level, or from a saving to carry it on up the climb
 // WAYS="<way.moves> ..." also fills cells from the savings of earlier runs
-// AVOID keeps the pot out of a part of the level (climb.hpp)
+// LEG=<actions> changes how long each try is, AVOID keeps the pot out of a part of the level (climb.hpp)
 #define SURE // worlds where the game would read leftover memory are dropped
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
@@ -14,7 +14,7 @@
 #include <sstream>
 #include <unordered_map>
 
-constexpr int LEG = 12;            // actions tried from a cell before going back to another
+const int LEG = std::getenv("LEG") ? std::atoi(std::getenv("LEG")) : 12; // actions tried from a cell before another
 constexpr float SPEED = 8.0f;      // the search's 4 m/s would need more cells than fit in memory
 constexpr size_t PER_SQUARE = 256; // cells of 27 kB; a full square gives up its latest arrival for an earlier one
 constexpr int WORTH = 8;           // actions a saving must be to be written; less can be two states sharing a cell
