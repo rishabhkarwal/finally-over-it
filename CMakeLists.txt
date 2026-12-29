@@ -132,6 +132,16 @@ foreach(pattern RANGE 13)
     set_tests_properties(frame_world_gate_${pattern} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 endforeach()
 
+# vector lanes as wide as the machine that builds; -ffp-contract=off keeps FMA out of the wider instruction sets too
+add_library(goi_lanes INTERFACE)
+target_include_directories(goi_lanes INTERFACE learner)
+target_compile_options(goi_lanes INTERFACE -march=native)
+target_link_libraries(goi_lanes INTERFACE goi_compact)
+add_executable(lanes_gate tests/lanes_gate.cpp)
+target_link_libraries(lanes_gate PRIVATE goi_lanes)
+add_test(NAME lanes_gate COMMAND lanes_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
+set_tests_properties(lanes_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(clip_check tools/clip_check.cpp)
 target_link_libraries(clip_check PRIVATE goi_compact)
 
@@ -143,4 +153,4 @@ add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
 
 add_executable(train_cpu learner/train.cpp)
-target_link_libraries(train_cpu PRIVATE goi_compact goi_learner Threads::Threads)
+target_link_libraries(train_cpu PRIVATE goi_lanes goi_learner Threads::Threads)

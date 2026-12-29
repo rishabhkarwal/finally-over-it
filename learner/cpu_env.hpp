@@ -2,10 +2,12 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <thread>
 #include <utility>
 #include <vector>
 #include "captures.hpp"
+#include "lanes.hpp"
 
 struct Env {
     int n, each; // worlds in all and in each part
@@ -31,8 +33,9 @@ struct Env {
     void step(int frames) {
         std::atomic<int> next = 0;
         const auto work = [&] {
-            for (int t = next++; t < n; t = next++) {
-                step_one(size_t(t), frames);
+            const auto group = std::make_unique<FrameGroup>();
+            for (int t = next.fetch_add(GROUP); t < n; t = next.fetch_add(GROUP)) {
+                step_group(*group, size_t(t), std::min(GROUP, n - t), frames);
             }
         };
         std::vector<std::jthread> crew;
@@ -56,15 +59,15 @@ struct Env {
     }
 
   private:
-    void step_one(size_t i, int frames) {
-        World &w = world_[i];
-        Frame &f = frame_[i];
+    void step_group(FrameGroup &group, size_t first, int count, int frames) {
         for (int k = 0; k < frames; ++k) {
-            step_frame<true>(level_, frame_level_, w, f, mouse_[i].x, mouse_[i].y);
+            group.step(level_, frame_level_, &world_[first], &frame_[first], &mouse_[first], count);
         }
-        view(level_, frame_level_, route_.data(), int(route_.size()), w, f, view_[i]);
-        std::copy_n(&hand_[i * HAND], HAND, &view_[i].v[FIRST_HAND]);
-        overflow_[i] = w.overflow | f.overflow << 16 | view_flags(view_[i]);
+        for (size_t i = first; i < first + size_t(count); ++i) {
+            view(level_, frame_level_, route_.data(), int(route_.size()), world_[i], frame_[i], view_[i]);
+            std::copy_n(&hand_[i * HAND], HAND, &view_[i].v[FIRST_HAND]);
+            overflow_[i] = world_[i].overflow | frame_[i].overflow << 16 | view_flags(view_[i]);
+        }
     }
 
     Level level_;

@@ -895,6 +895,12 @@ __attribute__((flatten, always_inline)) inline bool phase_position(const A &g, c
     return true;
 }
 
+// everything after the velocity phase
+template <class S> inline void finish_velocity(const HostWorld &g, const HostWorld &t) {
+    if (!phase_position<S, false>(g, t, POSITION_CUT)) {
+        phase_position<S, true>(g, t, 1 << 30);
+    }
+}
 template <class S> inline void solve_full_host(FullWorld &w) {
     Middle m;
     HostWorld g{reinterpret_cast<uint32 *>(&w)}, t{reinterpret_cast<uint32 *>(&m)};
@@ -902,9 +908,7 @@ template <class S> inline void solve_full_host(FullWorld &w) {
     if constexpr (S::J > 0 || S::CONTACTS) {
         phase_velocity<S>(g, t, LocalContacts{m.c});
     }
-    if (!phase_position<S, false>(g, t, POSITION_CUT)) {
-        phase_position<S, true>(g, t, 1 << 30);
-    }
+    finish_velocity<S>(g, t);
 }
 
 struct AnyContacts {
