@@ -104,6 +104,13 @@ target_link_libraries(env_gate PRIVATE goi_env goi_sim box2d)
 add_test(NAME env_gate COMMAND env_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin ${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 set_tests_properties(env_gate PROPERTIES SKIP_RETURN_CODE 77)
 
+# on arm, clang turns half-precision arithmetic on for -mcpu=native only
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    set(NATIVE -mcpu=native)
+else()
+    set(NATIVE -march=native)
+endif()
+
 find_package(BLAS REQUIRED)
 add_library(goi_learner INTERFACE)
 target_include_directories(goi_learner INTERFACE learner)
@@ -111,7 +118,7 @@ target_compile_definitions(goi_learner INTERFACE ACCELERATE_NEW_LAPACK)
 target_link_libraries(goi_learner INTERFACE BLAS::BLAS)
 add_executable(ppo_gate tests/ppo_gate.cpp)
 target_link_libraries(ppo_gate PRIVATE goi_learner)
-target_compile_options(ppo_gate PRIVATE -march=native) # the zero-skipping product has a version for each width
+target_compile_options(ppo_gate PRIVATE ${NATIVE}) # the zero-skipping product has a version for each width
 add_test(NAME ppo_gate COMMAND ppo_gate)
 # the learner splits the work itself, so BLAS threads on top would fight over the cores
 set_tests_properties(ppo_gate PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
@@ -136,7 +143,7 @@ endforeach()
 # vector lanes as wide as the machine that builds; -ffp-contract=off keeps FMA out of the wider instruction sets too
 add_library(goi_lanes INTERFACE)
 target_include_directories(goi_lanes INTERFACE learner)
-target_compile_options(goi_lanes INTERFACE -march=native)
+target_compile_options(goi_lanes INTERFACE ${NATIVE})
 target_link_libraries(goi_lanes INTERFACE goi_compact)
 add_executable(lanes_gate tests/lanes_gate.cpp)
 target_link_libraries(lanes_gate PRIVATE goi_lanes)

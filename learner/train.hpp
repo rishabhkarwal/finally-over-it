@@ -216,6 +216,7 @@ template <class Learner> int train(int argc, char **argv) {
          .gamma = std::pow(std::getenv("GAMMA") ? float(std::atof(std::getenv("GAMMA"))) : 0.995f, float(HOLD) / 4),
          .lambda = std::getenv("LAMBDA") ? float(std::atof(std::getenv("LAMBDA"))) : goi::PpoConfig{}.lambda,
          .entropy = std::getenv("ENTROPY") ? float(std::atof(std::getenv("ENTROPY"))) : 3e-3f,
+         .halves = std::getenv("HALVES") ? std::atoi(std::getenv("HALVES")) != 0 : goi::PpoConfig{}.halves,
          .bound = std::getenv("BOUND") ? float(std::atof(std::getenv("BOUND"))) : 0.0f},
         std::random_device{}());
     if (resumed) {

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include "blocks.hpp"
+#include "half.hpp"
 #include "sparse.hpp"
 
 #ifdef __APPLE__
@@ -44,6 +45,12 @@ struct PpoConfig {
     float max_grad_norm = 0.5F;
     float target_kl = 0.03F;
     float limit = 4.0F; // the env clamps actions here, so a mean far past it leaves noise nothing to try
+#if defined(__aarch64__) && !defined(__APPLE__)
+    bool halves = true; // multiply in half precision; weights and updates stay in 32 bits
+#else
+    // Accelerate's matrix unit is faster: 43,300 actions/s against 34,000 on an M1 Max
+    bool halves = false; // x86 rounds to fewer digits than arm, and no paired training has checked that yet
+#endif
     float bound = 0.0F; // weight of the pull that brings such a mean back
 };
 
@@ -62,10 +69,12 @@ struct Mlp {
     //   NEON         1.59  4.08  5.58  7.13  6.84
     float skip_below = 0.5F;
 #endif
+    bool halves = false;
 
     struct Work {
         std::vector<float> h1, h2, y, d1, d2;
         sparse::Scratch scratch;
+        half::Scratch halves;
     };
 
     [[nodiscard]] std::size_t size() const {
@@ -86,22 +95,22 @@ struct Mlp {
 
     void forward(const float *p, const float *x, int n, Work &w) const {
         const float *second = p + area(in + 1, hidden);
-        affine(p, x, n, in, hidden, w.h1, w.scratch);
+        affine(p, x, n, in, hidden, w.h1, w);
         relu(w.h1);
-        affine(second, w.h1.data(), n, hidden, hidden, w.h2, w.scratch);
+        affine(second, w.h1.data(), n, hidden, hidden, w.h2, w);
         relu(w.h2);
-        affine(second + area(hidden + 1, hidden), w.h2.data(), n, hidden, out, w.y, w.scratch);
+        affine(second + area(hidden + 1, hidden), w.h2.data(), n, hidden, out, w.y, w);
     }
 
     // adds the gradient of a loss whose derivative by the outputs is dy
     void backward(const float *p, const float *x, const float *dy, int n, Work &w, float *grad) const {
         const std::size_t second = area(in + 1, hidden);
         const std::size_t head = second + area(hidden + 1, hidden);
-        add_layer_grad(w.h2.data(), dy, n, hidden, out, grad + head, w.scratch);
-        pull_back(p + head, dy, n, hidden, out, w.h2, w.d2, w.scratch);
-        add_layer_grad(w.h1.data(), w.d2.data(), n, hidden, hidden, grad + second, w.scratch);
-        pull_back(p + second, w.d2.data(), n, hidden, hidden, w.h1, w.d1, w.scratch);
-        add_layer_grad(x, w.d1.data(), n, in, hidden, grad, w.scratch);
+        add_layer_grad(w.h2.data(), dy, n, hidden, out, grad + head, w);
+        pull_back(p + head, dy, n, hidden, out, w.h2, w.d2, w);
+        add_layer_grad(w.h1.data(), w.d2.data(), n, hidden, hidden, grad + second, w);
+        pull_back(p + second, w.d2.data(), n, hidden, hidden, w.h1, w.d1, w);
+        add_layer_grad(x, w.d1.data(), n, in, hidden, grad, w);
     }
 
     // writes a smaller net's numbers into this one's; the weights from added inputs and nodes to its nodes become 0
@@ -133,29 +142,33 @@ struct Mlp {
             v = std::max(v, 0.0F);
         }
     }
-    // whether to skip the zeros of n × width values before a product with `other` columns; the head is too narrow
+    void add_product(const float *x, const float *w, int n, int from, int to, float *y, Work &work) const {
+        halves ? half::add_product(x, w, n, from, to, y, work.halves)
+               : sparse::add_product(x, w, n, from, to, y, work.scratch);
+    }
+    // whether our own product beats BLAS for n × width values and `other` columns; the head is too narrow
     [[nodiscard]] bool skips(const float *x, int n, int width, int other) const {
         const auto all = static_cast<std::ptrdiff_t>(area(n, width));
         return std::min(width, other) >= sparse::COLUMNS / 2 &&
-               static_cast<float>(all - std::count(x, x + all, 0.0F)) < skip_below * static_cast<float>(all);
+               (halves ||
+                static_cast<float>(all - std::count(x, x + all, 0.0F)) < skip_below * static_cast<float>(all));
     }
-    void affine(const float *p, const float *x, int n, int from, int to, std::vector<float> &y,
-                sparse::Scratch &scratch) const {
+    void affine(const float *p, const float *x, int n, int from, int to, std::vector<float> &y, Work &work) const {
         y.resize(area(n, to));
         for (int i = 0; i < n; i++) {
             std::copy_n(p + area(from, to), to, y.data() + area(i, to));
         }
         if (skips(x, n, from, to)) {
-            sparse::add_product(x, p, n, from, to, y.data(), scratch);
+            add_product(x, p, n, from, to, y.data(), work);
             return;
         }
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, to, from, 1.0F, x, from, p, to, 1.0F, y.data(), to);
     }
-    void add_layer_grad(const float *x, const float *dy, int n, int from, int to, float *grad,
-                        sparse::Scratch &scratch) const {
+    void add_layer_grad(const float *x, const float *dy, int n, int from, int to, float *grad, Work &work) const {
         if (skips(dy, n, to, from)) {
+            sparse::Scratch &scratch = work.scratch;
             scratch.sum.assign(area(to, from), 0.0F);
-            sparse::add_product(sparse::flip(dy, n, to, scratch.left), x, to, n, from, scratch.sum.data(), scratch);
+            add_product(sparse::flip(dy, n, to, scratch.left), x, to, n, from, scratch.sum.data(), work);
             const float *sum = sparse::flip(scratch.sum.data(), to, from, scratch.right);
             cblas_saxpy(static_cast<int>(area(from, to)), 1.0F, sum, 1, grad, 1);
         } else {
@@ -167,10 +180,10 @@ struct Mlp {
         }
     }
     void pull_back(const float *p, const float *dy, int n, int from, int to, const std::vector<float> &h,
-                   std::vector<float> &dx, sparse::Scratch &scratch) const {
+                   std::vector<float> &dx, Work &work) const {
         if (skips(dy, n, to, from)) {
             dx.assign(area(n, from), 0.0F);
-            sparse::add_product(dy, sparse::flip(p, from, to, scratch.right), n, to, from, dx.data(), scratch);
+            add_product(dy, sparse::flip(p, from, to, work.scratch.right), n, to, from, dx.data(), work);
         } else {
             dx.resize(area(n, from));
             cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, from, to, 1.0F, dy, to, p, to, 0.0F, dx.data(),
@@ -220,6 +233,7 @@ class Ppo {
     Ppo(const PpoConfig &c, std::uint64_t seed)
         : config(c), policy{c.inputs, c.hidden, 2 * c.actions}, critic{c.inputs, c.hidden, 1}, rng(seed),
           seen_(c.inputs, 0.0), mean_(c.inputs, 0.0), square_(c.inputs, 1.0) {
+        policy.halves = critic.halves = c.halves && half::READY;
         params.resize(policy.size() + critic.size());
         policy.init(params.data(), rng, 0.01F);
         critic.init(params.data() + policy.size(), rng, 1.0F);

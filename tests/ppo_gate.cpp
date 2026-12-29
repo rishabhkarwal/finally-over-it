@@ -71,14 +71,19 @@ void skips_zeros() {
     for (std::vector<float> *v : {&p, &x, &dy}) {
         std::generate(v->begin(), v->end(), [&] { return normal(rng); });
     }
-    std::vector<float> out[2], grad[2];
-    for (const int skip : {0, 1}) {
+    std::vector<float> out[3], grad[3];
+    for (const int skip : {0, 1, 2}) {
         net.skip_below = skip == 1 ? 2.0F : 0.0F;
+        net.halves = skip == 2 && goi::half::READY;
         goi::Mlp::Work w;
         net.forward(p.data(), x.data(), N, w);
+        out[skip] = w.y;
+        if (net.halves) {
+            // rounding turns a few nodes near 0 on or off, which would hide the error of the way back
+            goi::Mlp{.in = net.in, .hidden = net.hidden, .out = net.out}.forward(p.data(), x.data(), N, w);
+        }
         grad[skip].resize(net.size());
         net.backward(p.data(), x.data(), dy.data(), N, w, grad[skip].data());
-        out[skip] = w.y;
     }
     const auto apart = [](const std::vector<float> &a, const std::vector<float> &b) {
         double error = 0;
@@ -91,6 +96,8 @@ void skips_zeros() {
     };
     expect(apart(out[0], out[1]) < 1e-5, "answers with the zeros skipped, relative error", apart(out[0], out[1]));
     expect(apart(grad[0], grad[1]) < 1e-5, "gradient with the zeros skipped", apart(grad[0], grad[1]));
+    expect(apart(out[0], out[2]) < 5e-3, "answers in half precision, 0 where there is none", apart(out[0], out[2]));
+    expect(apart(grad[0], grad[2]) < 5e-3, "gradient in half precision", apart(grad[0], grad[2]));
 }
 
 // a batch shared between cores must give the mean gradient of its parts, each small enough for one core
