@@ -16,11 +16,14 @@
 #ifndef HOLD_FRAMES
 #define HOLD_FRAMES 4
 #endif
+#ifndef MOUSE_SCALE
+#define MOUSE_SCALE 12.0f
+#endif
 constexpr int HOLD = HOLD_FRAMES, STEPS = 32; // frames an action, actions a rollout
 constexpr int EPISODE = 12000 / HOLD,
               PRACTICE = 800 / HOLD; // actions before a cut-off from the level start and from the archive
 constexpr float
-    MOUSE = 12.0f,
+    MOUSE = MOUSE_SCALE, // mouse units an action of 1 moves a frame; actions are cut at 4
     ZONE_Y = 358.0f,
     BIN = 4.0f; // ZONE_Y: zero gravity starts here, where the wells may pull the player off the route and back
 constexpr float LOST =
