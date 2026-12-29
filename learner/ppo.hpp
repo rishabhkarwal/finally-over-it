@@ -227,6 +227,8 @@ class Ppo {
         variance_.resize(params.size());
     }
 
+    virtual ~Ppo() = default;
+
     // running mean and spread of the raw inputs, kept with the network since it only makes sense with them
     void observe(const float *raw, int n) {
         const auto inputs = static_cast<std::size_t>(config.inputs);
@@ -459,86 +461,8 @@ class Ppo {
     }
 
     // the mean loss over a batch, and its gradient if `grad` is given
-    double loss(const Batch &b, PpoStats *stats, float *grad) {
-        const int actions = config.actions;
-        const int rows = b.n + b.demos;
-        hire(crew_for(rows));
-        // a fixed split, summed in order: the same batch gives the same bits whichever core takes which part
-        const int size = BLOCK * ((rows + BLOCK * PARTS - 1) / (BLOCK * PARTS));
-        parts_.resize((rows + size - 1) / size);
-        const auto learn = [&](int from, int to, Worker &w, Part &part) {
-            const float *x = &b.x[static_cast<std::size_t>(from) * config.inputs];
-            const int samples = std::clamp(b.n - from, 0, to - from); // the demonstration has no value to learn
-            policy.forward(params.data(), x, to - from, w.policy);
-            if (samples > 0) {
-                critic.forward(params.data() + policy.size(), x, samples, w.critic);
-            }
-            w.dpolicy.assign(static_cast<std::size_t>(to - from) * policy.out, 0.0F);
-            w.dvalue.assign(samples, 0.0F);
-            for (int k = 0; k < to - from; k++) {
-                const auto at = static_cast<std::size_t>(from) + k;
-                const float *y = &w.policy.y[static_cast<std::size_t>(k) * policy.out];
-                float *dy = &w.dpolicy[static_cast<std::size_t>(k) * policy.out];
-                if (k >= samples) {
-                    part.sum.copied +=
-                        demo_loss(config, demo_weight_ / static_cast<float>(b.demos), y, &b.action[at * actions], dy);
-                    continue;
-                }
-                const Loss s = b.taught.empty()
-                                   ? sample_loss(config, b.n, y, w.critic.y[k], &b.action[at * actions], b.logp[at],
-                                                 b.advantage[at], b.target[at], dy, w.dvalue[k])
-                                   : taught_loss(config, b.n, y, w.critic.y[k], &b.taught[at * policy.out],
-                                                 b.target[at], dy, w.dvalue[k]);
-                part.sum.policy += s.policy;
-                part.sum.value += s.value;
-                part.sum.kl += s.kl;
-                part.sum.clipped += s.clipped;
-                part.sum.entropy += s.entropy;
-            }
-            if (grad != nullptr) {
-                policy.backward(params.data(), x, w.dpolicy.data(), to - from, w.policy, part.grad.data());
-                if (samples > 0) {
-                    critic.backward(params.data() + policy.size(), x, w.dvalue.data(), samples, w.critic,
-                                    part.grad.data() + policy.size());
-                }
-            }
-        };
-        const auto learn_part = [&](int first, int last, int worker) {
-            Part &part = parts_[static_cast<std::size_t>(first / size)];
-            part.sum = {};
-            part.grad.assign(grad != nullptr ? params.size() : 0, 0.0F);
-            for (int from = first; from < last; from += BLOCK) {
-                learn(from, std::min(last, from + BLOCK), crew_[static_cast<std::size_t>(worker)], part);
-            }
-        };
-        in_blocks(rows, learn_part, size);
-        double policy_loss = 0;
-        double value_loss = 0;
-        double kl = 0;
-        double clipped = 0;
-        double entropy = 0;
-        double copied = 0;
-        for (const Part &part : parts_) {
-            policy_loss += part.sum.policy;
-            value_loss += part.sum.value;
-            kl += part.sum.kl;
-            clipped += part.sum.clipped;
-            entropy += part.sum.entropy;
-            copied += part.sum.copied;
-            if (grad != nullptr) {
-                cblas_saxpy(static_cast<int>(params.size()), 1.0F, part.grad.data(), 1, grad, 1);
-            }
-        }
-        if (stats != nullptr) {
-            *stats = {static_cast<float>(policy_loss / b.n),
-                      static_cast<float>(value_loss / b.n),
-                      static_cast<float>(kl / b.n),
-                      static_cast<float>(clipped / b.n),
-                      static_cast<float>(entropy / b.n / actions),
-                      1};
-        }
-        const double spread = b.taught.empty() ? config.entropy * entropy : 0.0;
-        return (policy_loss + config.value_weight * value_loss - spread) / b.n + copied;
+    virtual double loss(const Batch &b, PpoStats *stats, float *grad) {
+        return mean_loss(b, learn(b, 0, b.n + b.demos, grad), stats);
     }
 
     // written beside the target and renamed, so a crash never leaves half a checkpoint
@@ -613,11 +537,19 @@ class Ppo {
         Mlp::Work policy, critic;
         std::vector<float> dpolicy, dvalue;
     };
+    struct Sum {
+        double policy = 0, value = 0, kl = 0, clipped = 0, entropy = 0, copied = 0;
+        void add(const Sum &s) {
+            policy += s.policy;
+            value += s.value;
+            kl += s.kl;
+            clipped += s.clipped;
+            entropy += s.entropy;
+            copied += s.copied;
+        }
+    };
     // the losses and gradient of one part of a batch
     struct Part {
-        struct Sum {
-            double policy = 0, value = 0, kl = 0, clipped = 0, entropy = 0, copied = 0;
-        };
         Sum sum;
         std::vector<float> grad;
     };
@@ -630,13 +562,91 @@ class Ppo {
     float demo_weight_ = 0;
     const Ppo *teacher_ = nullptr;
 
+    // losses of rows from..to and their derivatives by the outputs; every pointer but the batch's is at row `from`
+    void score(const Batch &b, int from, int to, const float *y, const float *value, float *dy, float *dvalue,
+               Sum &sum) const {
+        for (int i = from; i < to; i++, y += policy.out, dy += policy.out, value++, dvalue++) {
+            const auto at = static_cast<std::size_t>(i);
+            const float *action = &b.action[at * config.actions];
+            if (i >= b.n) {
+                sum.copied += demo_loss(config, demo_weight_ / static_cast<float>(b.demos), y, action, dy);
+                *dvalue = 0.0F;
+                continue;
+            }
+            const Loss s = b.taught.empty() ? sample_loss(config, b.n, y, *value, action, b.logp[at], b.advantage[at],
+                                                          b.target[at], dy, *dvalue)
+                                            : taught_loss(config, b.n, y, *value, &b.taught[at * policy.out],
+                                                          b.target[at], dy, *dvalue);
+            sum.add({s.policy, s.value, s.kl, s.clipped, s.entropy});
+        }
+    }
+    double mean_loss(const Batch &b, const Sum &sum, PpoStats *stats) const {
+        if (stats != nullptr) {
+            *stats = {static_cast<float>(sum.policy / b.n),
+                      static_cast<float>(sum.value / b.n),
+                      static_cast<float>(sum.kl / b.n),
+                      static_cast<float>(sum.clipped / b.n),
+                      static_cast<float>(sum.entropy / b.n / config.actions),
+                      1};
+        }
+        const double spread = b.taught.empty() ? config.entropy * sum.entropy : 0.0;
+        return (sum.policy + config.value_weight * sum.value - spread) / b.n + sum.copied;
+    }
+
+    // the summed losses of rows start..end on the processor; adds their gradient if `grad` is given
+    Sum learn(const Batch &b, int start, int end, float *grad) {
+        const int rows = end - start;
+        if (rows == 0) {
+            return {};
+        }
+        hire(crew_for(rows));
+        // a fixed split, summed in order: the same batch gives the same bits whichever core takes which part
+        const int size = BLOCK * ((rows + BLOCK * PARTS - 1) / (BLOCK * PARTS));
+        parts_.resize((rows + size - 1) / size);
+        const auto learn_block = [&](int from, int to, Worker &w, Part &part) {
+            const float *x = &b.x[static_cast<std::size_t>(from) * config.inputs];
+            const int samples = std::clamp(b.n - from, 0, to - from); // the demonstration has no value to learn
+            policy.forward(params.data(), x, to - from, w.policy);
+            if (samples > 0) {
+                critic.forward(params.data() + policy.size(), x, samples, w.critic);
+            }
+            w.dpolicy.resize(static_cast<std::size_t>(to - from) * policy.out);
+            w.dvalue.resize(to - from);
+            score(b, from, to, w.policy.y.data(), w.critic.y.data(), w.dpolicy.data(), w.dvalue.data(), part.sum);
+            if (grad != nullptr) {
+                policy.backward(params.data(), x, w.dpolicy.data(), to - from, w.policy, part.grad.data());
+                if (samples > 0) {
+                    critic.backward(params.data() + policy.size(), x, w.dvalue.data(), samples, w.critic,
+                                    part.grad.data() + policy.size());
+                }
+            }
+        };
+        const auto learn_part = [&](int first, int last, int worker) {
+            Part &part = parts_[static_cast<std::size_t>(first / size)];
+            part.sum = {};
+            part.grad.assign(grad != nullptr ? params.size() : 0, 0.0F);
+            for (int from = first; from < last; from += BLOCK) {
+                learn_block(start + from, start + std::min(last, from + BLOCK), crew_[static_cast<std::size_t>(worker)],
+                            part);
+            }
+        };
+        in_blocks(rows, learn_part, size);
+        Sum sum;
+        for (const Part &part : parts_) {
+            sum.add(part.sum);
+            if (grad != nullptr) {
+                cblas_saxpy(static_cast<int>(params.size()), 1.0F, part.grad.data(), 1, grad, 1);
+            }
+        }
+        return sum;
+    }
     void hire(int count) {
         if (crew_.size() < static_cast<std::size_t>(count)) {
             crew_.resize(count);
         }
     }
     // a net's outputs for n rows
-    void answer(const Mlp &net, const float *p, const float *x, int n, float *y) {
+    virtual void answer(const Mlp &net, const float *p, const float *x, int n, float *y) {
         hire(crew_for(n));
         in_blocks(n, [&](int from, int to, int worker) {
             Mlp::Work &w = crew_[static_cast<std::size_t>(worker)].policy;

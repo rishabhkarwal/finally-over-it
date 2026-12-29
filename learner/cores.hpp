@@ -36,7 +36,7 @@ class Cores {
             last - first,
             [&](int from, int to, int worker) {
                 [[maybe_unused]] const Guard guard{};
-                step_group(*crew_[size_t(worker)], w, size_t(first + from), to - from, frames);
+                step_group(*crew_[size_t(worker)], w, size_t(first) + size_t(from), to - from, frames);
             },
             GROUP);
     }
