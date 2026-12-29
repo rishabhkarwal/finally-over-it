@@ -1,5 +1,5 @@
 // runs the compact frame freely beside goi::step on the stock Box2D and compares everything after every frame
-// usage: frame_world_gate <seg> <curves> <pattern> [frames.bin]; the file gets every SPAN frames' start and end
+// usage: frame_world_gate <seg or scene.bin> <curves> <pattern> [frames.bin]; the file gets every SPAN frames' start and end
 // patterns 0..2 play, 3..7 also throw the player, 8 and up start round the zero-gravity zone; only those re-import
 #include <filesystem>
 #include <string>
@@ -77,10 +77,10 @@ static void flush_subnormals(bool on) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: frame_world_gate <seg> <curves> <pattern>\n");
+        std::fprintf(stderr, "usage: frame_world_gate <seg or scene.bin> <curves> <pattern> [frames.bin]\n");
         return 2;
     }
-    if (!std::filesystem::exists(std::string(argv[1]) + "/f0.bin")) {
+    if (!std::filesystem::is_regular_file(argv[1]) && !std::filesystem::exists(std::string(argv[1]) + "/f0.bin")) {
         std::puts("no recording: skipped");
         return 77;
     }

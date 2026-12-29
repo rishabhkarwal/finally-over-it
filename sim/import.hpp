@@ -253,6 +253,39 @@ struct GoiImport {
         Maps maps;
     };
 
+    // the game's b2Body::ResetMassData: the shapes give the centre and the inertia's shape, the Rigidbody2D its mass
+    static void set_mass(b2Body *b, float mass) {
+        b->m_mass = b->m_invMass = b->m_I = b->m_invI = 0.0F;
+        b->m_sweep.localCenter.SetZero();
+        if (b->m_type == b2_dynamicBody) {
+            float shapes = 0.0F;
+            b2Vec2 centre = b2Vec2_zero;
+            for (const b2Fixture *f = b->m_fixtureList; f != nullptr; f = f->m_next) {
+                if (f->m_density == 0.0F || f->m_isSensor) {
+                    continue;
+                }
+                b2MassData d;
+                f->GetMassData(&d);
+                shapes += d.mass;
+                centre += d.mass * d.center;
+                b->m_I += d.I;
+            }
+            shapes = shapes > 0.0F ? shapes : 1.0F;
+            centre *= 1.0F / shapes;
+            b->m_mass = b2Clamp(mass, 1e-4F, 1e6F);
+            b->m_invMass = 1.0F / b->m_mass;
+            if (b->IsFixedRotation()) {
+                b->m_I = 0.0F;
+            } else {
+                b->m_I = b->m_I > 0.0F ? (b->m_mass / shapes) * (b->m_I - shapes * b2Dot(centre, centre)) : 1.0F;
+                b->m_invI = 1.0F / b->m_I;
+            }
+            b->m_sweep.localCenter = centre;
+        }
+        b->m_sweep.c0 = b->m_sweep.c = b2Mul(b->m_xf, b->m_sweep.localCenter);
+        b->m_linearVelocity.SetZero();
+    }
+
     // Unity's contact filter: a U record per fixture, the L layer matrix, the I pairs of colliders that ignore each other
     static std::unique_ptr<GameFilter> make_filter(const Snapshot &s, const Maps &m) {
         if (!s.recs.contains('U') || !s.recs.contains('L') || !s.recs.contains('I')) {
@@ -364,6 +397,27 @@ struct GoiImport {
         // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): bit identity is the test; these types have no padding
         if (std::memcmp(&ours, &game, sizeof(T)) != 0) {
             out.push_back(what + ":" + floats(&ours, sizeof(T)) + " vs game" + floats(&game, sizeof(T)));
+        }
+    }
+
+    // a world we built ourselves knows no game addresses: its bodies and fixtures take them by place in the lists
+    static void name_by_place(World &w, const Snapshot &s) {
+        b2Body *b = w.world->m_bodyList;
+        for (const std::uint64_t body : chain(s, 'B', world_field(s, *w.world, w.world->m_bodyList))) {
+            if (b == nullptr) {
+                throw std::runtime_error("the built world has fewer bodies than the recorded one");
+            }
+            w.maps.body[body] = b;
+            b2Fixture *f = b->m_fixtureList;
+            const b2Fixture *first = as<b2Body>(s.at('B', body)).m_fixtureList;
+            for (const std::uint64_t fixture : chain(s, 'F', first)) {
+                if (f == nullptr) {
+                    throw std::runtime_error("a built body has fewer fixtures than the recorded one");
+                }
+                w.maps.fixture[fixture] = f;
+                f = f->m_next;
+            }
+            b = b->m_next;
         }
     }
 

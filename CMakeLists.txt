@@ -92,6 +92,12 @@ target_link_libraries(level_start_gate PRIVATE goi_sim box2d)
 add_test(NAME level_start_gate COMMAND level_start_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin)
 set_tests_properties(level_start_gate PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(scene_gate tests/scene_gate.cpp)
+target_link_libraries(scene_gate PRIVATE goi_sim box2d)
+add_test(NAME scene_gate COMMAND scene_gate ${CMAKE_SOURCE_DIR}/recs/scene.bin ${CMAKE_SOURCE_DIR}/recs/curves.bin
+                                 ${CMAKE_SOURCE_DIR}/recs/opening.bin ${CMAKE_SOURCE_DIR}/recs/frames/open)
+set_tests_properties(scene_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 # reads the bodies' private accumulated force
 add_executable(ending_gate tests/ending_gate.cpp)
 target_compile_options(ending_gate PRIVATE -fno-access-control)
@@ -144,6 +150,8 @@ foreach(pattern RANGE 13)
     add_test(NAME frame_world_gate_${pattern} COMMAND frame_world_gate ${CMAKE_SOURCE_DIR}/recs/frames/seg3 ${CMAKE_SOURCE_DIR}/recs/curves.bin ${pattern})
     set_tests_properties(frame_world_gate_${pattern} PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 endforeach()
+add_test(NAME frame_world_gate_scene COMMAND frame_world_gate ${CMAKE_SOURCE_DIR}/recs/scene.bin ${CMAKE_SOURCE_DIR}/recs/curves.bin 0)
+set_tests_properties(frame_world_gate_scene PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 
 # vector lanes as wide as the machine that builds; -ffp-contract=off keeps FMA out of the wider instruction sets too
 add_library(goi_lanes INTERFACE)

@@ -1,10 +1,11 @@
 #pragma once
 
-// the level as the agent starts it: a recorded segment's f0 run through the opening clip in the sim
+// the level as the agent starts it: tools/extract's scene.bin, or a recorded segment's f0, run through the opening clip
 
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,7 @@
 
 #include "dump_reader.hpp"
 #include "frame.hpp"
+#include "scene.hpp"
 
 namespace goi {
 
@@ -40,6 +42,12 @@ inline PlayerControl read_player_control(DumpReader &r) {
 
 // only Hub z's change flag reaches physics, so the opening replays the game's flags; ends after the last hold
 inline std::unique_ptr<Game> start_level(const std::string &dir, const std::string &curves) {
+    if (std::filesystem::is_regular_file(dir)) {
+        // the clock our own recording of the level started on, so both give the same capture
+        std::unique_ptr<Game> built = load_scene(dir, curves, 922);
+        play_opening(*built, std::vector<Vec2>(656));
+        return built;
+    }
     std::unique_ptr<Game> g = load_game(dir);
     DumpReader c = open_or_throw(curves);
     DumpReader log = open_or_throw(dir + "/log.bin");
