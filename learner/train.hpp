@@ -32,10 +32,11 @@ constexpr float LOST =
 constexpr float FALL = 20.0f; // a drop this far below the best ends the episode, at the price of never moving again
 constexpr float GAIN = 12.0f; // progress that makes a practice start a success, as a win does
 constexpr int BINS_KEPT = 256, PER_BIN = 32;
-constexpr int STALL = 1200 / HOLD; // actions without new ground that end the episode as a fall does
-constexpr int STRETCH = 5;         // bins, 20 m of route; with STARTS every stretch gets the same practice
-constexpr float NEAR_PATH = 5.0f;  // with STARTS, own starts are kept this close to the known climb's path
-constexpr float KEPT_SPEED = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
+constexpr int STALL = 1200 / HOLD;     // actions without new ground that end the episode as a fall does
+constexpr int STRETCH = 5;             // bins, 20 m of route; with STARTS every stretch gets the same practice
+constexpr float SPLIT = 240.0f / HOLD; // actions, 2 s of the known climb
+constexpr float NEAR_PATH = 5.0f;      // with STARTS, own starts are kept this close to the known climb's path
+constexpr float KEPT_SPEED = 6.0f;     // m/s; whole climbs arrive moving, so practice must start moving too
 #include "clock.hpp"
 #include "teach.hpp"
 
@@ -325,9 +326,13 @@ template <class Learner> int train(int argc, char **argv) {
     // PACE_PAY=<reward> pays for each second the climb of STARTS took over the new ground, instead of 0.1 a metre:
     // slow, hard ground is then worth its time, and places that climb jumped past are worth nothing
     const float pace_pay = std::getenv("PACE_PAY") ? float(std::atof(std::getenv("PACE_PAY"))) : 0.0f;
-    if (pace_pay > 0 && !along) {
-        throw std::runtime_error("PACE_PAY needs STARTS");
+    // FAST_PAY=<reward> pays on top for each second saved on that climb over a split of its next SPLIT actions; it is
+    // paid at the split, since a prize at the top would be discounted to nothing for the ground far below
+    const float fast_pay = std::getenv("FAST_PAY") ? float(std::atof(std::getenv("FAST_PAY"))) : 0.0f;
+    if ((pace_pay > 0 || fast_pay > 0) && !along) {
+        throw std::runtime_error("PACE_PAY and FAST_PAY need STARTS");
     }
+    std::vector<float> ahead(size_t(n), 0.0f), split(size_t(n), 0.0f); // actions saved and covered in this split
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
     std::vector<int> still(size_t(n), 0); // actions since the last new ground
@@ -410,7 +415,7 @@ template <class Learner> int train(int argc, char **argv) {
         }
         moves[i].clear(), pots[i].clear();
         startAt[i] = best[i] = from->v.progress, age[i] = old, still[i] = 0, fromStart[i] = from == &first,
-        timed[i] = old != 0, clock[i] = from->f.frame;
+        timed[i] = old != 0, clock[i] = from->f.frame, ahead[i] = split[i] = 0;
         restart.push_back({t, from});
     };
     const auto on_path = [&](const View &v, int b) {
@@ -497,7 +502,12 @@ template <class Learner> int train(int argc, char **argv) {
                                         : pace_pay > 0 ? pace_pay * taken * float(HOLD) / 120
                                                        : ground * 0.1f;
                     const float extra = fade > 0 && !bad && plain > 0 ? TEACH_PAY * fade * plain * teach.near(v) : 0.0f;
-                    const float paid = plain + extra - cost;
+                    float saved = 0;
+                    split[i] += taken, ahead[i] += taken - 1;
+                    if (split[i] >= SPLIT) {
+                        saved = std::max(ahead[i], 0.0f), ahead[i] = split[i] = 0;
+                    }
+                    const float paid = plain + extra + fast_pay * saved * float(HOLD) / 120 - cost;
                     r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
                     rewards += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
