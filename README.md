@@ -121,6 +121,8 @@ The `frame_world_gate` line writes the start of the climb, which training begins
 
 Tests that need recordings of the game are skipped, as they aren't included. The plugin needs your own copy of the game, BepInEx 5 and the .NET SDK.
 
+The [usage guide](USAGE.md) covers the rest: training settings, scoring a network, searching, playing in the real game and making videos.
+
 ## Code
 
 | Path | Contents |
