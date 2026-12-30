@@ -1,5 +1,6 @@
 """flatten the shared C++ source and rewrite it as Metal: thread qualifiers, software doubles, small vectors by value"""
 
+import os
 import re
 import struct
 import subprocess
@@ -92,6 +93,7 @@ def flatten() -> str:
             "-E",
             "-D__METAL_PORT__",
             "-DNDEBUG",
+            *os.environ.get("DEFS", "").split(),
             "-Isim",
             "-Ibackends/common",
             "-Ithird_party/box2d",
