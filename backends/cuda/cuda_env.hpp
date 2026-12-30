@@ -63,7 +63,7 @@ __global__ void put_views(View *views, const int *at, const View *from, int coun
 
 // one thread of the card is far slower than one of the CPU, so long chains of impacts end there
 struct Late {
-    static constexpr int MOST = 256, THREADS = 6;
+    static constexpr int MOST = 256, THREADS = 6, SHARE = 64; // worlds worth starting a thread for
     uint32_t *packed, *here;
 };
 struct Env {
@@ -283,7 +283,7 @@ struct Env {
             };
             {
                 std::vector<std::jthread> others;
-                for (int k = 1; k < std::min(many, Late::THREADS); ++k) {
+                for (int k = 1; k < std::min(1 + many / Late::SHARE, Late::THREADS); ++k) {
                     others.emplace_back(work);
                 }
                 work();
