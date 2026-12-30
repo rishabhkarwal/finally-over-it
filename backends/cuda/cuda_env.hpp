@@ -61,6 +61,7 @@ __global__ void put_views(View *views, const int *at, const View *from, int coun
     }
 }
 
+constexpr uint32_t GAVE_UP = 32; // beside the overflow bits of world.hpp
 // one thread of the card is far slower than one of the CPU, so long chains of impacts end there
 struct Late {
     static constexpr int MOST = 256, THREADS = 6, SHARE = 64; // worlds worth starting a thread for
@@ -69,6 +70,7 @@ struct Late {
 struct Env {
     static constexpr int BATCH = 1024;
     const int events = std::getenv("EVENTS") ? std::atoi(std::getenv("EVENTS")) : 1;
+    int longest = 1 << 30; // impacts a world may finish on the CPU before it counts as broken
     Level hostLevel;
     FrameLevel hostFrame;
     std::vector<Late> late;
@@ -277,7 +279,9 @@ struct Env {
                     Frame &f = *reinterpret_cast<Frame *>(x.here + size_t(k) * BOTH + WORLD_WORDS);
                     settle_saved(w);
                     FrameListener l{hostLevel, hostFrame, f};
-                    solve_toi(hostLevel, w, time_step(w, p.dt, 300, 30), l);
+                    if (!solve_toi(hostLevel, w, time_step(w, p.dt, 300, 30), l, longest)) {
+                        w.overflow |= GAVE_UP;
+                    }
                     oldest_first(w);
                 }
             };

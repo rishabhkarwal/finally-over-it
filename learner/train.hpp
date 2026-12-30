@@ -225,6 +225,12 @@ template <class Learner> int train(int argc, char **argv) {
         start_at(c, std::atoi(std::getenv("CLOCK")), float(std::atof(std::getenv("BREATH_AT"))));
     }
     Env env(c, n);
+    [](auto &e) {
+        if constexpr (requires { e.longest; }) {
+            // a jammed hammer makes 26 impacts a step or more, 45 ms on an i5, and holds up every other world
+            e.longest = 12;
+        }
+    }(env);
     Archive archive;
     const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
     const bool resumed = std::filesystem::exists(net);
