@@ -10,7 +10,15 @@ constexpr int POT_RAYS = 24, TIP_RAYS = 16, RAYS = POT_RAYS + TIP_RAYS, AHEAD = 
               FIRST_GRIP = FIRST_RAY + RAYS + 2 * AHEAD, FIRST_NORMAL = FIRST_GRIP + 4 * SCRIPTS + 2, HAND_DELAY = 4,
               HAND = 2 * HAND_DELAY + 4, // the human hand's state, 0 without one; see learner/hand.hpp
     FIRST_HAND = FIRST_NORMAL + 2 * RAYS, FIRST_PLACE = FIRST_HAND + HAND, WAVES = 6,
-              VIEW = FIRST_PLACE + 2 * 4 * WAVES;
+              FIRST_FAR = FIRST_PLACE + 2 * 4 * WAVES;
+// -DFAR_SIGHT adds two denser, longer fans after the older inputs, so that a net without them still loads
+#ifdef FAR_SIGHT
+constexpr int FAR_POT_RAYS = 48, FAR_TIP_RAYS = 32;
+#else
+constexpr int FAR_POT_RAYS = 0, FAR_TIP_RAYS = 0;
+#endif
+constexpr int FAR_RAYS = FAR_POT_RAYS + FAR_TIP_RAYS, ALL_RAYS = RAYS + FAR_RAYS,
+              FIRST_FAR_NORMAL = FIRST_FAR + FAR_RAYS, VIEW = FIRST_FAR + 3 * FAR_RAYS;
 struct View {
     float32 v[VIEW];
     float32 progress, offRoute; // offRoute is -1 once the game is won
@@ -85,18 +93,26 @@ inline Hit ray(const Level &lv, b2Vec2 p, b2Vec2 d) {
 }
 
 constexpr int TIP_AT = 2 + (CHAIN_BODIES - 1) * 7;
-// fills in ray k of the two fans, for a view that already holds the bodies
+// fills in ray k of all the fans, for a view that already holds the bodies
 inline void fan_ray(const Level &lv, View &y, int k) {
-    // the fans turn by a fixed angle, so no trig is needed: 1/24 and 1/16 of a circle
-    const bool pot = k < POT_RAYS;
-    const float32 c = pot ? 0.965925826f : 0.923879533f, s = pot ? 0.258819045f : 0.382683432f;
-    b2Vec2 d(pot ? 12.0f : 4.0f, 0.0f);
-    for (int q = pot ? 0 : POT_RAYS; q < k; ++q) {
+    const bool distant = k >= RAYS;
+    const int own = distant ? k - RAYS : k, pots = distant ? FAR_POT_RAYS : POT_RAYS;
+    const bool pot = own < pots;
+    // the fans turn by a fixed angle, so no trig is needed: 1/24 and 1/16 of a circle, or 1/48 and 1/32
+    const float32 c = distant ? (pot ? 0.991444861f : 0.980785280f)
+                      : pot   ? 0.965925826f
+                              : 0.923879533f,
+                  s = distant ? (pot ? 0.130526192f : 0.195090322f)
+                      : pot   ? 0.258819045f
+                              : 0.382683432f;
+    b2Vec2 d(distant ? (pot ? 40.0f : 12.0f) : pot ? 12.0f : 4.0f, 0.0f);
+    for (int q = pot ? 0 : pots; q < own; ++q) {
         d = b2Vec2(d.x * c - d.y * s, d.x * s + d.y * c);
     }
     const Hit hit = ray(lv, b2Vec2(y.v[0] + (pot ? 0.0f : y.v[TIP_AT]), y.v[1] + (pot ? 0.0f : y.v[TIP_AT + 1])), d);
-    y.v[FIRST_RAY + k] = hit.far;
-    y.v[FIRST_NORMAL + 2 * k] = hit.normal.x, y.v[FIRST_NORMAL + 2 * k + 1] = hit.normal.y;
+    y.v[(distant ? FIRST_FAR : FIRST_RAY) + own] = hit.far;
+    const int normal = (distant ? FIRST_FAR_NORMAL : FIRST_NORMAL) + 2 * own;
+    y.v[normal] = hit.normal.x, y.v[normal + 1] = hit.normal.y;
 }
 
 inline b2Vec2 on_route(const RoutePoint *route, int points, float32 s) {
@@ -174,11 +190,14 @@ inline void view_bodies(const FrameLevel &fl, const RoutePoint *route, int point
             out.v[at++] = wave(turns), out.v[at++] = wave(turns + 0.25f);
         }
     }
+    while (at < VIEW) {
+        out.v[at] = at < FIRST_FAR_NORMAL ? 1.0f : 0.0f, ++at;
+    }
 }
 inline void view(const Level &lv, const FrameLevel &fl, const RoutePoint *route, int points, const World &w,
                  const Frame &f, View &out) {
     view_bodies(fl, route, points, w, f, out);
-    for (int k = 0; k < RAYS; ++k) {
+    for (int k = 0; k < ALL_RAYS; ++k) {
         fan_ray(lv, out, k);
     }
 }

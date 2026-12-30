@@ -29,12 +29,19 @@ static void enter_zone(goi::Game &g) {
 static int wrong_rays(const LevelStore &level, b2World &world, const View &y) {
     constexpr float32 NEAR = 1e-3f;
     int wrong = 0;
-    for (int k = 0; k < RAYS; ++k) {
-        const bool pot = k < POT_RAYS;
-        const double turn = 2 * M_PI * (pot ? double(k) / POT_RAYS : double(k - POT_RAYS) / TIP_RAYS);
+    for (int k = 0; k < ALL_RAYS; ++k) {
+        const bool distant = k >= RAYS;
+        const int own = distant ? k - RAYS : k, pots = distant ? FAR_POT_RAYS : POT_RAYS;
+        const bool pot = own < pots;
+        const double turn =
+            2 * M_PI * (pot ? double(own) / pots : double(own - pots) / (distant ? FAR_TIP_RAYS : TIP_RAYS));
         const b2Vec2 from(y.v[0] + (pot ? 0.0f : y.v[TIP_AT]), y.v[1] + (pot ? 0.0f : y.v[TIP_AT + 1]));
-        const float32 length = pot ? 12.0f : 4.0f, far = y.v[FIRST_RAY + k];
-        const b2Vec2 normal(y.v[FIRST_NORMAL + 2 * k], y.v[FIRST_NORMAL + 2 * k + 1]);
+        const float32 length = distant ? (pot ? 40.0f : 12.0f)
+                               : pot   ? 12.0f
+                                       : 4.0f,
+                      far = y.v[(distant ? FIRST_FAR : FIRST_RAY) + own];
+        const float32 *facing = &y.v[(distant ? FIRST_FAR_NORMAL : FIRST_NORMAL) + 2 * own];
+        const b2Vec2 normal(facing[0], facing[1]);
         const b2RayCastInput in{from, from + length * b2Vec2(float32(std::cos(turn)), float32(std::sin(turn))), 1.0f};
         float32 best = 1.0f;
         bool same = far == 1.0f && normal.LengthSquared() == 0.0f;
@@ -187,7 +194,7 @@ int main(int argc, char **argv) {
         if (n % 100 == 0) {
             View y;
             view(level.lv, store.fl, route, 2, mine, f, y);
-            rays += RAYS, wrongRays += wrong_rays(level, *g->w.world, y);
+            rays += ALL_RAYS, wrongRays += wrong_rays(level, *g->w.world, y);
             hits += int(std::count_if(y.v + FIRST_RAY, y.v + FIRST_RAY + RAYS, [](float32 q) { return q < 1.0f; }));
         }
         if ((mine.overflow | f.overflow) != 0u) {

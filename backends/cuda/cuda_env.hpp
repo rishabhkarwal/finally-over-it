@@ -33,8 +33,8 @@ __global__ void look(Pipeline p, Level lv, const RoutePoint *route, int points, 
 }
 __global__ void look_rays(Level lv, View *views, int count) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < count * RAYS) {
-        fan_ray(lv, views[i / RAYS], i % RAYS);
+    if (i < count * ALL_RAYS) {
+        fan_ray(lv, views[i / ALL_RAYS], i % ALL_RAYS);
     }
 }
 // state k of the packed list is world at[k]
@@ -214,7 +214,7 @@ struct Env {
             if (timed) {
                 mark("look");
             }
-            look_rays<<<(p.n * RAYS + 255) / 256, 256, 0, p.line>>>(lv, views_ + from, p.n);
+            look_rays<<<(p.n * ALL_RAYS + 255) / 256, 256, 0, p.line>>>(lv, views_ + from, p.n);
             if (timed) {
                 mark("look rays");
             }
