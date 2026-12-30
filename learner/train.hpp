@@ -383,6 +383,8 @@ template <class Learner> int train(int argc, char **argv) {
                    ? 0.0f
                    : p * (1 - p) + 0.03f + 0.02f * std::clamp(behind[size_t(b)], 0.0f, 20.0f);
     };
+    // SEEK=1 practises most where success is neither sure nor hopeless, instead of evenly
+    const bool seek = std::getenv("SEEK") && std::atoi(std::getenv("SEEK"));
     std::vector<float> weights(BINS_KEPT, 0.0f);
     const auto weigh = [&] {
         total = 0;
@@ -392,16 +394,17 @@ template <class Learner> int train(int argc, char **argv) {
                 const auto from = raced.bin.begin() + b / STRETCH * STRETCH;
                 const auto open = std::count_if(from, std::min(from + STRETCH, raced.bin.end()),
                                                 [](const auto &starts) { return !starts.empty(); });
-                w = raced.bin[size_t(b)].empty() ? 0.0f : 1.0f / float(open);
+                const float p = rate[size_t(b)];
+                w = raced.bin[size_t(b)].empty() ? 0.0f : (seek ? p * (1 - p) + 0.05f : 1.0f) / float(open);
             } else {
                 w = weight(b);
             }
             total += w;
         }
     };
-    // with STARTS a third of the worlds climb from the level start and the rest are spread evenly over the route;
-    // without, a quarter do and the rest practise where success is neither sure nor hopeless
-    const float whole_climbs = along ? 1.0f / 3 : 0.25f;
+    // WHOLE=<share> of the worlds climb from the level start; by default a third with STARTS, else a quarter. The rest
+    // practise: evenly over the route with STARTS, else where success is neither sure nor hopeless
+    const float whole_climbs = std::getenv("WHOLE") ? float(std::atof(std::getenv("WHOLE"))) : along ? 1.0f / 3 : 0.25f;
     // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
     const auto share = [&](int t) { return t % env.each; };
     const auto begin_at = [&](int t, int old, std::vector<std::pair<int, const Start *>> &restart) {
