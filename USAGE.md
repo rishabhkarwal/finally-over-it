@@ -1,0 +1,467 @@
+# Usage
+
+Everything from a fresh clone to a film of a climb. Run every command from the top folder of the repo.
+
+| I want to | Section |
+|---|---|
+| Set it up | [1](#1-set-up) |
+| Train a network | [2](#2-train), all [settings](#settings) |
+| Score a network | [3](#3-score-a-network) |
+| Search for a faster climb | [4](#4-search) |
+| Connect the real game | [5](#5-connect-the-real-game) |
+| Watch a network or a climb in the game | [6](#6-play-in-the-real-game) |
+| Race a ghost, or change the display | [7](#7-ghosts-and-display) |
+| Make a video | [8](#8-make-a-video) |
+| Fix a problem | [9](#9-problems) |
+
+What works where:
+
+| Part | macOS | Linux |
+|---|---|---|
+| Extract, simulator, training | Yes | Yes |
+| Search | No | Yes, with an NVIDIA GPU |
+| Playing in the real game, films | Yes | No |
+
+## 1. Set up
+
+You need:
+
+- Your own copy of the game, version 1.5861 for macOS
+- CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library (macOS has one)
+- [uv](https://docs.astral.sh/uv/), for `tools/extract`
+- For an NVIDIA GPU, also CUDA and clang
+
+```sh
+cmake -S . -B build -G Ninja && cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Tests that need recordings of the game are skipped.
+
+Next, read the level from the game and write the start of the climb:
+
+```sh
+tools/extract
+HAND=recs/hub/hub.bin build/frame_world_gate recs/scene.bin recs/curves.bin 0 recs/start.bin
+```
+
+`tools/extract` looks in Steam's usual folder on a Mac. For another place, use `tools/extract <game folder>`. It only reads the game, and it writes to `recs/`:
+
+| File | Contents |
+|---|---|
+| `recs/scene.bin` | The level's shapes and bodies |
+| `recs/curves.bin` | The game's mouse curves |
+| `recs/hub/hub.bin` | The hand's animation |
+| `recs/route.bin` | The way up |
+| `recs/start.bin` | The start of the climb, from the second command |
+
+This is the game's own data, so don't share it.
+
+To train on another machine, build there and copy `recs/` over. The game itself isn't needed there.
+
+## 2. Train
+
+```sh
+tools/train <run dir> <minutes> <worlds> recs/start.bin
+```
+
+It builds what it needs, and uses an NVIDIA GPU if there is one, then an Apple silicon GPU, then the processor. `BACKEND=cuda`, `metal` or `cpu` overrides that.
+
+`<worlds>` is how many games are played at once. These fit:
+
+| Machine | Worlds |
+|---|---|
+| NVIDIA with 8 GB or more | 32768 |
+| NVIDIA with 4 GB, or Apple M1 Max | 16384 |
+| Processor only | 4096 |
+
+A good first run, with the network size I use:
+
+```sh
+HIDDEN=512 MINIBATCH=131072 LEARNING_RATE=1e-4 tools/train run_logs/first 60 32768 recs/start.bin
+```
+
+With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
+
+**To stop**, press Ctrl-C. The network is saved every 10 rounds and at the end.
+
+**To carry on**, run the same command again. The run folder can be moved to another machine first, even one with a different kind of GPU.
+
+### The run folder
+
+| File | Contents |
+|---|---|
+| `ppo.bin` | The network. Every other tool takes this file |
+| `archive.bin` | Places to practise from |
+| `log.csv` | One line a round |
+| `best.moves`, `best.pot` | The fastest climb so far, once one has finished |
+| `taught.txt` | How far `TEACH` has faded, if used |
+
+### Reading `log.csv`
+
+| Column | Meaning |
+|---|---|
+| 1, 2, 3 | Round, seconds, actions played |
+| 4, 5, 6 | Metres of route reached from the start: median, best 10%, best. The route is 824 m long |
+| 7, 8 | Parts of the route with a practice start, and the furthest of them |
+| 9 | Wins, practice included |
+| 10 | Worlds dropped because the simulator couldn't follow them |
+| 11, 12 | Reward an action, and the critic's error |
+| 13 | How much the policy changed (KL). Updates stop early when it passes the limit |
+| 14 | Random variation in the actions |
+| 15 | Tries lost to falling or leaving the route |
+| 16 | Updates done this round |
+| 17, 18, 19 | Seconds spent on physics, on playing (physics included), and on the whole round |
+| 20, 21, 22 | Share of full climbs that finish, then the fastest and the median time |
+| 23 | Actions a second |
+| 24 | With `STARTS`: seconds of the known climb covered for each second played. Above 1 is faster than that climb |
+
+Times are in simulator seconds. Add 5.47 for the official time, which also counts the opening.
+
+Columns 4 to 6 drop for a few minutes after a restart. Don't judge a run by them until they recover.
+
+### Settings
+
+All settings are environment variables in front of the command, as above.
+
+**Learning**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `HIDDEN` | The saved network's, else 256 | Units in each of the two hidden layers |
+| `LEARNING_RATE` | 3e-4 | 512 units learn more safely at 1e-4 |
+| `KL_GOAL` | Off | Moves the learning rate by itself to keep the policy's change near this. Try 0.008 |
+| `MINIBATCH` | 16384 | Samples an update. 131072 is much faster on a GPU |
+| `GAMMA` | 0.995 | Discount over 4 physics steps. It adapts to `HOLD_FRAMES` |
+| `LAMBDA` | 0.95 | Use 0.975 at 60 actions a second. It does not adapt |
+| `ENTROPY` | 3e-3 | Reward for random variation. Higher explores more |
+| `BOUND` | 0 | Cost of aiming outside the limits of the mouse. Try 0.01 |
+| `HALVES` | On, except on Apple | Half-precision arithmetic, 0 or 1 |
+
+**Where it practises**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `STARTS=<climb.moves>` | None | Practises from places along a known climb, spread evenly over the route. A third of the games still begin at the bottom. It doesn't copy the climb's moves. I recommend it for every run |
+| `CLIMB=<climb.moves>` | None | Races a known climb: its places are starts, and the reward is time gained on it. Not together with `STARTS` |
+| `DRILL="<from> <to>"` | Everywhere | With `CLIMB`: keeps practice between these seconds of it |
+
+`STARTS` and `CLIMB` also need `CLOCK=2177 BREATH_AT=4.83817768`, the state of the game's clock and animation when the player can first move. The climbs in the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) use the same numbers.
+
+The climb must hold each move for at least as many physics steps as your trainer does. The 47.33 s climb holds them for 2, so it needs a trainer built for 60 actions a second (see [Actions a second](#actions-a-second)):
+
+```sh
+CLOCK=2177 BREATH_AT=4.83817768 STARTS=47_33.moves LAMBDA=0.975 build/train_gpu run_logs/first 60 32768 recs/start.bin
+```
+
+`CLIMB` also needs a few moves after the win, and saved climbs stop at the win. This repeats the last move 60 times:
+
+```sh
+{ cat 47_33.moves; for i in $(seq 60); do tail -c 8 47_33.moves; done; } > longer.moves
+```
+
+**Reward**
+
+By default it gets 0.1 for each new metre of the route, and loses a little for every second.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `TIME_COST` | 0.06 | Reward lost a second, without `CLIMB` |
+| `PACE_PAY` | 0 | With `STARTS`: pays for the seconds the known climb took over new ground, instead of for metres. Slow, hard parts are then worth more |
+| `FAST_PAY` | 0 | With `STARTS`: pays for each second saved on the known climb, every 2 seconds of it |
+| `TEACH="<file> ..."` | None | Pays extra for being in the pose a traced run had at that place. Each file has 4 float32 a metre of route: pot x, pot y, then the hammer head's x and y from the pot |
+| `TEACH_FOR` | 2e9 | Actions until that extra has faded to 0 |
+
+**Copying**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `TEACHER=<ppo.bin>` | None | Copies another network instead of learning from the reward. Run again without it to carry on alone |
+| `IMITATE=<weight>` | 0 | With `CLIMB`: also copies the climb's moves. 0.03 is mild, 1 was far too much |
+
+**Human limits**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `HUMAN=<0 to 4>` | Off | Moves the mouse through a hand with [human limits](README.md#human-limits). The number is the reaction delay in actions, and 0 is no delay |
+| `HUMAN_EASE` | 1 | Times the limits are loosened, to start training gently |
+| `HUMAN_MM` | 0.176 | Millimetres of hand for one unit of mouse movement |
+
+**Speed.** These change nothing about what is learned:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `PARTS` | 4 | NVIDIA: groups the worlds are split into, so that one can wait while another runs. 6 was about 4% faster on an RTX 3050 |
+| `EVENTS` | 1 | NVIDIA: how the processor waits for the GPU |
+| `SHARE=<0 to 1>` | Found by itself | Apple: the part of the physics on the GPU. The rest runs on the processor |
+| `STAGES` | Off | Times each stage on the GPU, which slows the run. NVIDIA: the step to start from, with `PARTS=1` |
+
+### Actions a second
+
+This is set when the trainer is built. The default is 30 actions a second, each held for 4 physics steps. 60 climbs faster:
+
+```sh
+ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh train
+HIDDEN=512 LAMBDA=0.975 build/train_gpu run_logs/sixty 60 32768 recs/start.bin
+```
+
+`-DMOUSE_SCALE=24.0f` in `DEFS` doubles the largest mouse move, but `tools/play` can't play such a network yet.
+
+- `DEFS` works for NVIDIA and Metal builds, not for the processor one
+- `ARCH` is the card's type: `sm_75` for a T4 or GTX 1650, `sm_86` for an RTX 30 card
+- `CUDA_HOME` is CUDA's folder, `/usr/local/cuda` by default. `BLAS` is the linker flag, `-lcblas` by default
+- Start the program itself, as above. `tools/train` would build it again without `DEFS` after a source file changes
+- Build `policy`, `search` and `explore` with the same `DEFS` as the network
+- Use `HOLD=2` when playing it in the game
+
+## 3. Score a network
+
+With an NVIDIA GPU:
+
+```sh
+ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh policy
+CLOCK=2177 BREATH_AT=4.83817768 build/policy_gpu <ppo.bin> 2048 out.moves out.pot recs/start.bin
+```
+
+It plays 2,048 climbs, a quarter of them at each of four amounts of random variation: 0, 0.25, 0.5 and 1 times the network's own. It prints how many finish and how fast, and writes the fastest climb. Compare networks by their median and the share that finishes, as the fastest climb is mostly luck.
+
+On an Apple GPU, for networks with 30 actions a second only:
+
+```sh
+backends/metal/build.sh policy
+build/metal_policy <ppo.bin> <actions in a climb> <worlds> out.moves recs/start.bin
+```
+
+`GREEDY=1` plays without random variation.
+
+**Check that a climb is fair.** This looks for parts of the climber inside rock or passing through it:
+
+```sh
+build/clip_check 2177 recs/start.bin <climb.moves>
+```
+
+The file needs a few moves after the win; [Settings](#settings) shows how to add them. `SINK=0.3` lowers the climber 0.3 m into the ground, and must fail.
+
+## 4. Search
+
+Search finds faster climbs than the network plays by itself. Both searches need an NVIDIA GPU and a trained network to suggest moves. Build them first:
+
+```sh
+ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh search
+ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh explore
+export CLOCK=2177 BREATH_AT=4.83817768
+```
+
+**Beam search** starts from nothing but the network. It plays many climbs side by side and keeps the ones ahead. It takes a few minutes:
+
+```sh
+build/search_gpu <ppo.bin> 16384 fast.moves fast.pot recs/start.bin
+```
+
+**The explorer** starts from a climb that wins, made with the same actions a second as the program, and looks for faster ways through any part of it:
+
+```sh
+build/explore_gpu <ppo.bin> fast.moves <out dir> <minutes> 16384 recs/start.bin
+```
+
+It writes `win.moves` and `win.pot` for the fastest whole climb, `way0` to `way11` for savings that haven't reached the top yet, and `map.bin`.
+
+| Setting | What it does |
+|---|---|
+| `PRACTISE="<from> <to>"` | Explorer: starts only between these heights. Sections of about 60 m work well |
+| `WAYS="<way.moves> ..."` | Explorer: carries on from the savings of earlier runs |
+| `LEG=<actions>` | Explorer: length of each try, 12 by default |
+| `AVOID="<x from> <y from> <x to> <y to>"` | Keeps the pot out of a box, to rule out a route |
+
+What worked for me was a loop: explore each section, explore the whole climb with `WAYS`, then train the network with `CLIMB` on the result, and search again.
+
+## 5. Connect the real game
+
+macOS only. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) for macOS and the [.NET SDK](https://dotnet.microsoft.com/download).
+
+> [!IMPORTANT]
+> The plugin reads the game's memory, and the offsets it needs aren't included. You have to find them yourself.
+
+**The offsets.** Fill in every `null`, then write the source files that use them:
+
+```sh
+cp -n tools/native.example.json recs/native.json
+python3 tools/make_native.py
+```
+
+**A copy of the game.** The tools never start your Steam copy. They use copies in `~/goi_instances`, and `tools/play` uses the one called `instance_2`:
+
+```sh
+mkdir -p ~/goi_instances/instance_2
+cp -R "$HOME/Library/Application Support/Steam/steamapps/common/Getting Over It/GettingOverIt.app" ~/goi_instances/instance_2/
+```
+
+Unpack BepInEx into the same folder, and set `executable_name="GettingOverIt.app"` in its `run_bepinex.sh`. The folder should then hold `GettingOverIt.app`, `BepInEx`, `libdoorstop.dylib` and `run_bepinex.sh`.
+
+**The plugin:**
+
+```sh
+mkdir -p ~/goi_instances/instance_2/BepInEx/{plugins,config}
+export GameDir=$HOME/goi_instances/instance_2
+tools/install-instance ~/goi_instances/instance_2 9101
+```
+
+The port is 9099 plus the instance's number. A third argument caps the frame rate. The settings are in `BepInEx/config/goi.lockstep.cfg`:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `port` | 0 | Where the tools connect. 0 leaves the game as it was, for normal play |
+| `max_fps` | -1 | Frame rate cap. -1 is none |
+| `trackpad` | false | The game's trackpad option, fixed for every run |
+| `sensitivity` | 1 | The game's mouse sensitivity, fixed for every run |
+
+**Three things `tools/play` expects:**
+
+```sh
+mkdir -p run_logs/show
+head -c 5248 /dev/zero > recs/opening.bin
+curl -o recs/autosplitter.asl https://raw.githubusercontent.com/Tairoon92/LiveSplit.ASLScripts/master/GettingOverIt/GettingOverIt.asl
+```
+
+`opening.bin` is the mouse during the opening, before the player can move: 656 steps of no movement. `autosplitter.asl` is the speedrunning community's list of splits, which the display uses.
+
+## 6. Play in the real game
+
+**A network, live:**
+
+```sh
+HOLD=2 GHOST= LIVE=1 tools/play <ppo.bin>
+```
+
+**A saved climb:**
+
+```sh
+HOLD=2 GHOST= REPLAY=<climb.moves> tools/play <ppo.bin>
+```
+
+The climb's `.pot` file must be beside it. The network takes over if the climb goes off course, or if the game starts at a different clock than 2177.
+
+To try it without training, download `47_33.moves`, `47_33.pot` and `54_23.bin` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases):
+
+```sh
+HOLD=2 GHOST= REPLAY=47_33.moves tools/play 54_23.bin
+```
+
+| Setting | What it does |
+|---|---|
+| `HOLD` | Physics steps each action is held: 4 by default, 2 for a network or climb with 60 actions a second. It must match |
+| `GREEDY=1` | Plays without random variation |
+| `HUMAN`, `HUMAN_EASE`, `HUMAN_MM` | As in training. Use the same values |
+| `FULLSCREEN=1` | Fills the display |
+| `GHOST` | See below |
+
+Close the game first, as only one copy may run. `tools/play` puts the game's own settings back afterwards, and keeps a copy of them in `~/goi_instances/prefs`.
+
+Every win is saved in `run_logs/show/wins/` as `<seconds>_clock<frame>`, with `.moves`, `.pot` and `.ghost`.
+
+**How often does it win?** `tools/eval` lets a network climb many times and logs each climb:
+
+```sh
+HOLD=2 tools/eval <ppo.bin> <climbs> <out dir> 1,2
+```
+
+The last argument lists the instances to use, one climb at a time in each. Set up each one as in [section 5](#5-connect-the-real-game). `climbs.tsv` in the output folder has a line for each climb:
+
+| Column | Meaning |
+|---|---|
+| `won` | 1 if it reached the top |
+| `official_s` | Official time, in seconds |
+| `top_y` | Greatest height |
+| `fall_from`, `fall_to` | Where its biggest fall began and ended |
+| `clean` | 1 if it passed the clip check |
+
+To carry on after a stop, run the same command again.
+
+**Other ways to drive the game:**
+
+| Command | What it does |
+|---|---|
+| `SHOW=<pot file> tools/play <moves file>` | Plays mouse moves blindly and compares the pot with the file. For climbs with 30 actions a second |
+| `tools/goi probe --port 9101 --out f.bin` | Checks that saving and loading the game's state repeats exactly. Start the game with the plugin first |
+| `tools/goi replay --port 9101 --file f.bin` | The same check in a newly started game |
+
+`tools/play <moves file> <folder>` and `tools/dump` record the game's memory for the tests. They need recordings that aren't included.
+
+## 7. Ghosts and display
+
+A ghost is a see-through climber from an earlier win. `LIVE` and `REPLAY` race one by default.
+
+| To race | Do this |
+|---|---|
+| The default | Leave `GHOST` out: `run_logs/show/wr.ghost` if you have one, else your fastest other win |
+| A certain climb | `GHOST=run_logs/show/wins/<name>.ghost` |
+| Nobody | `GHOST=` with nothing after it |
+
+To make a win the default ghost:
+
+```sh
+cp run_logs/show/wins/<name>.ghost run_logs/show/wr.ghost
+```
+
+There is no ghost until you have a win, so play one climb with `GHOST=` first. The ghost of the human record isn't included.
+
+With a ghost on screen, keys 1 to 4 choose the camera:
+
+| Key | View |
+|---|---|
+| 1 | You |
+| 2 | The ghost |
+| 3 | Whoever leads |
+| 4 | Both |
+
+**The splits panel** is always on during `LIVE` and `REPLAY`. There is no key to hide it yet. It compares the run with your best win, the human record and the tool-assisted record.
+
+Its fonts are made from the ones on your Mac:
+
+```sh
+uv run tools/fonts.py
+```
+
+They go in `/Library/Fonts`. They are Apple's, so keep them on your Mac.
+
+## 8. Make a video
+
+This needs [ffmpeg](https://ffmpeg.org), a climb that has won in the real game (so it has a `.ghost` beside it), and `run_logs/show/wr.ghost` to race.
+
+Try the camera first, small and quick:
+
+```sh
+WIDTH=1280 HEIGHT=720 QUALITY=0 FILM=test.mkv HOLD=2 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
+```
+
+Then the real one, at 4K and the best graphics:
+
+```sh
+FILM=climb.mkv HOLD=2 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
+```
+
+It films at 60 frames a second, slower than real time, and the file is large. For a smaller one to upload:
+
+```sh
+ffmpeg -i climb.mkv -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart climb.mp4
+```
+
+The film ends when the human record would, so the ghost should be about that long.
+
+## 9. Problems
+
+| What you see | What to do |
+|---|---|
+| `tools/extract` refuses the game | It isn't version 1.5861 for macOS |
+| `tools/extract` won't write a file | A different one is already in `recs/`. Move the old one away |
+| Out of memory while training | Halve the worlds, and `MINIBATCH` with them |
+| Column 16 of the log stays near 1 | Each update changes the policy too much. Lower `LEARNING_RATE`, or set `KL_GOAL=0.008` |
+| `CLIMB and STARTS need the CLOCK and BREATH_AT it was made for` | Add `CLOCK=2177 BREATH_AT=4.83817768` |
+| `recs/native.json still has blank values` | Fill in every offset |
+| `a game is already running` | Close the game |
+| `the game never waited for a client` | The plugin didn't load, has no port, or the Mac was too busy to start the game in 3 minutes. Read `BepInEx/LogOutput.log` in the instance, then try again |
+| `the plan's moves and pot do not match` | Wrong `HOLD`. Try 2, or 4 |
+| `the net would not see what it was trained on` | The game started differently from `recs/start.bin`. Check `recs/opening.bin` is 5,248 bytes, and the version |
+| `clocks ... do not fit the saved climb` | The game's clock differs a little between starts. Run it again |
+| `... is missing or does not win` | The climb has no moves after the win. Add some, as shown under `CLIMB` |
+| `... changes its move within an action` | The climb was made with more actions a second than the trainer. Build with a smaller `HOLD_FRAMES` |
