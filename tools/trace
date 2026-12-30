@@ -50,6 +50,7 @@ TURNS = np.radians(np.arange(0, 360, 3))  # of the hammer
 REACH = np.arange(0.6, 3.21, 0.1)  # metres from the hammer's pivot to its head
 ALONG = np.arange(0.4, 3.35, 0.05)  # metres along the handle
 BARE = 0.22  # how much of a handle a point must look like to count for it
+BELLY = (58, 42)  # pixels from the hammer's pivot down to the middle of the pot, and the pot's radius
 
 shot: dict = {}  # each worker's own: the folder of frames, their width and the parts of the picture that never change
 
@@ -381,6 +382,8 @@ def handle(job: tuple[int, np.ndarray]) -> np.ndarray:
     middle = beside(0)
     sides = [(middle - beside(by)) @ np.array([-0.5, 0, 1], np.float32) for by in (9, -9)]
     ridge = np.clip(np.minimum(*sides) / (6 + 0.12 * middle.mean(-1)), -1, 1.5)
+    # the gold pot looks like a short handle pointing down, so what is in front of it says nothing
+    ridge[np.hypot(px - x, py - y - BELLY[0]) < BELLY[1]] = BARE
     ridge[(px < 0) | (px > shot["wide"] - 1) | (py < 0) | (py > HIGH - 1)] = BARE
     ends = np.searchsorted(ALONG, REACH - 0.08)
     return (np.cumsum(ridge - BARE, 1) * 0.05)[:, ends].astype(np.float32) * 4
