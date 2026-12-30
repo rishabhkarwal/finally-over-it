@@ -49,6 +49,7 @@ POT = POT / 6 - [51.2, 56.5]
 TURNS = np.radians(np.arange(0, 360, 3))  # of the hammer
 REACH = np.arange(0.6, 3.21, 0.1)  # metres from the hammer's pivot to its head
 ALONG = np.arange(0.4, 3.35, 0.05)  # metres along the handle
+HANDLE = np.array([[-0.5, 0, 1], [-1, 0.5, 0.5]], np.float32).T  # redder or yellower: blue light hides red
 BARE = 0.22  # how much of a handle a point must look like to count for it
 BELLY = (58, 42)  # pixels from the hammer's pivot down to the middle of the pot, and the pot's radius
 
@@ -369,7 +370,7 @@ def onward(pool: ProcessPoolExecutor, frames: np.ndarray, camera: np.ndarray, po
 
 
 def handle(job: tuple[int, np.ndarray]) -> np.ndarray:
-    """score every angle and reach of the hammer by the reddish ridge its handle makes, from its pivot on the screen"""
+    """score every angle and reach of the hammer by the red or yellow ridge its handle makes from its pivot on"""
     frame, (x, y) = job
     im = cv2.GaussianBlur(picture(frame), (0, 0), 1.2).astype(np.float32)
     c, s = np.cos(TURNS)[:, None], np.sin(TURNS)[:, None]
@@ -380,8 +381,8 @@ def handle(job: tuple[int, np.ndarray]) -> np.ndarray:
         return cv2.remap(im, *places, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
     middle = beside(0)
-    sides = [(middle - beside(by)) @ np.array([-0.5, 0, 1], np.float32) for by in (9, -9)]
-    ridge = np.clip(np.minimum(*sides) / (6 + 0.12 * middle.mean(-1)), -1, 1.5)
+    sides = [(middle - beside(by)) @ HANDLE for by in (9, -9)]
+    ridge = np.clip(np.minimum(*sides).max(-1) / (6 + 0.12 * middle.mean(-1)), -1, 1.5)
     # the gold pot looks like a short handle pointing down, so what is in front of it says nothing
     ridge[np.hypot(px - x, py - y - BELLY[0]) < BELLY[1]] = BARE
     ridge[(px < 0) | (px > shot["wide"] - 1) | (py < 0) | (py > HIGH - 1)] = BARE
