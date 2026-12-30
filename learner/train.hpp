@@ -145,6 +145,13 @@ inline Climb follow(const Captures &c, const Start &first, const char *path, Arc
     std::FILE *f = std::fopen(path, "rb");
     std::vector<b2Vec2> moves;
     for (b2Vec2 frame[HOLD]; f && std::fread(frame, sizeof frame, 1, f) == 1;) {
+        for (const b2Vec2 &m : frame) {
+            if (m.x != frame[0].x || m.y != frame[0].y) {
+                std::fclose(f);
+                throw std::runtime_error(std::string(path) + " changes its move within an action of " +
+                                         std::to_string(HOLD) + " steps: build with a smaller HOLD_FRAMES");
+            }
+        }
         moves.push_back(frame[0]);
     }
     const int delay = human_hand().delay;
