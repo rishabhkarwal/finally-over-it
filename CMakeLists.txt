@@ -175,6 +175,11 @@ add_executable(settings_gate tests/settings_gate.cpp)
 target_link_libraries(settings_gate PRIVATE goi_compact goi_learner)
 add_test(NAME settings_gate COMMAND settings_gate)
 
+add_executable(paths_gate tests/paths_gate.cpp)
+target_link_libraries(paths_gate PRIVATE goi_learner)
+add_test(NAME paths_gate COMMAND paths_gate ${CMAKE_SOURCE_DIR}/recs/paths.bin ${CMAKE_SOURCE_DIR}/recs/paths)
+set_tests_properties(paths_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
 
