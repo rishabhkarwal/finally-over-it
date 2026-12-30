@@ -1,0 +1,61 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12,<3.15"
+# dependencies = ["numpy>=2", "scipy>=1.14"]
+# ///
+"""find moves that take our climber along a climb traced by tools/trace, for the simulator and the game to play
+
+usage: CLOCK=<frame> BREATH_AT=<time> tools/follow <trace.npz> <climb.moves> <frames.bin> [<worlds>]
+needs an NVIDIA card and build/follow_gpu (backends/cuda/build.sh follow); writes <climb.pot> beside the moves
+HUMAN=0 keeps the moves to what a hand can do
+"""
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+from scipy.interpolate import CubicSpline
+from scipy.ndimage import gaussian_filter1d
+
+ACTIONS = 30  # a second, as in backends/cuda/follow.cu
+ON = 4.0  # seconds the last speed goes on after the trace, since a trace may stop just short of the win
+WORLDS = 32768
+
+
+def rows(trace: dict[str, np.ndarray]) -> np.ndarray:
+    """return a row an action: the pot, how sure it is, its velocity, the head from the pot and how sure that is"""
+    t, pot, away = trace["t"] - trace["t"][0], trace["pot"], trace["head"] - trace["pot"]
+    fps = 1 / np.median(np.diff(t))
+    way = CubicSpline(t, gaussian_filter1d(pot, 0.02 * fps, axis=0))
+    at = np.arange(int(t[-1] * ACTIONS)) / ACTIONS
+
+    def then(y: np.ndarray) -> np.ndarray:
+        return np.interp(at, t, y)[:, None]
+
+    traced = np.hstack([
+        way(at), then(trace["pot_sure"]), way(at, 1), then(away[:, 0]), then(away[:, 1]), then(trace["head_sure"]),
+    ])  # fmt: skip
+    last = traced[-10:].mean(0)
+    on = np.tile(last, (int(ON * ACTIONS), 1))
+    on[:, :2] = traced[-1, :2] + last[3:5] * np.arange(1, len(on) + 1)[:, None] / ACTIONS
+    on[:, 7] = 0
+    return np.vstack([traced, on]).astype("<f4")
+
+
+def main() -> None:
+    if len(sys.argv) not in (4, 5):
+        raise SystemExit(__doc__)
+    trace, moves, frames, worlds = *sys.argv[1:4], sys.argv[4] if len(sys.argv) == 5 else str(WORLDS)
+    program = pathlib.Path(__file__).resolve().parent.parent / "build" / "follow_gpu"
+    if not program.exists():
+        raise SystemExit("build it first: backends/cuda/build.sh follow")
+    with tempfile.NamedTemporaryFile(suffix=".bin") as target:
+        rows(dict(np.load(trace))).tofile(target.name)
+        pot = pathlib.Path(moves).with_suffix(".pot")
+        raise SystemExit(subprocess.run([program, target.name, worlds, moves, pot, frames], check=False).returncode)
+
+
+if __name__ == "__main__":
+    main()
