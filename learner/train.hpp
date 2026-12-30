@@ -449,6 +449,8 @@ template <class Learner> int train(int argc, char **argv) {
     long actions = 0;
     int wins = 0, broken = 0, lost = 0;
     goi::Rollout r(STEPS, n, ppo.config);
+    // KL_GOAL=<kl> raises or lowers the learning rate after each round to keep the policy's change near it
+    const float kl_goal = std::getenv("KL_GOAL") ? float(std::atof(std::getenv("KL_GOAL"))) : 0.0f;
     for (int round = 0; seconds(began) < minutes * 60; ++round) {
         double simTime = 0, rewards = 0, covered = 0;
         const float fade = teach.runs.empty() ? 0.0f : float(std::max(0.0, 1 - taught / teach_for));
@@ -605,6 +607,13 @@ template <class Learner> int train(int argc, char **argv) {
         actions += long(n) * STEPS, taught += double(n) * STEPS;
         const double rollout = seconds(turn);
         const goi::PpoStats u = ppo.update(r);
+        if (kl_goal > 0) {
+            // an early stop leaves out the update that went too far, so its mean KL says too little
+            const goi::PpoConfig &c = ppo.config;
+            const bool cut = u.updates < c.epochs * (n * STEPS / c.minibatch);
+            const float change = cut || u.kl > 2 * kl_goal ? 1 / 1.5f : u.kl < kl_goal / 2 ? 1.5f : 1.0f;
+            ppo.config.learning_rate = std::clamp(c.learning_rate * change, 1e-5f, 1e-3f);
+        }
         const double whole = seconds(turn);
         std::vector<float> sorted(reached.begin(), reached.end());
         std::sort(sorted.begin(), sorted.end());
