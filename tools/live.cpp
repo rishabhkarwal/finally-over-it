@@ -160,10 +160,13 @@ int main(int argc, char **argv) {
     }
     const char *hold = std::getenv("HOLD"), *out = std::getenv("OUT");
     const std::string show = out != nullptr ? out : "run_logs/show";
-    const int HOLD = hold != nullptr ? int(std::strtol(hold, nullptr, 10)) : 4; // frames an action
+    Settings set = settings_of(argv[1]);
+    // frames an action; a net from before settings.txt needs it said when it is not 4
+    const int HOLD = hold != nullptr ? int(std::strtol(hold, nullptr, 10)) : set.hold_frames != 0 ? set.hold_frames : 4;
     if (HOLD < 1) {
         throw std::runtime_error("HOLD is the number of physics steps an action is held: 2 or 4");
     }
+    set.built(HOLD, MOUSE, VIEW);
     Captures c(argv + 4);
     c.lv.shapes = c.shapes.data(), c.lv.proxy = c.proxy.data(), c.lv.collide = c.collide.data(),
     c.lv.nodes = c.nodes.data(), c.lv.nodeCount = int(c.nodes.size());
@@ -239,7 +242,7 @@ int main(int argc, char **argv) {
     std::printf("game clock %.4f s, frame %ld\n", double(game.clock), start);
     game.oracle(xs, ns);
     float top = 0.0f;
-    const HumanHand human = human_hand();
+    const HumanHand human = human_hand(set);
     float held[HAND] = {};
     for (int s = 0; s < LONGEST / HOLD; ++s) {
         const auto t = std::chrono::steady_clock::now();

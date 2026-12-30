@@ -1,7 +1,8 @@
 // climb from the level start in many worlds, print how each amount of random noise does, and write the mouse of the
 // fastest climb, one move a physics step; a quarter of the worlds each play with 0, 0.25, 0.5 and 1 times the noise
 // usage: policy_gpu <ppo.bin> <worlds> <actions.bin> <pot.bin> <frames.bin>...; pot.bin holds the pot by action
-// CLOCK=<frame> BREATH_AT=<normalised time> start it where a running game is; HUMAN and HUMAN_EASE as in hand.hpp
+// CLOCK=<frame> BREATH_AT=<normalised time> start it where a running game is
+// the hand is the one in settings.txt beside the net, or HUMAN
 #include "cuda_env.hpp"
 #include "ppo_cuda.hpp"
 #include "train.hpp"
@@ -26,7 +27,9 @@ int main(int argc, char **argv) {
         start_at(c, std::atoi(now), float(std::atof(breath)));
     }
     Env env(c, n);
-    const HumanHand human = human_hand();
+    Settings set = settings_of(argv[1]);
+    set.built(HOLD, MOUSE, VIEW);
+    const HumanHand human = human_hand(set);
     PpoCuda ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, std::random_device{}());
     ppo.load(argv[1]);
     const Start first{c.in[0], c.frameIn[0], {}};

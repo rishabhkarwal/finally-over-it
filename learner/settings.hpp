@@ -1,0 +1,189 @@
+// every number a training run can be given, with its default
+// a file holds one `name value` a line; SETTINGS=<file> names it, and an environment variable of the same name wins
+#pragma once
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include "ppo.hpp"
+
+struct Settings {
+    // the learner; a hidden width of 0 is the checkpoint's own, or 256
+    goi::PpoConfig ppo{.inputs = 0, .actions = 2, .hidden = 0, .entropy = 3e-3f};
+    int halves = -1;      // half-precision products: 1 on, 0 off, -1 whichever is faster on this machine
+    int steps = 32;       // actions of each world in a round
+    float kl_goal = 0.0f; // above 0, the learning rate moves by itself to keep a round's KL near it
+    std::string teacher;  // another net to copy instead of learning from the reward
+
+    // the game's clock where CLIMB and STARTS were made
+    int clock = -1;
+    float breath_at = -1.0f;
+    std::string climb;       // moves of a known climb to race: ground pays the time that climb took to cover it
+    float imitate = 0.0f;    // weight of the pull towards what CLIMB did
+    std::string drill;       // "<from> <to>": practice keeps to these seconds of CLIMB
+    std::string starts;      // moves of a known climb whose states are practised from, without racing it
+    float whole = -1.0f;     // share of the worlds that climb from the level start; -1 is 1/3 with STARTS, else 1/4
+    int seek = 0;            // 1 practises most where success is neither sure nor hopeless, instead of evenly
+    float near_path = 5.0f;  // m; with STARTS, own starts are kept this close to its path
+    float kept_speed = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
+
+    float time_cost = 0.06f; // reward lost a second, without CLIMB
+    float pace_pay = 0.0f;   // reward for each second STARTS took over new ground, instead of 0.1 a metre
+    float fast_pay = 0.0f;   // reward for each second saved on STARTS over a split
+    int split = 240;         // game steps of that climb in a split
+    std::string teach;       // files of traced runs whose poses pay extra
+    double teach_for = 2e9;  // actions over which that extra falls to 0
+
+    float lost = 10.0f; // m off the route that end a try: the ground right of the mountain reads as s = 194
+    float fall = 20.0f; // m below the best that end a try, at the price of never moving again
+    float gain = 12.0f; // m of progress that make a practice start a success, as a win does
+    int stall = 1200;   // game steps without new ground that end a try as a fall does
+    int practice = 800; // game steps before a practice try is cut off
+
+    int human = -1;          // the hand's delay in actions; -1 lets the policy move the mouse itself
+    float human_ease = 1.0f; // times a person's limits
+    float human_mm = 0.176f; // of hand for one mouse unit: an 800 DPI mouse at the top of the game's slider
+
+    // fixed when the trainer is built, and 0 in a file that does not say; a net plays only as it was trained
+    int hold_frames = 0;
+    float mouse_scale = 0.0f;
+    int inputs = 0;
+
+    template <class F> void each(const F &f) {
+        f("HIDDEN", ppo.hidden), f("EPOCHS", ppo.epochs), f("MINIBATCH", ppo.minibatch);
+        f("LEARNING_RATE", ppo.learning_rate), f("GAMMA", ppo.gamma), f("LAMBDA", ppo.lambda), f("CLIP", ppo.clip);
+        f("ENTROPY", ppo.entropy), f("VALUE_WEIGHT", ppo.value_weight), f("MAX_GRAD_NORM", ppo.max_grad_norm);
+        f("TARGET_KL", ppo.target_kl), f("BOUND", ppo.bound), f("HALVES", halves), f("STEPS", steps);
+        f("KL_GOAL", kl_goal), f("TEACHER", teacher);
+        f("CLOCK", clock), f("BREATH_AT", breath_at), f("CLIMB", climb), f("IMITATE", imitate), f("DRILL", drill);
+        f("STARTS", starts), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path), f("KEPT_SPEED", kept_speed);
+        f("TIME_COST", time_cost), f("PACE_PAY", pace_pay), f("FAST_PAY", fast_pay), f("SPLIT", split);
+        f("TEACH", teach), f("TEACH_FOR", teach_for);
+        f("LOST", lost), f("FALL", fall), f("GAIN", gain), f("STALL", stall), f("PRACTICE", practice);
+        f("HUMAN", human), f("HUMAN_EASE", human_ease), f("HUMAN_MM", human_mm);
+        f("HOLD_FRAMES", hold_frames), f("MOUSE_SCALE", mouse_scale), f("INPUTS", inputs);
+    }
+
+    template <class T> static void read(const std::string &name, const std::string &text, T &to) {
+        if constexpr (std::is_same_v<T, std::string>) {
+            to = text;
+        } else {
+            char *end = nullptr;
+            errno = 0;
+            double x = 0;
+            if constexpr (std::is_same_v<T, int>) {
+                const long whole = std::strtol(text.c_str(), &end, 10);
+                to = int(whole), x = double(whole) - double(to);
+            } else if constexpr (std::is_same_v<T, float>) {
+                to = std::strtof(text.c_str(), &end), x = double(to);
+            } else {
+                to = std::strtod(text.c_str(), &end), x = to;
+            }
+            // x is what an int lost, or the number itself
+            if (text.empty() || *end || errno || !std::isfinite(x) || (std::is_same_v<T, int> && x != 0)) {
+                throw std::runtime_error(name + " is not a number it can be: " + text);
+            }
+        }
+    }
+    void load(const std::string &path) {
+        std::ifstream file(path);
+        if (!file) {
+            throw std::runtime_error("cannot open " + path);
+        }
+        for (std::string line; std::getline(file, line);) {
+            const size_t gap = line.find(' ');
+            if (line.empty() || line[0] == '#') {
+                continue;
+            }
+            const std::string name = line.substr(0, gap);
+            bool known = false;
+            each([&](const char *one, auto &value) {
+                if (name == one) {
+                    known = true, read(name, gap == std::string::npos ? "" : line.substr(gap + 1), value);
+                }
+            });
+            if (!known) {
+                throw std::runtime_error(path + " sets " + name + ", which is no setting");
+            }
+        }
+    }
+    void environment() {
+        each([](const char *name, auto &value) {
+            // an empty variable is one that is not set
+            if (const char *text = std::getenv(name); text && *text) {
+                read(name, text, value);
+            }
+        });
+        check();
+    }
+    void check() const {
+        const auto need = [](bool ok, const char *what) {
+            if (!ok) {
+                throw std::runtime_error(what);
+            }
+        };
+        need(ppo.hidden >= 0 && ppo.epochs > 0 && ppo.minibatch > 0 && steps > 0 && split > 0 && stall > 0 &&
+                 practice > 0,
+             "EPOCHS, MINIBATCH, STEPS, SPLIT, STALL and PRACTICE are above 0, HIDDEN at least 0");
+        need(ppo.gamma > 0 && ppo.gamma < 1 && ppo.lambda >= 0 && ppo.lambda <= 1,
+             "GAMMA is above 0 and below 1, LAMBDA 0 to 1");
+        need(whole <= 1, "WHOLE is a share, at most 1");
+        need(climb.empty() || starts.empty(), "CLIMB already practises from its states; leave out STARTS");
+        need((climb.empty() && starts.empty()) || (clock >= 0 && breath_at >= 0),
+             "CLIMB and STARTS need the CLOCK and BREATH_AT they were made for");
+        need(!climb.empty() || (imitate == 0 && drill.empty()), "IMITATE and DRILL need a CLIMB");
+        need(!starts.empty() || (pace_pay <= 0 && fast_pay <= 0), "PACE_PAY and FAST_PAY need STARTS");
+    }
+    // refuse a file made by a trainer that was built another way, then note how this one was built
+    void built(int hold, float mouse, int view) {
+        if ((hold_frames && hold_frames != hold) || (mouse_scale != 0 && mouse_scale != mouse) ||
+            (inputs && inputs != view)) {
+            throw std::runtime_error("the settings are for HOLD_FRAMES " + std::to_string(hold_frames) +
+                                     ", MOUSE_SCALE " + std::to_string(mouse_scale) + " and " + std::to_string(inputs) +
+                                     " inputs; this program has " + std::to_string(hold) + ", " +
+                                     std::to_string(mouse) + " and " + std::to_string(view));
+        }
+        hold_frames = hold, mouse_scale = mouse, inputs = view;
+    }
+    void save(const std::string &path) {
+        std::ofstream file(path + ".part");
+        file.precision(17);
+        each([&](const char *name, auto &value) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::string>) {
+                if (!value.empty()) {
+                    file << name << ' ' << value << '\n';
+                }
+            } else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, float>) {
+                char text[32];
+                std::snprintf(text, sizeof text, "%.9g", double(value)), file << name << ' ' << text << '\n';
+            } else {
+                file << name << ' ' << value << '\n';
+            }
+        });
+        file.close();
+        if (!file || std::rename((path + ".part").c_str(), path.c_str())) {
+            throw std::runtime_error("cannot write " + path);
+        }
+    }
+};
+
+// of a training run
+inline Settings read_settings() {
+    Settings s;
+    if (const char *path = std::getenv("SETTINGS"); path && *path) {
+        s.load(path);
+    }
+    return s.environment(), s;
+}
+// of the run that made this net, so it is played as it was trained; an older net has no such file
+inline Settings settings_of(const std::string &net) {
+    Settings s;
+    if (const auto path = std::filesystem::path(net).parent_path() / "settings.txt"; std::filesystem::exists(path)) {
+        s.load(path.string());
+    }
+    return s.environment(), s;
+}

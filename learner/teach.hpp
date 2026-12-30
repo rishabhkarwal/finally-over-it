@@ -14,8 +14,8 @@ struct Teach {
     using Pose = std::array<float, 4>; // pot x, y, then the head from the pot; NaN where the run teaches nothing
     std::vector<std::vector<Pose>> runs;
     // names of files with a Pose a metre, separated by spaces
-    explicit Teach(const char *files) {
-        std::istringstream names(files ? files : "");
+    explicit Teach(const std::string &files) {
+        std::istringstream names(files);
         for (std::string name; names >> name;) {
             std::FILE *f = std::fopen(name.c_str(), "rb");
             std::vector<Pose> run;

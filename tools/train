@@ -1,6 +1,7 @@
 #!/bin/bash
 # train on the fastest hardware here: an NVIDIA card, an Apple silicon GPU, else the processor; builds what it needs
 # usage: tools/train <run dir> <minutes> <worlds> <frames.bin>...   BACKEND=cuda|metal|cpu overrides the choice
+# settings are in learner/settings.hpp: SETTINGS=<file> with one `name value` a line, or environment variables, which win
 set -euo pipefail
 cd "$(dirname "$0")/.."
 card=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n 1 | tr -d '. ') || card=

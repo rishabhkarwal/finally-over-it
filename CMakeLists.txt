@@ -171,6 +171,10 @@ add_executable(hand_gate tests/hand_gate.cpp)
 target_link_libraries(hand_gate PRIVATE goi_compact goi_learner)
 add_test(NAME hand_gate COMMAND hand_gate)
 
+add_executable(settings_gate tests/settings_gate.cpp)
+target_link_libraries(settings_gate PRIVATE goi_compact goi_learner)
+add_test(NAME settings_gate COMMAND settings_gate)
+
 add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
 

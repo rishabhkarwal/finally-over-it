@@ -2,9 +2,9 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include "settings.hpp"
 #include "view.hpp"
 
 // speed: 5 to 8 a step gives the world record's fastest swings (37 m/s at the 99th percentile), above 12 gains nothing
@@ -69,28 +69,19 @@ struct HumanHand {
     }
 };
 
-// HUMAN=<delay in actions> plays through the hand; HUMAN_EASE=<times> loosens its limits, 1 for a person's own;
-// HUMAN_MM=<mm> is the hand's way for one mouse unit: twice the game's sensitivity is half the mm
-inline HumanHand human_hand() {
-    HumanHand hand;
-    if (const char *delay = std::getenv("HUMAN")) {
-        hand.delay = std::stoi(delay);
-        if (hand.delay < 0 || hand.delay > HAND_DELAY) {
-            throw std::runtime_error("HUMAN is the delay in actions, 0 to " + std::to_string(HAND_DELAY));
-        }
+// HUMAN is the delay in actions; HUMAN_EASE loosens the limits, 1 is a person; HUMAN_MM is the hand's way for one
+// mouse unit: twice the game's sensitivity is half the mm
+inline HumanHand human_hand(const Settings &s) {
+    if (s.human < -1 || s.human > HAND_DELAY) {
+        throw std::runtime_error("HUMAN is the delay in actions, 0 to " + std::to_string(HAND_DELAY) +
+                                 ", or -1 for none");
     }
-    if (const char *ease = std::getenv("HUMAN_EASE")) {
-        hand.ease = std::stof(ease);
-        if (!(hand.ease > 0.0f) || hand.delay < 0) {
-            throw std::runtime_error("HUMAN_EASE is above 0 and needs HUMAN");
-        }
+    if (!(s.human_ease > 0.0f) || !(s.human_mm > 0.0f && s.human_mm <= HAND_MM_MOST)) {
+        throw std::runtime_error("HUMAN_EASE and HUMAN_MM are above 0, HUMAN_MM at most " +
+                                 std::to_string(HAND_MM_MOST));
     }
-    if (const char *mm = std::getenv("HUMAN_MM")) {
-        hand.mm = std::stof(mm);
-        if (!(hand.mm > 0.0f && hand.mm <= HAND_MM_MOST) || hand.delay < 0) {
-            throw std::runtime_error("HUMAN_MM is above 0, at most " + std::to_string(HAND_MM_MOST) +
-                                     ", and needs HUMAN");
-        }
+    if (s.human < 0 && (s.human_ease != 1.0f || s.human_mm != HAND_MM)) {
+        throw std::runtime_error("HUMAN_EASE and HUMAN_MM need HUMAN");
     }
-    return hand;
+    return {s.human, s.human_ease, s.human_mm};
 }
