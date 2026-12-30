@@ -7,6 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -36,6 +37,7 @@ constexpr int STRETCH = 5;         // bins, 20 m of route; with STARTS every str
 constexpr float NEAR_PATH = 5.0f;  // with STARTS, own starts are kept this close to the known climb's path
 constexpr float KEPT_SPEED = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
 #include "clock.hpp"
+#include "teach.hpp"
 
 struct Archive {
     std::vector<std::vector<Start>> bin{BINS_KEPT};
@@ -126,6 +128,7 @@ template <class Learner> struct Eyes {
 struct Climb {
     std::vector<float> reached;      // the action at which it first reached each metre of the route
     std::vector<float> seen, action; // what it saw before each action, and the action
+    std::vector<float> at;           // how far along the route it was then
 };
 
 // play a climb's moves, keeping its states as starts
@@ -149,7 +152,7 @@ inline Climb follow(const Captures &c, const Start &first, const char *path, Arc
     float best = 0.0f;
     for (; !won && s < moves.size(); ++s) {
         const View &v = env.views()[0];
-        climb.seen.insert(climb.seen.end(), v.v, v.v + VIEW);
+        climb.seen.insert(climb.seen.end(), v.v, v.v + VIEW), climb.at.push_back(v.progress);
         climb.action.insert(climb.action.end(), {moves[s].x / MOUSE, moves[s].y / MOUSE});
         // a start from this climb goes on with the moves that were on their way
         for (int k = 0; delay >= 0 && k <= delay; ++k) {
@@ -290,8 +293,15 @@ template <class Learner> int train(int argc, char **argv) {
         known = follow(c, first, path, raced), pace = known.reached;
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
     }
+    std::vector<View> shown; // what the climb of STARTS saw
+    float shown_near = 0;
     if (along) {
-        follow(c, first, along, raced, false);
+        const Climb climb = follow(c, first, along, raced, false);
+        shown.resize(climb.seen.size() / VIEW);
+        for (size_t k = 0; k < shown.size(); ++k) {
+            std::copy_n(&climb.seen[k * VIEW], VIEW, shown[k].v);
+            shown[k].progress = climb.at[k];
+        }
         std::printf("practising from %d parts of a known climb\n", raced.filled());
     }
     if (const char *weight = std::getenv("IMITATE")) {
@@ -315,6 +325,21 @@ template <class Learner> int train(int argc, char **argv) {
     std::vector<int> still(size_t(n), 0); // actions since the last new ground
     std::vector<int> clock(size_t(n), 0); // the game's frame
     const HumanHand human = human_hand();
+    // TEACH="<file> ..." pays extra for new ground taken in the pose a traced run had there; the extra falls to 0 over
+    // TEACH_FOR actions, counted across resumes in taught.txt, and the net is on its own from then on
+    const Teach teach(std::getenv("TEACH"));
+    const double teach_for = std::getenv("TEACH_FOR") ? std::atof(std::getenv("TEACH_FOR")) : 2e9;
+    const std::string count = dir + "/taught.txt";
+    double taught = 0;
+    if (std::ifstream file(count); file && !(file >> taught)) {
+        throw std::runtime_error(count + " is damaged");
+    }
+    for (const View &v : shown) {
+        shown_near += teach.near(v) / float(shown.size());
+    }
+    if (!teach.runs.empty()) {
+        std::printf("the known climb gets %.2f of the teachers' extra\n", double(shown_near));
+    }
     // DRILL="<from> <to>": practice keeps to the ground the climb covered between these seconds of it
     float drill[2] = {0, INFINITY};
     if (const char *part = std::getenv("DRILL")) {
@@ -406,6 +431,7 @@ template <class Learner> int train(int argc, char **argv) {
     goi::Rollout r(STEPS, n, ppo.config);
     for (int round = 0; seconds(began) < minutes * 60; ++round) {
         double simTime = 0, rewards = 0;
+        const float fade = teach.runs.empty() ? 0.0f : float(std::max(0.0, 1 - taught / teach_for));
         const Clock::time_point turn = Clock::now();
         // each part plays its rollout at its own pace, so the others keep the GPU busy while one waits
         std::mutex shared; // guards the archive, the tallies, the random numbers and the env's copies
@@ -457,7 +483,9 @@ template <class Learner> int train(int argc, char **argv) {
                         (pace.empty() ? ground * 0.1f
                                       : 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f)) -
                         cost;
-                    r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
+                    const float extra =
+                        fade > 0 && !bad && ground > 0 ? TEACH_PAY * fade * ground * teach.near(v) : 0.0f;
+                    r.reward[at + i] = bad ? 0.0f : paid + extra + (finished ? 5.0f : 0.0f);
                     rewards += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
                     still[i] = fresh ? 0 : still[i] + 1;
@@ -544,7 +572,7 @@ template <class Learner> int train(int argc, char **argv) {
         if constexpr (Eyes<Learner>::SHARED_VIEWS) {
             ppo.close();
         }
-        actions += long(n) * STEPS;
+        actions += long(n) * STEPS, taught += double(n) * STEPS;
         const double rollout = seconds(turn);
         const goi::PpoStats u = ppo.update(r);
         const double whole = seconds(turn);
@@ -585,6 +613,9 @@ template <class Learner> int train(int argc, char **argv) {
         std::puts(line), std::fflush(stdout), std::fprintf(log, "%s\n", line), std::fflush(log);
         if (round % 10 == 9) {
             ppo.save(net), archive.save(kept);
+            if (!teach.runs.empty() && !(std::ofstream(count) << taught << std::endl)) {
+                throw std::runtime_error("cannot write " + count);
+            }
             std::string row = "success by bin:";
             for (int b = 0; b < BINS_KEPT; ++b) {
                 if (!archive.bin[size_t(b)].empty()) {
