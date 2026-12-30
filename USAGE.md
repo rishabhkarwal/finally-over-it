@@ -92,7 +92,7 @@ With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 | File | Contents |
 |---|---|
 | `ppo.bin` | The network. Every other tool takes this file |
-| `archive.bin` | Places to practise from |
+| `archive.bin` | Places to practise from. One from an older trainer is refused: delete it, and the network carries on without it |
 | `log.csv` | One line a round |
 | `best.moves`, `best.pot` | The fastest climb so far, once one has finished |
 | `taught.txt` | How far `TEACH` has faded, if used |
@@ -142,7 +142,10 @@ All settings are environment variables in front of the command, as above.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `STARTS=<climb.moves>` | None | Practises from places along a known climb, spread evenly over the route. A third of the games still begin at the bottom. It doesn't copy the climb's moves. I recommend it for every run |
+| `STARTS="<climb.moves> ..."` | None | Practises from places along one or more known climbs, spread evenly over the route. A third of the games still begin at the bottom. It doesn't copy the climbs' moves. I recommend it for every run |
+| `RUN_UP` | 0 | With `STARTS`: each start first plays up to this many seconds of its climb with a small error in the moves, so no two are the same. Those that fall or lose the path are dropped. Try 1 |
+| `SMALL_ERROR`, `LARGE_ERROR` | 0.5, 2 | The size of that error, in mouse units a step. A person's hand manages about 12 |
+| `EXACT`, `LARGE_SHARE` | 0.2, 0.2 | The share of starts with no error and with the large one. The rest have the small one |
 | `CLIMB=<climb.moves>` | None | Races a known climb: its places are starts, and the reward is time gained on it. Not together with `STARTS` |
 | `DRILL="<from> <to>"` | Everywhere | With `CLIMB`: keeps practice between these seconds of it |
 

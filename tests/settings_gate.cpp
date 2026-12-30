@@ -29,7 +29,8 @@ constexpr const char *DEFAULTS =
     "SEED -1\nHIDDEN 0\nEPOCHS 4\nMINIBATCH 16384\nLEARNING_RATE 0.000300000014\nGAMMA 0.995000005\n"
     "LAMBDA 0.949999988\nCLIP 0.200000003\nENTROPY 0.00300000003\nVALUE_WEIGHT 0.5\n"
     "MAX_GRAD_NORM 0.5\nTARGET_KL 0.0299999993\nBOUND 0\nHALVES -1\nSTEPS 32\nKL_GOAL 0\n"
-    "CLOCK -1\nBREATH_AT -1\nIMITATE 0\nWHOLE -1\nSEEK 0\nNEAR_PATH 5\nKEPT_SPEED 6\n"
+    "CLOCK -1\nBREATH_AT -1\nIMITATE 0\nRUN_UP 0\nSMALL_ERROR 0.5\nLARGE_ERROR 2\n"
+    "EXACT 0.200000003\nLARGE_SHARE 0.200000003\nWHOLE -1\nSEEK 0\nNEAR_PATH 5\nKEPT_SPEED 6\n"
     "TIME_COST 0.0599999987\nWIN_PAY 5\nFALL_PAY 0\nPACE_PAY 0\nWIDE 4\nMOST_PAY 1.5\nFAST_PAY 0\nSPLIT 240\n"
     "POSE_PAY 0\n"
     "LOST 10\nFALL 20\nGAIN 12\nSTALL 1200\nPRACTICE 800\nHUMAN -1\nHUMAN_EASE 1\n"
@@ -70,9 +71,16 @@ int main() {
               }),
               "accepts " + line);
     };
-    for (const char *line : {"LAMDA 0.5", "LAMBDA", "LAMBDA x", "LAMBDA 0.5 0.6", "LAMBDA nan", "STEPS 1.5", "STEPS 0",
-                             "STEPS 99999999999", "GAMMA 1", "PACE_PAY 1.5", "IMITATE 1", "HUMAN 9", "HUMAN_EASE 2",
-                             "STARTS some.moves", "SEED -2", "PATHS paths.bin", "POSE_PAY 0.5", "WIDE 0"}) {
+    for (const char *line : {"LAMDA 0.5",    "LAMBDA",
+                             "LAMBDA x",     "LAMBDA 0.5 0.6",
+                             "LAMBDA nan",   "STEPS 1.5",
+                             "STEPS 0",      "STEPS 99999999999",
+                             "GAMMA 1",      "PACE_PAY 1.5",
+                             "IMITATE 1",    "HUMAN 9",
+                             "HUMAN_EASE 2", "STARTS some.moves",
+                             "SEED -2",      "PATHS paths.bin",
+                             "POSE_PAY 0.5", "WIDE 0",
+                             "RUN_UP 1",     "EXACT 0.9"}) {
         refuses(line);
     }
     check(refused([&] { Settings().load((dir / "none").string()); }), "accepts a file that is not there");

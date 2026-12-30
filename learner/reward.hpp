@@ -46,6 +46,12 @@ struct Reward {
         }
         return t;
     }
+    // where the human seconds left are known already
+    static Try begin(float left) {
+        Try t;
+        t.last = t.best = t.from = left;
+        return t;
+    }
     // human seconds of new ground, fewer the further it is from every path; the win brings all that were left
     float climbed(Try &t, float x, float y, float vx, float vy, bool won) const {
         if (won) {

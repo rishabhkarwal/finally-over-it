@@ -24,10 +24,13 @@ struct Settings {
     // the game's clock where CLIMB and STARTS were made
     int clock = -1;
     float breath_at = -1.0f;
-    std::string climb;       // moves of a known climb to race: ground pays the time that climb took to cover it
-    float imitate = 0.0f;    // weight of the pull towards what CLIMB did
-    std::string drill;       // "<from> <to>": practice keeps to these seconds of CLIMB
-    std::string starts;      // moves of a known climb whose states are practised from, without racing it
+    std::string climb;    // moves of a known climb to race: ground pays the time that climb took to cover it
+    float imitate = 0.0f; // weight of the pull towards what CLIMB did
+    std::string drill;    // "<from> <to>": practice keeps to these seconds of CLIMB
+    std::string starts;   // moves of known climbs whose states are practised from, without racing them
+    float run_up = 0.0f;  // s; above 0, a start plays up to this much of its climb first, with an error in the moves
+    float small_error = 0.5f, large_error = 2.0f; // of a move a step, in mouse units; the hand's most is 12
+    float exact = 0.2f, large_share = 0.2f;       // of the starts without an error and with the large one
     float whole = -1.0f;     // share of the worlds that climb from the level start; -1 is 1/3 with STARTS, else 1/4
     int seek = 0;            // 1 practises most where success is neither sure nor hopeless, instead of evenly
     float near_path = 5.0f;  // m; with STARTS, own starts are kept this close to its path
@@ -68,7 +71,9 @@ struct Settings {
         f("TARGET_KL", ppo.target_kl), f("BOUND", ppo.bound), f("HALVES", halves), f("STEPS", steps);
         f("KL_GOAL", kl_goal), f("TEACHER", teacher);
         f("CLOCK", clock), f("BREATH_AT", breath_at), f("CLIMB", climb), f("IMITATE", imitate), f("DRILL", drill);
-        f("STARTS", starts), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path), f("KEPT_SPEED", kept_speed);
+        f("STARTS", starts), f("RUN_UP", run_up), f("SMALL_ERROR", small_error), f("LARGE_ERROR", large_error);
+        f("EXACT", exact), f("LARGE_SHARE", large_share), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path),
+            f("KEPT_SPEED", kept_speed);
         f("TIME_COST", time_cost), f("WIN_PAY", win_pay), f("FALL_PAY", fall_pay);
         f("PATHS", paths), f("PACE_PAY", pace_pay), f("WIDE", wide), f("MOST_PAY", most_pay);
         f("FAST_PAY", fast_pay), f("SPLIT", split), f("TEACH", teach), f("POSE_PAY", pose_pay);
@@ -145,6 +150,9 @@ struct Settings {
         need(climb.empty() || starts.empty(), "CLIMB already practises from its states; leave out STARTS");
         need((climb.empty() && starts.empty() && teach.empty()) || (clock >= 0 && breath_at >= 0),
              "CLIMB, STARTS and TEACH need the CLOCK and BREATH_AT they were made for");
+        need(run_up >= 0 && (run_up == 0 || !starts.empty()), "RUN_UP is at least 0 and needs STARTS");
+        need(small_error >= 0 && large_error >= 0 && exact >= 0 && large_share >= 0 && exact + large_share <= 1,
+             "SMALL_ERROR and LARGE_ERROR are at least 0, EXACT and LARGE_SHARE shares of at most 1 together");
         need(!climb.empty() || (imitate == 0 && drill.empty()), "IMITATE and DRILL need a CLIMB");
         need(paths.empty() == (pace_pay <= 0) && (!paths.empty() || (fast_pay <= 0 && teach.empty())),
              "PATHS needs a PACE_PAY, and PACE_PAY, FAST_PAY and TEACH need PATHS");

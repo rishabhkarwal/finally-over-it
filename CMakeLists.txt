@@ -192,3 +192,10 @@ target_link_libraries(live PRIVATE goi_compact goi_learner)
 add_executable(train_cpu learner/train.cpp)
 target_include_directories(train_cpu PRIVATE backends/cpu)
 target_link_libraries(train_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
+
+add_executable(starts_gate tests/starts_gate.cpp)
+target_include_directories(starts_gate PRIVATE backends/cpu)
+target_link_libraries(starts_gate PRIVATE goi_lanes goi_learner Threads::Threads)
+add_test(NAME starts_gate COMMAND starts_gate recs/gate_caps/h0.bin recs/paths.bin recs/paths/01.moves
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(starts_gate PROPERTIES SKIP_RETURN_CODE 77)
