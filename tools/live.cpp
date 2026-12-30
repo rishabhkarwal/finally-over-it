@@ -2,7 +2,7 @@
 // usage: live <ppo.bin> <opening.bin> <port> <level start capture>   GREEDY=1 takes the mean
 // HOLD=2 is for a net trained on 60 choices a second; the default is 4, for 30
 // PLAN=<script> pauses after the opening while the script finds a climb; the net takes over if the game leaves it
-// it writes run_logs/show/live_{moves,pot,bodies}.bin: mouse and bodies by step, and the pot by action
+// it writes live_{moves,pot,bodies}.bin to OUT, or run_logs/show: mouse and bodies by step, and the pot by action
 #include <string>
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
@@ -158,7 +158,8 @@ int main(int argc, char **argv) {
     if (argc != 5) {
         return std::puts("usage: live <ppo.bin> <opening.bin> <port> <level start capture>"), 2;
     }
-    const char *hold = std::getenv("HOLD");
+    const char *hold = std::getenv("HOLD"), *out = std::getenv("OUT");
+    const std::string show = out != nullptr ? out : "run_logs/show";
     const int HOLD = hold != nullptr ? int(std::strtol(hold, nullptr, 10)) : 4; // frames an action
     if (HOLD < 1) {
         throw std::runtime_error("HOLD is the number of physics steps an action is held: 2 or 4");
@@ -218,7 +219,7 @@ int main(int argc, char **argv) {
     game.begin({std::istreambuf_iterator<char>(splits), {}});
     const char *ghost = std::getenv("GHOST");
     game.ghost(ghost != nullptr && *ghost != '\0' ? std::filesystem::absolute(ghost).string() : "",
-               std::filesystem::absolute("run_logs/show/live_ghost.bin").string());
+               std::filesystem::absolute(show + "/live_ghost.bin").string());
 
     World w = c.in[0];
     Frame f = c.frameIn[0];
@@ -226,10 +227,11 @@ int main(int argc, char **argv) {
     view(c.lv, c.fl, route.data(), int(route.size()), w, f, want);
     float gap = 0.0f, x[VIEW], a[2], logp, value;
     double thought = 0;
-    std::FILE *moves = std::fopen("run_logs/show/live_moves.bin", "wb"),
-              *pots = std::fopen("run_logs/show/live_pot.bin", "wb"),
-              *bodies = std::fopen("run_logs/show/live_bodies.bin", "wb");
-    std::FILE *xs = std::fopen("run_logs/show/live_x.bin", "wb"), *ns = std::fopen("run_logs/show/live_pose.bin", "wb");
+    std::FILE *moves = std::fopen((show + "/live_moves.bin").c_str(), "wb"),
+              *pots = std::fopen((show + "/live_pot.bin").c_str(), "wb"),
+              *bodies = std::fopen((show + "/live_bodies.bin").c_str(), "wb");
+    std::FILE *xs = std::fopen((show + "/live_x.bin").c_str(), "wb"),
+              *ns = std::fopen((show + "/live_pose.bin").c_str(), "wb");
     if ((moves == nullptr) || (pots == nullptr) || (bodies == nullptr) || (xs == nullptr) || (ns == nullptr)) {
         throw std::runtime_error("cannot write the climb");
     }
@@ -291,15 +293,17 @@ int main(int argc, char **argv) {
                 throw std::runtime_error("cannot write the climb");
             }
             // the next run overwrites live_*, so every win is kept for REPLAY
-            char name[80];
-            std::snprintf(name, sizeof name, "run_logs/show/wins/%.2f_clock%ld", double(s + 1) * HOLD / RATE, start);
-            std::filesystem::create_directories("run_logs/show/wins");
+            const std::string wins = show + "/wins";
+            char file_name[40];
+            std::snprintf(file_name, sizeof file_name, "/%.2f_clock%ld", double(s + 1) * HOLD / RATE, start);
+            const std::string name = wins + file_name;
+            std::filesystem::create_directories(wins);
             for (const auto &[from, to] :
                  {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"}, std::pair{"ghost.bin", ".ghost"}}) {
-                std::filesystem::copy_file(std::string("run_logs/show/live_") + from, std::string(name) + to,
+                std::filesystem::copy_file(show + "/live_" + from, name + to,
                                            std::filesystem::copy_options::overwrite_existing);
             }
-            std::printf("kept as %s.moves\n", name);
+            std::printf("kept as %s.moves\n", name.c_str());
             return 0;
         }
     }

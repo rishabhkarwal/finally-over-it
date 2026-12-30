@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""let a net climb the real game N times and log each result
+
+usage: HOLD=2 tools/eval <ppo.bin> <climbs> <out dir> <instances, such as 1,2,3>
+it carries on after a stop, and plays one climb at a time in each instance
+"""
+
+import os
+import plistlib
+import queue
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GAME = "net.Foddy.GettingOverIt"
+CLOCK, LOAD_IN, RATE = "2177", 656, 120
+# clip_check's clock tables end after 8,000 steps
+LONGEST = 7900
+
+
+def biggest_fall(pots: bytes) -> tuple[float, float, float]:
+    """top height, and where the biggest drop began and ended"""
+    peak = high = low = float("-inf")
+    for _, y in struct.iter_unpack("<2f", pots):
+        peak = max(peak, y)
+        if high == float("-inf") or peak - y > high - low:
+            high, low = peak, y
+    return peak, high, low
+
+
+def clip(moves: Path) -> tuple[int, bool]:
+    """the simulator's win step (-1 for none), and whether the climb stays out of solids"""
+    data = moves.read_bytes()
+    # a climb that stops at the win needs some moves after it
+    judged = moves.with_suffix(".judged")
+    judged.write_bytes((data + data[-8:] * 60)[: LONGEST * 8])
+    command = ["nice", "-n", "20", "build/clip_check", CLOCK, "recs/start.bin", str(judged)]
+    out = subprocess.run(command, check=False, cwd=ROOT, capture_output=True, text=True).stdout
+    judged.unlink()
+    found = re.search(r"win step (-?\d+), overflow (\d+).*in (\d+) steps; a shape's.*in (\d+) steps", out, re.DOTALL)
+    if not found:
+        sys.exit(f"clip_check gave no result for {moves}: {out}")
+    step, *bad = map(int, found.groups())
+    return step, not any(bad)
+
+
+def play(net: Path, out: Path, n: int, free: queue.Queue[int]) -> str:
+    """climb n in the real game, judged, as a line of the table"""
+    log, moves, pots = out / f"{n}.log", out / f"{n}.moves", out / f"{n}.pot"
+    instance = free.get()
+    show = out / f"instance_{instance}"
+    show.mkdir(exist_ok=True)
+    env = os.environ | {"LIVE": "1", "GHOST": "", "INSTANCE": str(instance), "OUT": str(show)}
+    try:
+        with log.open("w") as f:
+            code = subprocess.run(
+                ["bash", "tools/play", str(net)], check=False, cwd=ROOT, env=env, stdout=f, stderr=f
+            ).returncode
+        text = log.read_text()
+        won = "won after" in text
+        if (not won and "no win in" not in text) or won != (code == 0):
+            raise RuntimeError(f"climb {n} did not finish; see {log}")
+        shutil.copy(show / "live_moves.bin", moves)
+        shutil.copy(show / "live_pot.bin", pots)
+    finally:
+        free.put(instance)
+    step, clean = clip(moves)
+    if won != (step > 0):
+        print(f"climb {n}: the game and the simulator disagree on the win", file=sys.stderr)
+    seconds = f"{(step + LOAD_IN) / RATE:.2f}" if won and step > 0 else "-"
+    top, high, low = biggest_fall(pots.read_bytes())
+    return f"{n}\t{int(won)}\t{seconds}\t{top:.1f}\t{high:.1f}\t{low:.1f}\t{int(clean)}"
+
+
+def main() -> None:
+    if len(sys.argv) != 5:
+        sys.exit(__doc__)
+    net, climbs, out = Path(sys.argv[1]).resolve(), int(sys.argv[2]), Path(sys.argv[3]).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    table = out / "climbs.tsv"
+    if not table.exists():
+        table.write_text("climb\twon\tofficial_s\ttop_y\tfall_from\tfall_to\tclean\n")
+    done = {line.split("\t")[0] for line in table.read_text().splitlines()}
+    free: queue.Queue[int] = queue.Queue()
+    for instance in sys.argv[4].split(","):
+        free.put(int(instance))
+    subprocess.run([sys.executable, "tools/splits.py"], check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
+    # all the games share one set of PlayerPrefs, and a win deletes the saved game from it
+    prefs = Path.home() / f"goi_instances/prefs/eval-{time.strftime('%Y%m%d-%H%M%S')}.plist"
+    prefs.parent.mkdir(exist_ok=True)
+    subprocess.run(["defaults", "export", GAME, str(prefs)], check=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    pool = ThreadPoolExecutor(free.qsize())
+    try:
+        waiting = [pool.submit(play, net, out, n, free) for n in range(1, climbs + 1) if str(n) not in done]
+        for climb in as_completed(waiting):
+            with table.open("a") as f:
+                f.write(climb.result() + "\n")
+            print(climb.result(), flush=True)
+    finally:
+        pool.shutdown(cancel_futures=True)
+        subprocess.run(["defaults", "import", GAME, str(prefs)], check=True)
+        now = subprocess.run(["defaults", "export", GAME, "-"], check=True, capture_output=True).stdout
+        same = plistlib.loads(now) == plistlib.loads(prefs.read_bytes())
+        print("prefs restored" if same else f"prefs NOT restored; the copy is {prefs}")
+    rows = [line.split("\t") for line in table.read_text().splitlines()[1:]]
+    print(f"{sum(r[1] == '1' for r in rows)} of {len(rows)} won, {sum(r[6] == '1' for r in rows)} clean")
+
+
+if __name__ == "__main__":
+    main()
