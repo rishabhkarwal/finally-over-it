@@ -481,8 +481,9 @@ def first_move(pool: ProcessPoolExecutor, count: int, fps: float) -> int:
     looked = np.arange(0, count, round(fps / 10))
     seen = np.array(list(pool.map(opening, looked.tolist(), chunksize=8)))
     # starts score 4.1 or more and look 0.05 to 0.16 m off; nothing else in the ten best runs passes 3.4
-    there = np.r_[(seen[:, 0] > 3.8) & (np.hypot(seen[:, 1], seen[:, 2]) < 0.2), False]
-    last = looked[there[:-1] & ~there[1:]]
+    there = np.r_[False, (seen[:, 0] > 3.8) & (np.hypot(seen[:, 1], seen[:, 2]) < 0.2), False]
+    # one look alone is a chance likeness
+    last = looked[there[:-2] & there[1:-1] & ~there[2:]]
     if not len(last):
         raise SystemExit("the video never shows the start of a climb")
     return int(last[np.diff(np.r_[last, count]).argmax()])
