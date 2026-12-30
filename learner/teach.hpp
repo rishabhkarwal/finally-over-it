@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-constexpr float TEACH_PAY = 0.2f; // a metre of new ground in a teacher's exact pose, at first; plain ground pays 0.1
+constexpr float TEACH_PAY = 2.0f; // extra for new ground in a teacher's exact pose, at first, as a share of its pay
 
 struct Teach {
     using Pose = std::array<float, 4>; // pot x, y, then the head from the pot; NaN where the run teaches nothing
