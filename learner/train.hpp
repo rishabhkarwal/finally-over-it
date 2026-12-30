@@ -32,6 +32,8 @@ constexpr float FALL = 20.0f; // a drop this far below the best ends the episode
 constexpr float GAIN = 12.0f; // progress that makes a practice start a success, as a win does
 constexpr int BINS_KEPT = 256, PER_BIN = 32;
 constexpr int STALL = 1200 / HOLD; // actions without new ground that end the episode as a fall does
+constexpr int STRETCH = 5;         // bins, 20 m of route; with STARTS every stretch gets the same practice
+constexpr float NEAR_PATH = 5.0f;  // with STARTS, own starts are kept this close to the known climb's path
 constexpr float KEPT_SPEED = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
 #include "clock.hpp"
 
@@ -127,7 +129,7 @@ struct Climb {
 };
 
 // play a climb's moves, keeping its states as starts
-inline Climb follow(const Captures &c, const Start &first, const char *path, Archive &starts) {
+inline Climb follow(const Captures &c, const Start &first, const char *path, Archive &starts, bool must_win = true) {
     Env env(c, 64);
     Climb climb;
     std::vector<float> &reached = climb.reached;
@@ -168,8 +170,9 @@ inline Climb follow(const Captures &c, const Start &first, const char *path, Arc
             env.save({{0, &keep.emplace_back()}});
         }
     }
-    if (!f || std::fclose(f) || !won) {
-        throw std::runtime_error(std::string(path) + " is missing or does not win");
+    if (!f || std::fclose(f) || moves.empty() || (must_win && !won)) {
+        throw std::runtime_error(std::string(path) +
+                                 (must_win ? " is missing or does not win" : " is missing or empty"));
     }
     return climb;
 }
@@ -288,7 +291,7 @@ template <class Learner> int train(int argc, char **argv) {
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
     }
     if (along) {
-        follow(c, first, along, raced);
+        follow(c, first, along, raced, false);
         std::printf("practising from %d parts of a known climb\n", raced.filled());
     }
     if (const char *weight = std::getenv("IMITATE")) {
@@ -329,13 +332,25 @@ template <class Learner> int train(int argc, char **argv) {
                    ? 0.0f
                    : p * (1 - p) + 0.03f + 0.02f * std::clamp(behind[size_t(b)], 0.0f, 20.0f);
     };
+    std::vector<float> weights(BINS_KEPT, 0.0f);
     const auto weigh = [&] {
         total = 0;
         for (int b = 0; b < BINS_KEPT; ++b) {
-            total += weight(b);
+            float &w = weights[size_t(b)];
+            if (along) {
+                const auto from = raced.bin.begin() + b / STRETCH * STRETCH;
+                const auto open = std::count_if(from, std::min(from + STRETCH, raced.bin.end()),
+                                                [](const auto &starts) { return !starts.empty(); });
+                w = raced.bin[size_t(b)].empty() ? 0.0f : 1.0f / float(open);
+            } else {
+                w = weight(b);
+            }
+            total += w;
         }
     };
-    // a quarter of the worlds climb from the level start; the rest practise where success is neither sure nor hopeless
+    // with STARTS a third of the worlds climb from the level start and the rest are spread evenly over the route;
+    // without, a quarter do and the rest practise where success is neither sure nor hopeless
+    const float whole_climbs = along ? 1.0f / 3 : 0.25f;
     // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
     const auto share = [&](int t) { return t % env.each; };
     const auto begin_at = [&](int t, int old, std::vector<std::pair<int, const Start *>> &restart) {
@@ -343,18 +358,19 @@ template <class Learner> int train(int argc, char **argv) {
         const float place = (float(share(t)) + std::uniform_real_distribution<float>()(ppo.rng)) / float(env.each);
         const Start *from = &first;
         startBin[i] = -1;
-        if (total > 0 && place >= 0.25f) {
-            float pick = (place - 0.25f) / 0.75f * total;
+        if (total > 0 && place >= whole_climbs) {
+            float pick = (place - whole_climbs) / (1 - whole_climbs) * total;
             for (int b = 0; b < BINS_KEPT; ++b) {
                 const auto &fast = raced.bin[size_t(b)];
                 const auto &own = archive.bin[size_t(b)];
                 const auto &have = own.empty() || (!fast.empty() && ppo.rng() % 2) ? fast : own;
-                if (weight(b) == 0) {
+                if (weights[size_t(b)] == 0) {
                     continue;
                 }
                 // what is left of the draw picks the start in its bin, so neighbours share that too
-                startBin[i] = b, from = &have[std::min(size_t(pick / weight(b) * float(have.size())), have.size() - 1)];
-                if ((pick -= weight(b)) < 0) {
+                startBin[i] = b,
+                from = &have[std::min(size_t(pick / weights[size_t(b)] * float(have.size())), have.size() - 1)];
+                if ((pick -= weights[size_t(b)]) < 0) {
                     break;
                 }
             }
@@ -364,10 +380,18 @@ template <class Learner> int train(int argc, char **argv) {
         timed[i] = old != 0, clock[i] = from->f.frame;
         restart.push_back({t, from});
     };
+    const auto on_path = [&](const View &v, int b) {
+        const auto &path = raced.bin[size_t(b)];
+        return !along || std::any_of(path.begin(), path.end(), [&](const Start &s) {
+            return std::hypot(s.v.v[0] - v.v[0], s.v.v[1] - v.v[1]) < NEAR_PATH;
+        });
+    };
     // staggered ages, so the cut-offs do not all land in one rollout
     restart.clear(), weigh();
     for (int t = 0; t < n; ++t) {
-        begin_at(t, int(ppo.rng() % (total > 0 && share(t) * 4 >= env.each ? PRACTICE : EPISODE)), restart);
+        begin_at(t,
+                 int(ppo.rng() % (total > 0 && float(share(t)) >= whole_climbs * float(env.each) ? PRACTICE : EPISODE)),
+                 restart);
     }
     env.restore(restart);
     std::FILE *log = std::fopen((dir + "/log.csv").c_str(), "a");
@@ -461,9 +485,13 @@ template <class Learner> int train(int argc, char **argv) {
                     if (!over && fresh && (floating || speed < KEPT_SPEED) && b >= 0 && b < BINS_KEPT &&
                         clock[i] < latest) {
                         auto &keep = archive.bin[size_t(b)];
-                        if (keep.size() < PER_BIN) {
+                        const bool room = keep.size() < PER_BIN;
+                        if ((!room && ppo.rng() % 256) || !on_path(v, b)) {
+                            continue;
+                        }
+                        if (room) {
                             keepers.push_back({t, &keep.emplace_back()}), keep.back().v = v;
-                        } else if (ppo.rng() % 256 == 0) {
+                        } else {
                             keepers.push_back({t, &keep[ppo.rng() % PER_BIN]});
                         }
                     }
