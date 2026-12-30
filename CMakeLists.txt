@@ -180,6 +180,12 @@ target_link_libraries(paths_gate PRIVATE goi_learner)
 add_test(NAME paths_gate COMMAND paths_gate ${CMAKE_SOURCE_DIR}/recs/paths.bin ${CMAKE_SOURCE_DIR}/recs/paths)
 set_tests_properties(paths_gate PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(reward_gate tests/reward_gate.cpp)
+target_link_libraries(reward_gate PRIVATE goi_compact goi_learner)
+add_test(NAME reward_gate COMMAND reward_gate ${CMAKE_SOURCE_DIR}/recs/paths.bin ${CMAKE_SOURCE_DIR}/recs/paths
+    ${CMAKE_SOURCE_DIR}/run_logs/show/wins)
+set_tests_properties(reward_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
 

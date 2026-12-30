@@ -1,51 +1,86 @@
-// traced runs as teachers: where each held the pot and the hammer head as it came to each metre of the route
+// human climbs as teachers: how each held the pot and the hammer head with so many human seconds left
 #pragma once
 #include <array>
 #include <cmath>
-#include <cstdio>
-#include <sstream>
-#include <stdexcept>
-#include <string>
 #include <vector>
-
-constexpr float TEACH_PAY = 2.0f; // extra for new ground in a teacher's exact pose, at first, as a share of its pay
+#include "paths.hpp"
 
 struct Teach {
-    using Pose = std::array<float, 4>; // pot x, y, then the head from the pot; NaN where the run teaches nothing
-    std::vector<std::vector<Pose>> runs;
-    // names of files with a Pose a metre, separated by spaces
-    explicit Teach(const std::string &files) {
-        std::istringstream names(files);
-        for (std::string name; names >> name;) {
-            std::FILE *f = std::fopen(name.c_str(), "rb");
-            std::vector<Pose> run;
-            for (Pose p; f && std::fread(p.data(), sizeof p, 1, f) == 1;) {
-                run.push_back(p);
+    static constexpr float ROWS = 60,  // poses a human second
+        SHARE = 0.25f,                 // of the pull that the slowest teacher of a split keeps, so every line is taught
+        LEARN = 0.001f;                // how far one try moves what is known of the net
+    using Pose = std::array<float, 4>; // pot x, y, then the head from the pot
+    struct Run {
+        std::vector<Pose> pose;
+        std::vector<float> when, weight; // seconds into the climb at each row, and the pull in each split
+    };
+    std::vector<Run> runs;
+    std::vector<float> met; // for each split, how often the net is as quick as the quickest human
+    float split;            // seconds
+
+    explicit Teach(float split) : split(split) {}
+
+    // the poses of a climb, `second` apart
+    void add(const std::vector<Pose> &climb, float second, const Paths &map) {
+        const size_t rows = size_t(map.whole * ROWS) + 2;
+        met.resize(size_t(map.whole / split) + 1, 0.0f);
+        Run run{std::vector<Pose>(rows), std::vector<float>(rows, 0.0f), {}};
+        float last = map.whole;
+        size_t row = rows; // the last one filled; rows count down to the top
+        for (size_t k = 1; k < climb.size(); ++k) {
+            const auto [x, y, hx, hy] = climb[k];
+            last = map.at(x, y, (x - climb[k - 1][0]) / second, (y - climb[k - 1][1]) / second, last).left;
+            for (const size_t to = size_t(last * ROWS); row > to;) {
+                run.pose[--row] = climb[k], run.when[row] = float(k) * second;
             }
-            if (!f || std::fclose(f) || run.size() < 2) {
-                throw std::runtime_error(name + " is missing or empty");
+        }
+        while (row > 0) {
+            run.pose[--row] = climb.back(), run.when[row] = float(climb.size()) * second;
+        }
+        runs.push_back(std::move(run)), weigh();
+    }
+    // the quickest through a split and the next one pulls most, so a quick way in that lands badly does not win
+    void weigh() {
+        const size_t rows = runs[0].when.size();
+        const auto took = [&](const Run &r, size_t b) {
+            const auto at = [&](float splits) {
+                return r.when[std::min(size_t(std::max(splits, 0.0f) * split * ROWS), rows - 1)];
+            };
+            return at(float(b) - 1) - at(float(b) + 1);
+        };
+        for (Run &r : runs) {
+            r.weight.resize(met.size());
+        }
+        for (size_t b = 0; b < met.size(); ++b) {
+            float best = INFINITY;
+            for (const Run &r : runs) {
+                best = std::min(best, took(r, b));
             }
-            runs.push_back(std::move(run));
+            for (Run &r : runs) {
+                r.weight[b] = std::max(SHARE, std::exp2(best - took(r, b)));
+            }
         }
     }
-    // 1 in the pose of the nearest teacher, 0.61 with the pot 1 m off, 0.37 with the head 1 m off
-    float near(const View &v) const {
-        float best = 0.0f;
-        for (const auto &run : runs) {
-            const size_t k = size_t(std::max(v.progress, 0.0f));
-            if (k + 1 >= run.size()) {
-                continue;
-            }
-            const float u = v.progress - float(k);
-            const auto off = [&](int q, float x) {
-                return x - run[k][size_t(q)] * (1 - u) - run[k + 1][size_t(q)] * u;
-            };
-            const float pot = std::hypot(off(0, v.v[0]), off(1, v.v[1])),
-                        head = std::hypot(off(2, v.v[TIP_AT]), off(3, v.v[TIP_AT + 1]));
-            if (const float close = std::exp(-0.5f * pot * pot - head * head); close > best) {
-                best = close;
-            }
+    void learned(int b, bool matched) {
+        if (size_t(b) < met.size()) {
+            met[size_t(b)] += LEARN * (float(matched) - met[size_t(b)]);
         }
-        return best;
+    }
+    // 1 in the pose of the best teacher, 0.61 with the pot 1 m off, 0.37 with the head 1 m off
+    // a split lets go as the net learns it, and is free once half its tries are as quick as the quickest human
+    float near(const Pose &p, float left) const {
+        if (runs.empty()) {
+            return 0.0f;
+        }
+        const size_t b = std::min(size_t(left / split), met.size() - 1),
+                     row = std::min(size_t(left * ROWS), runs[0].pose.size() - 1);
+        const float open = std::max(0.0f, 1 - 2 * met[b]);
+        float best = 0.0f;
+        for (const Run &r : runs) {
+            const Pose &q = r.pose[row];
+            const float pot = std::hypot(p[0] - q[0], p[1] - q[1]), head = std::hypot(p[2] - q[2], p[3] - q[3]);
+            best = std::max(best, r.weight[b] * std::exp(-0.5f * pot * pot - head * head));
+        }
+        return open * best;
     }
 };

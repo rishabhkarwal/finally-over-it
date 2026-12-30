@@ -34,11 +34,16 @@ struct Settings {
     float kept_speed = 6.0f; // m/s; whole climbs arrive moving, so practice must start moving too
 
     float time_cost = 0.06f; // reward lost a second, without CLIMB
-    float pace_pay = 0.0f;   // reward for each second STARTS took over new ground, instead of 0.1 a metre
-    float fast_pay = 0.0f;   // reward for each second saved on STARTS over a split
-    int split = 240;         // game steps of that climb in a split
-    std::string teach;       // files of traced runs whose poses pay extra
-    double teach_for = 2e9;  // actions over which that extra falls to 0
+    float win_pay = 5.0f;    // reward for the win
+    float fall_pay = 0.0f;   // reward lost once when a fall, or being stuck, ends the try
+    std::string paths;       // map of human climbs from tools/paths.py, which the settings down to POSE_PAY need
+    float pace_pay = 0.0f;   // reward for each second the quickest human took over new ground, instead of 0.1 a metre
+    float wide = 4.0f;       // m from the nearest path with full pay for ground; it falls to 0 at twice that
+    float most_pay = 1.5f;   // the most one action pays for ground and speed; the next ones pay the rest
+    float fast_pay = 0.0f;   // reward for each second saved on the quickest human over a split
+    int split = 240;         // game steps of that human in a split
+    std::string teach;       // moves of human climbs whose poses the net is drawn to
+    float pose_pay = 0.0f;   // the pull of a teacher's exact pose, which adds up to nothing over a try
 
     float lost = 10.0f; // m off the route that end a try: the ground right of the mountain reads as s = 194
     float fall = 20.0f; // m below the best that end a try, at the price of never moving again
@@ -64,8 +69,9 @@ struct Settings {
         f("KL_GOAL", kl_goal), f("TEACHER", teacher);
         f("CLOCK", clock), f("BREATH_AT", breath_at), f("CLIMB", climb), f("IMITATE", imitate), f("DRILL", drill);
         f("STARTS", starts), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path), f("KEPT_SPEED", kept_speed);
-        f("TIME_COST", time_cost), f("PACE_PAY", pace_pay), f("FAST_PAY", fast_pay), f("SPLIT", split);
-        f("TEACH", teach), f("TEACH_FOR", teach_for);
+        f("TIME_COST", time_cost), f("WIN_PAY", win_pay), f("FALL_PAY", fall_pay);
+        f("PATHS", paths), f("PACE_PAY", pace_pay), f("WIDE", wide), f("MOST_PAY", most_pay);
+        f("FAST_PAY", fast_pay), f("SPLIT", split), f("TEACH", teach), f("POSE_PAY", pose_pay);
         f("LOST", lost), f("FALL", fall), f("GAIN", gain), f("STALL", stall), f("PRACTICE", practice);
         f("HUMAN", human), f("HUMAN_EASE", human_ease), f("HUMAN_MM", human_mm);
         f("HOLD_FRAMES", hold_frames), f("MOUSE_SCALE", mouse_scale), f("INPUTS", inputs);
@@ -137,10 +143,14 @@ struct Settings {
         need(seed >= -1, "SEED is 0 or above, or -1 for any");
         need(whole <= 1, "WHOLE is a share, at most 1");
         need(climb.empty() || starts.empty(), "CLIMB already practises from its states; leave out STARTS");
-        need((climb.empty() && starts.empty()) || (clock >= 0 && breath_at >= 0),
-             "CLIMB and STARTS need the CLOCK and BREATH_AT they were made for");
+        need((climb.empty() && starts.empty() && teach.empty()) || (clock >= 0 && breath_at >= 0),
+             "CLIMB, STARTS and TEACH need the CLOCK and BREATH_AT they were made for");
         need(!climb.empty() || (imitate == 0 && drill.empty()), "IMITATE and DRILL need a CLIMB");
-        need(!starts.empty() || (pace_pay <= 0 && fast_pay <= 0), "PACE_PAY and FAST_PAY need STARTS");
+        need(paths.empty() == (pace_pay <= 0) && (!paths.empty() || (fast_pay <= 0 && teach.empty())),
+             "PATHS needs a PACE_PAY, and PACE_PAY, FAST_PAY and TEACH need PATHS");
+        need(paths.empty() || climb.empty(), "CLIMB pays by its own pace; leave out PATHS");
+        need(wide > 0 && most_pay > 0 && fall_pay >= 0, "WIDE and MOST_PAY are above 0, FALL_PAY at least 0");
+        need(teach.empty() == (pose_pay <= 0), "TEACH and POSE_PAY need each other");
     }
     // refuse a file made by a trainer that was built another way, then note how this one was built
     void built(int hold, float mouse, int view) {

@@ -30,7 +30,8 @@ constexpr const char *DEFAULTS =
     "LAMBDA 0.949999988\nCLIP 0.200000003\nENTROPY 0.00300000003\nVALUE_WEIGHT 0.5\n"
     "MAX_GRAD_NORM 0.5\nTARGET_KL 0.0299999993\nBOUND 0\nHALVES -1\nSTEPS 32\nKL_GOAL 0\n"
     "CLOCK -1\nBREATH_AT -1\nIMITATE 0\nWHOLE -1\nSEEK 0\nNEAR_PATH 5\nKEPT_SPEED 6\n"
-    "TIME_COST 0.0599999987\nPACE_PAY 0\nFAST_PAY 0\nSPLIT 240\nTEACH_FOR 2000000000\n"
+    "TIME_COST 0.0599999987\nWIN_PAY 5\nFALL_PAY 0\nPACE_PAY 0\nWIDE 4\nMOST_PAY 1.5\nFAST_PAY 0\nSPLIT 240\n"
+    "POSE_PAY 0\n"
     "LOST 10\nFALL 20\nGAIN 12\nSTALL 1200\nPRACTICE 800\nHUMAN -1\nHUMAN_EASE 1\n"
     "HUMAN_MM 0.175999999\nHOLD_FRAMES 0\nMOUSE_SCALE 0\nINPUTS 0\n";
 } // namespace
@@ -48,7 +49,8 @@ int main() {
     check(human_hand(s).delay == -1 && human_hand(s).mm == HAND_MM, "by default there is no hand");
 
     s.ppo.lambda = 0.975f, s.breath_at = 4.83817768f, s.clock = 2177, s.human = 0, s.human_ease = 1.1f;
-    s.starts = "a climb.moves", s.teach = "one two", s.teach_for = 1234567890123.0;
+    s.starts = "a climb.moves", s.teach = "one two", s.wide = 1.0f / 3, s.paths = "a.bin", s.pace_pay = 1.5f,
+    s.pose_pay = 0.5f;
     const std::string want = text_of(s, path);
     Settings back;
     back.load(path);
@@ -70,7 +72,7 @@ int main() {
     };
     for (const char *line : {"LAMDA 0.5", "LAMBDA", "LAMBDA x", "LAMBDA 0.5 0.6", "LAMBDA nan", "STEPS 1.5", "STEPS 0",
                              "STEPS 99999999999", "GAMMA 1", "PACE_PAY 1.5", "IMITATE 1", "HUMAN 9", "HUMAN_EASE 2",
-                             "STARTS some.moves", "SEED -2"}) {
+                             "STARTS some.moves", "SEED -2", "PATHS paths.bin", "POSE_PAY 0.5", "WIDE 0"}) {
         refuses(line);
     }
     check(refused([&] { Settings().load((dir / "none").string()); }), "accepts a file that is not there");

@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <numeric>
+#include <sstream>
 #include <thread>
 #include <utility>
 #include "captures.hpp"
@@ -29,8 +31,10 @@ constexpr float
     ZONE_Y = 358.0f,
     BIN = 4.0f; // ZONE_Y: zero gravity starts here, where the wells may pull the player off the route and back
 constexpr int BINS_KEPT = 256, PER_BIN = 32;
-constexpr int STRETCH = 5; // bins, 20 m of route; with STARTS every stretch gets the same practice
+constexpr int SPEED_AT = 2 + 7 + 4; // the pot's speed in a view
+constexpr int STRETCH = 5;          // bins, 20 m of route; with STARTS every stretch gets the same practice
 #include "clock.hpp"
+#include "reward.hpp"
 #include "teach.hpp"
 
 struct Archive {
@@ -125,9 +129,11 @@ struct Part {
     std::deque<std::pair<int, Start>> kept;   // bin and state of new starts
     std::vector<std::pair<int, float>> tried; // bin a practice began in, and 1 if it succeeded
     std::vector<std::pair<int, float>> late;  // the same, and the actions it lost to the climb
+    std::vector<std::pair<int, bool>> splits; // each one covered, and whether as quickly as the quickest human
     std::vector<std::pair<float, int>> whole; // how far a climb from the level start got, and its actions if it won
     std::vector<b2Vec2> moves, pots;          // of the fastest win
-    double sim = 0, reward = 0, covered = 0;
+    Reward::Sums paid{};                      // by kind
+    double sim = 0, covered = 0;
     int wins = 0, broken = 0, lost = 0;
 };
 
@@ -300,51 +306,53 @@ template <class Learner> int train(int argc, char **argv) {
         known = follow(c, first, set.climb, human.delay, raced), pace = known.reached;
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
     }
-    std::vector<View> shown; // what the climb of STARTS saw
-    float shown_near = 0;
-    std::vector<float> shown_reached; // the action at which it first reached each metre
     if (along) {
-        const Climb climb = follow(c, first, set.starts, human.delay, raced, false);
-        shown.resize(climb.seen.size() / VIEW), shown_reached = climb.reached;
-        for (size_t k = 0; k < shown.size(); ++k) {
-            std::copy_n(&climb.seen[k * VIEW], VIEW, shown[k].v);
-            shown[k].progress = climb.at[k];
-        }
+        follow(c, first, set.starts, human.delay, raced, false);
         std::printf("practising from %d parts of a known climb\n", raced.filled());
     }
     if (set.imitate != 0) {
         ppo.demonstrate(known.seen, known.action, set.imitate);
     }
-    const float cost = pace.empty() ? set.time_cost * float(HOLD) / 120 : 0.01f; // of an action
-    // a fall worth 0 would beat being stuck, whose value is below 0
-    const float hopeless = -cost / (1.0f - ppo.config.gamma);
-    const auto reached_at = [](const std::vector<float> &when, float s) {
-        const float at = std::clamp(s, 0.0f, float(when.size() - 1));
-        const size_t k = std::min(size_t(at), when.size() - 2);
-        return when[k] + (when[k + 1] - when[k]) * (at - float(k));
+    Reward reward(set, float(HOLD) / 120, ppo.config.gamma);
+    if (!pace.empty()) {
+        reward.cost = 0.01f;
+    }
+    const auto pace_at = [&](float s) {
+        const float at = std::clamp(s, 0.0f, float(pace.size() - 1));
+        const size_t k = std::min(size_t(at), pace.size() - 2);
+        return pace[k] + (pace[k + 1] - pace[k]) * (at - float(k));
     };
-    const auto pace_at = [&](float s) { return reached_at(pace, s); };
-    // PACE_PAY makes slow, hard ground worth its time, and places that climb jumped past worth nothing
-    // FAST_PAY is paid at the split, since a prize at the top would be discounted to nothing for the ground far below
-    const float pace_pay = set.pace_pay, fast_pay = set.fast_pay, split_end = float(set.split) / HOLD;
-    std::vector<float> ahead(size_t(n), 0.0f), split(size_t(n), 0.0f); // actions saved and covered in this split
+    std::vector<Reward::Try> tries(static_cast<size_t>(n));
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of `gain` metres
     std::vector<char> timed(size_t(n), 0);
     std::vector<int> still(size_t(n), 0); // actions since the last new ground
     std::vector<int> clock(size_t(n), 0); // the game's frame
-    // the extra of TEACH falls to 0 over TEACH_FOR actions, counted across resumes in taught.txt
-    const Teach teach(set.teach);
-    const std::string count = dir + "/taught.txt";
-    double taught = 0;
-    if (std::ifstream file(count); file && !(file >> taught)) {
-        throw std::runtime_error(count + " is damaged");
+    // what the net has learnt of the teachers is kept across resumes
+    Teach teach(reward.split);
+    const std::string taught = dir + "/taught.txt";
+    {
+        std::istringstream names(set.teach);
+        for (std::string name; names >> name;) {
+            Archive unused;
+            const Climb climb = follow(c, first, name, human.delay, unused);
+            std::vector<Teach::Pose> poses;
+            for (const float *v = climb.seen.data(); v < climb.seen.data() + climb.seen.size(); v += VIEW) {
+                poses.push_back({v[0], v[1], v[TIP_AT], v[TIP_AT + 1]});
+            }
+            teach.add(poses, reward.second, *reward.map);
+        }
+        if (std::ifstream file(taught); file && !teach.runs.empty()) {
+            for (float &met : teach.met) {
+                file >> met;
+            }
+            if (!file) {
+                throw std::runtime_error(taught + " is damaged or of another map");
+            }
+        }
     }
-    for (const View &v : shown) {
-        shown_near += teach.near(v) / float(shown.size());
-    }
-    if (!teach.runs.empty()) {
-        std::printf("the known climb gets %.2f of the teachers' extra\n", double(shown_near));
-    }
+    const auto pull = [&](const View &v, const Reward::Try &t) {
+        return set.pose_pay * teach.near({v.v[0], v.v[1], v.v[TIP_AT], v.v[TIP_AT + 1]}, t.last);
+    };
     float drill[2] = {0, INFINITY};
     if (!set.drill.empty() && std::sscanf(set.drill.c_str(), "%f %f", &drill[0], &drill[1]) != 2) {
         throw std::runtime_error("DRILL needs two times");
@@ -404,7 +412,9 @@ template <class Learner> int train(int argc, char **argv) {
         }
         moves[i].clear(), pots[i].clear();
         startAt[i] = best[i] = from->v.progress, age[i] = old, still[i] = 0, fromStart[i] = from == &first,
-        timed[i] = old != 0, clock[i] = from->f.frame, ahead[i] = split[i] = 0;
+        timed[i] = old != 0, clock[i] = from->f.frame;
+        tries[i] = reward.begin(from->v.v[0], from->v.v[1], from->v.v[SPEED_AT], from->v.v[SPEED_AT + 1]);
+        tries[i].pose = pull(from->v, tries[i]);
         restart.push_back({t, from});
     };
     const auto on_path = [&](const View &v, int b) {
@@ -436,7 +446,6 @@ template <class Learner> int train(int argc, char **argv) {
         p.rng.seed(ppo.rng());
     }
     for (int round = 0; seconds(began) < minutes * 60; ++round) {
-        const float fade = teach.runs.empty() ? 0.0f : float(std::max(0.0, 1 - taught / set.teach_for));
         const Clock::time_point turn = Clock::now();
         // each part plays its rollout at its own pace, so the others keep the GPU busy while one waits
         // the archive, the success rates and the record hold still until every part is done
@@ -483,32 +492,26 @@ template <class Learner> int train(int argc, char **argv) {
                             haul.moves = moves[i], haul.pots = pots[i];
                         }
                     }
+                    Reward::Try &trial = tries[i];
                     // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
-                    const bool gone = !bad && !finished && !floating && v.offRoute > set.lost;
+                    const float left = trial.best;
+                    const float human_s = reward.map && !bad ? reward.climbed(trial, v.v[0], v.v[1], v.v[SPEED_AT],
+                                                                              v.v[SPEED_AT + 1], finished)
+                                                             : 0.0f;
+                    // a human path far from the game's own line is not off the route
+                    const bool gone = !bad && !finished && !floating && v.offRoute > set.lost &&
+                                      (!reward.map || trial.off >= std::min(set.lost, reward.map->box[3]));
                     const bool fell = !bad && !finished && !floating && v.progress < best[i] - set.fall;
-                    const float ground = gone ? 0.0f : std::max(0.0f, v.progress - best[i]);
-                    // actions the climb of STARTS took over this new ground
-                    const float taken = along && ground > 0
-                                            ? reached_at(shown_reached, v.progress) - reached_at(shown_reached, best[i])
-                                            : 0.0f;
-                    haul.covered += bad ? 0.0 : double(taken);
-                    const float plain = !pace.empty()
-                                            ? 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f)
-                                        : pace_pay > 0 ? pace_pay * taken * float(HOLD) / 120
-                                                       : ground * 0.1f;
-                    const float extra = fade > 0 && !bad && plain > 0 ? TEACH_PAY * fade * plain * teach.near(v) : 0.0f;
-                    float saved = 0;
-                    split[i] += taken, ahead[i] += taken - 1;
-                    if (split[i] >= split_end) {
-                        saved = std::max(ahead[i], 0.0f), ahead[i] = split[i] = 0;
-                    }
-                    const float paid = plain + extra + fast_pay * saved * float(HOLD) / 120 - cost;
-                    r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
-                    haul.reward += double(r.reward[at + i]);
-                    const bool fresh = !bad && !gone && v.progress > best[i];
+                    const bool higher = !bad && !gone && v.progress > best[i];
+                    const float ground = reward.map     ? reward.pace_pay * human_s
+                                         : !higher      ? 0.0f
+                                         : pace.empty() ? 0.1f * (v.progress - best[i])
+                                                        : 0.05f * (pace_at(v.progress) - pace_at(best[i]));
+                    haul.covered += double(human_s / reward.second);
+                    const bool fresh = reward.map ? !bad && !gone && trial.best < left : higher;
                     still[i] = fresh ? 0 : still[i] + 1;
                     const bool stalled = !bad && !finished && !floating && still[i] >= stall;
-                    if (fresh) {
+                    if (higher) {
                         best[i] = v.progress;
                     }
                     if (!pace.empty() && startBin[i] >= 0 && !timed[i] && best[i] > startAt[i] + set.gain) {
@@ -517,6 +520,16 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                     const bool over =
                         bad || finished || gone || fell || stalled || ++age[i] >= (fromStart[i] ? EPISODE : practice);
+                    if (bad) {
+                        r.reward[at + i] = 0.0f;
+                    } else {
+                        const Reward::Paid paid = reward.pay(trial, ground, human_s, pull(v, trial), finished,
+                                                             gone || fell || stalled, over, haul.paid);
+                        r.reward[at + i] = paid.total;
+                        if (paid.split >= 0) {
+                            haul.splits.emplace_back(paid.split, paid.matched);
+                        }
+                    }
                     r.done[at + i] = over, haul.broken += bad, haul.wins += finished, won[i] = finished,
                                 haul.lost += gone,
                                 ended[i] = bad                       ? 2
@@ -525,7 +538,7 @@ template <class Learner> int train(int argc, char **argv) {
                     if (!ended[i] && (over || s + 1 == steps)) {
                         asked.push_back(t);
                     }
-                    const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
+                    const float speed = std::hypot(v.v[SPEED_AT], v.v[SPEED_AT + 1]);
                     const int b = int(v.progress / BIN);
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
                     if (!over && fresh && (floating || speed < set.kept_speed) && b >= 0 && b < BINS_KEPT &&
@@ -551,7 +564,7 @@ template <class Learner> int train(int argc, char **argv) {
                     const size_t i = size_t(t);
                     // a broken world counts as having stayed where it was
                     r.next_value[at + i] = ended[i] == 2   ? r.value[at + i]
-                                           : ended[i] == 3 ? hopeless
+                                           : ended[i] == 3 ? reward.hopeless()
                                            : ended[i]      ? 0.0f
                                                            : after[i];
                     if (!r.done[at + i]) {
@@ -584,10 +597,17 @@ template <class Learner> int train(int argc, char **argv) {
         if constexpr (Eyes<Learner>::SHARED_VIEWS) {
             ppo.close();
         }
-        double simTime = 0, rewards = 0, covered = 0;
+        double simTime = 0, covered = 0;
+        Reward::Sums paid{};
         for (Part &p : hauls) {
-            simTime += p.sim / env.parts(), rewards += p.reward, covered += p.covered;
+            simTime += p.sim / env.parts(), covered += p.covered;
             wins += p.wins, broken += p.broken, lost += p.lost;
+            for (size_t k = 0; k < paid.size(); ++k) {
+                paid[k] += p.paid[k];
+            }
+            for (const auto &[b, matched] : p.splits) {
+                teach.learned(b, matched);
+            }
             for (auto &[b, start] : p.kept) {
                 auto &keep = archive.bin[size_t(b)];
                 if (keep.size() < PER_BIN) {
@@ -612,7 +632,7 @@ template <class Learner> int train(int argc, char **argv) {
         }
         reached.erase(reached.begin(), reached.end() - std::min<long>(500, long(reached.size())));
         climbs.erase(climbs.begin(), climbs.end() - std::min<long>(2000, long(climbs.size())));
-        actions += long(n) * steps, taught += double(n) * steps;
+        actions += long(n) * steps;
         const double rollout = seconds(turn);
         const goi::PpoStats u = ppo.update(r);
         if (set.kl_goal > 0) {
@@ -649,10 +669,11 @@ template <class Learner> int train(int argc, char **argv) {
                       "%d,%.0f,%ld,%.1f,%.1f,%.1f,%d,%.0f,%d,%d,%.4f,%.4f,%.4f,%.2f,%d,%d,%.1f,%.1f,%.1f,%.3f,%.2f,%."
                       "2f,%.0f,%.4f",
                       round, seconds(began), actions, double(quantile(0.5)), double(quantile(0.9)), double(quantile(1)),
-                      archive.filled(), double(float(top) * BIN), wins, broken, rewards / double(r.reward.size()),
-                      double(u.value_loss), double(u.kl), std::exp(double(u.log_std)), lost, u.updates, simTime,
-                      rollout, whole, climbs.empty() ? 0.0 : double(times.size()) / double(climbs.size()), climb(0),
-                      climb(0.5), double(n) * steps / whole, covered / double(r.reward.size()));
+                      archive.filled(), double(float(top) * BIN), wins, broken,
+                      std::accumulate(paid.begin(), paid.end(), 0.0) / double(r.reward.size()), double(u.value_loss),
+                      double(u.kl), std::exp(double(u.log_std)), lost, u.updates, simTime, rollout, whole,
+                      climbs.empty() ? 0.0 : double(times.size()) / double(climbs.size()), climb(0), climb(0.5),
+                      double(n) * steps / whole, covered / double(r.reward.size()));
         if (round == 0) {
             std::puts("round,s,actions,start50,start90,start100,bins,top,wins,broken,reward,vloss,kl,std,lost,updates,"
                       "sim_s,rollout_s,round_s,finished,fastest_s,median_s,actions_per_s,pace");
@@ -660,8 +681,14 @@ template <class Learner> int train(int argc, char **argv) {
         std::puts(line), std::fflush(stdout), std::fprintf(log, "%s\n", line), std::fflush(log);
         if (round % 10 == 9) {
             ppo.save(net), archive.save(kept);
-            if (!teach.runs.empty() && !(std::ofstream(count) << taught << std::endl)) {
-                throw std::runtime_error("cannot write " + count);
+            if (!teach.runs.empty()) {
+                std::ofstream file(taught);
+                for (const float met : teach.met) {
+                    file << met << '\n';
+                }
+                if (!file.flush()) {
+                    throw std::runtime_error("cannot write " + taught);
+                }
             }
             std::string row = "success by bin:";
             for (int b = 0; b < BINS_KEPT; ++b) {

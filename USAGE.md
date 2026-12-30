@@ -167,10 +167,15 @@ By default it gets 0.1 for each new metre of the route, and loses a little for e
 | Setting | Default | What it does |
 |---|---|---|
 | `TIME_COST` | 0.06 | Reward lost a second, without `CLIMB` |
-| `PACE_PAY` | 0 | With `STARTS`: pays for the seconds the known climb took over new ground, instead of for metres. Slow, hard parts are then worth more |
-| `FAST_PAY` | 0 | With `STARTS`: pays for each second saved on the known climb, every 2 seconds of it |
-| `TEACH="<file> ..."` | None | Pays extra for being in the pose a traced run had at that place. Each file has 4 float32 a metre of route: pot x, pot y, then the hammer head's x and y from the pot |
-| `TEACH_FOR` | 2e9 | Actions until that extra has faded to 0 |
+| `WIN_PAY` | 5 | Reward for reaching the top |
+| `FALL_PAY` | 0 | Reward lost once when a fall, or being stuck, ends a try |
+| `PATHS=<paths.bin>` | None | The way up as human climbs took it, written by `tools/paths.py <climb.moves>...`. The next six settings need it, and it can't be used with `CLIMB` |
+| `PACE_PAY` | 0 | Pays for the seconds the quickest human took over new ground, instead of for metres. Slow, hard parts are then worth more. Set it whenever you set `PATHS`: 1.5 is a good start |
+| `WIDE` | 4 | Metres from the nearest human path with full pay. It falls to 0 at twice that |
+| `MOST_PAY` | 1.5 | The most one action is paid for ground and speed. The next actions are paid the rest |
+| `FAST_PAY` | 0 | Pays for each second saved on the quickest human, every 2 seconds of the way |
+| `TEACH="<climb.moves> ..."` | None | Human climbs whose poses draw the network. The pull adds up to nothing over a try, and goes from each part of the climb once the network is as quick there in half its tries. It also needs `CLOCK` and `BREATH_AT` |
+| `POSE_PAY` | 0 | How strong that pull is. Set it whenever you set `TEACH` |
 
 **Copying**
 
