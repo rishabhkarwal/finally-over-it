@@ -12,6 +12,8 @@
 #include "ppo.hpp"
 
 struct Settings {
+    int seed = -1; // of every random number; -1 picks one, and the run's settings.txt keeps it
+
     // the learner; a hidden width of 0 is the checkpoint's own, or 256
     goi::PpoConfig ppo{.inputs = 0, .actions = 2, .hidden = 0, .entropy = 3e-3f};
     int halves = -1;      // half-precision products: 1 on, 0 off, -1 whichever is faster on this machine
@@ -54,6 +56,7 @@ struct Settings {
     int inputs = 0;
 
     template <class F> void each(const F &f) {
+        f("SEED", seed);
         f("HIDDEN", ppo.hidden), f("EPOCHS", ppo.epochs), f("MINIBATCH", ppo.minibatch);
         f("LEARNING_RATE", ppo.learning_rate), f("GAMMA", ppo.gamma), f("LAMBDA", ppo.lambda), f("CLIP", ppo.clip);
         f("ENTROPY", ppo.entropy), f("VALUE_WEIGHT", ppo.value_weight), f("MAX_GRAD_NORM", ppo.max_grad_norm);
@@ -131,6 +134,7 @@ struct Settings {
              "EPOCHS, MINIBATCH, STEPS, SPLIT, STALL and PRACTICE are above 0, HIDDEN at least 0");
         need(ppo.gamma > 0 && ppo.gamma < 1 && ppo.lambda >= 0 && ppo.lambda <= 1,
              "GAMMA is above 0 and below 1, LAMBDA 0 to 1");
+        need(seed >= -1, "SEED is 0 or above, or -1 for any");
         need(whole <= 1, "WHOLE is a share, at most 1");
         need(climb.empty() || starts.empty(), "CLIMB already practises from its states; leave out STARTS");
         need((climb.empty() && starts.empty()) || (clock >= 0 && breath_at >= 0),

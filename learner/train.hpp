@@ -119,6 +119,18 @@ template <class Learner> struct Eyes {
     }
 };
 
+// what one thread gathers in a rollout; adding these up in order afterwards makes a run repeat from its seed
+struct Part {
+    std::mt19937_64 rng;
+    std::deque<std::pair<int, Start>> kept;   // bin and state of new starts
+    std::vector<std::pair<int, float>> tried; // bin a practice began in, and 1 if it succeeded
+    std::vector<std::pair<int, float>> late;  // the same, and the actions it lost to the climb
+    std::vector<std::pair<float, int>> whole; // how far a climb from the level start got, and its actions if it won
+    std::vector<b2Vec2> moves, pots;          // of the fastest win
+    double sim = 0, reward = 0, covered = 0;
+    int wins = 0, broken = 0, lost = 0;
+};
+
 struct Climb {
     std::vector<float> reached;      // the action at which it first reached each metre of the route
     std::vector<float> seen, action; // what it saw before each action, and the action
@@ -224,6 +236,7 @@ template <class Learner> int train(int argc, char **argv) {
     const std::string net = dir + "/ppo.bin", kept = dir + "/archive.bin";
     const bool resumed = std::filesystem::exists(net);
     set.ppo.hidden = set.ppo.hidden ? set.ppo.hidden : resumed ? goi::Ppo::width_of(net) : goi::PpoConfig{}.hidden;
+    set.seed = set.seed < 0 ? int(std::random_device{}() >> 1) : set.seed;
     set.save(dir + "/settings.txt");
     goi::PpoConfig config = set.ppo;
     config.inputs = VIEW;
@@ -231,7 +244,7 @@ template <class Learner> int train(int argc, char **argv) {
     config.minibatch = std::min(n * steps, config.minibatch);
     config.gamma = std::pow(config.gamma, float(HOLD) / 4);
     config.halves = set.halves < 0 ? config.halves : set.halves != 0;
-    Learner ppo(config, std::random_device{}());
+    Learner ppo(config, uint64_t(set.seed));
     if (resumed) {
         ppo.load(net), std::printf("resumed %s\n", net.c_str());
     }
@@ -261,6 +274,7 @@ template <class Learner> int train(int argc, char **argv) {
     }
     env.restore(restart), env.step(0), first.v = env.views()[0];
     Eyes<Learner> eyes;
+    std::printf("seed %d\n", set.seed);
     std::printf("start: progress %.1f, %d inputs, %zu parameters\n", double(first.v.progress), VIEW, ppo.params.size());
 
     std::vector<int> age(static_cast<size_t>(n)), startBin(size_t(n), -1);
@@ -365,9 +379,10 @@ template <class Learner> int train(int argc, char **argv) {
     const float whole_climbs = set.whole >= 0 ? set.whole : along ? 1.0f / 3 : 0.25f;
     // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
     const auto share = [&](int t) { return t % env.each; };
-    const auto begin_at = [&](int t, int old, std::vector<std::pair<int, const Start *>> &restart) {
+    const auto begin_at = [&](int t, int old, std::mt19937_64 &rng,
+                              std::vector<std::pair<int, const Start *>> &restart) {
         const size_t i = size_t(t);
-        const float place = (float(share(t)) + std::uniform_real_distribution<float>()(ppo.rng)) / float(env.each);
+        const float place = (float(share(t)) + std::uniform_real_distribution<float>()(rng)) / float(env.each);
         const Start *from = &first;
         startBin[i] = -1;
         if (total > 0 && place >= whole_climbs) {
@@ -375,7 +390,7 @@ template <class Learner> int train(int argc, char **argv) {
             for (int b = 0; b < BINS_KEPT; ++b) {
                 const auto &fast = raced.bin[size_t(b)];
                 const auto &own = archive.bin[size_t(b)];
-                const auto &have = own.empty() || (!fast.empty() && ppo.rng() % 2) ? fast : own;
+                const auto &have = own.empty() || (!fast.empty() && rng() % 2) ? fast : own;
                 if (weights[size_t(b)] == 0) {
                     continue;
                 }
@@ -403,7 +418,7 @@ template <class Learner> int train(int argc, char **argv) {
     for (int t = 0; t < n; ++t) {
         begin_at(t,
                  int(ppo.rng() % (total > 0 && float(share(t)) >= whole_climbs * float(env.each) ? practice : EPISODE)),
-                 restart);
+                 ppo.rng, restart);
     }
     env.restore(restart);
     std::FILE *log = std::fopen((dir + "/log.csv").c_str(), "a");
@@ -416,14 +431,21 @@ template <class Learner> int train(int argc, char **argv) {
     long actions = 0;
     int wins = 0, broken = 0, lost = 0;
     goi::Rollout r(steps, n, ppo.config);
+    std::vector<Part> hauls(size_t(env.parts()));
+    for (Part &p : hauls) {
+        p.rng.seed(ppo.rng());
+    }
     for (int round = 0; seconds(began) < minutes * 60; ++round) {
-        double simTime = 0, rewards = 0, covered = 0;
         const float fade = teach.runs.empty() ? 0.0f : float(std::max(0.0, 1 - taught / set.teach_for));
         const Clock::time_point turn = Clock::now();
         // each part plays its rollout at its own pace, so the others keep the GPU busy while one waits
-        std::mutex shared; // guards the archive, the tallies, the random numbers and the env's copies
+        // the archive, the success rates and the record hold still until every part is done
+        std::mutex copies; // the env's saves and restores share buffers
+        weigh();
         const auto roll = [&](int part) {
             const int from = part * env.each, to = std::min(n, from + env.each);
+            Part &haul = hauls[size_t(part)];
+            std::vector<int> added(BINS_KEPT, 0);
             std::vector<std::pair<int, const Start *>> restart;
             std::vector<std::pair<int, Start *>> keepers;
             std::vector<int> asked; // worlds whose value after the step no later step will give
@@ -448,8 +470,7 @@ template <class Learner> int train(int argc, char **argv) {
                 if constexpr (Eyes<Learner>::SHARED_VIEWS) {
                     ppo.values_on(part, env.raw(), VIEW_STRIDE, from, to - from, &after[size_t(from)]);
                 }
-                const std::scoped_lock only(shared);
-                simTime += took / env.parts();
+                haul.sim += took;
                 for (int t = from; t < to; ++t) {
                     const size_t i = size_t(t);
                     const View &v = env.views()[t];
@@ -458,8 +479,8 @@ template <class Learner> int train(int argc, char **argv) {
                     const bool finished = !bad && v.offRoute<0.0f, floating = v.v[1]> ZONE_Y;
                     if (fromStart[i]) {
                         moves[i].push_back(env.mouse()[t]), pots[i].emplace_back(v.v[0], v.v[1]);
-                        if (finished && moves[i].size() < record) {
-                            record = moves[i].size(), write_replay(fastest, moves[i], pots[i]);
+                        if (finished && (haul.moves.empty() || moves[i].size() < haul.moves.size())) {
+                            haul.moves = moves[i], haul.pots = pots[i];
                         }
                     }
                     // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
@@ -470,7 +491,7 @@ template <class Learner> int train(int argc, char **argv) {
                     const float taken = along && ground > 0
                                             ? reached_at(shown_reached, v.progress) - reached_at(shown_reached, best[i])
                                             : 0.0f;
-                    covered += bad ? 0.0 : double(taken);
+                    haul.covered += bad ? 0.0 : double(taken);
                     const float plain = !pace.empty()
                                             ? 0.05f * (ground > 0 ? pace_at(v.progress) - pace_at(best[i]) : 0.0f)
                                         : pace_pay > 0 ? pace_pay * taken * float(HOLD) / 120
@@ -483,7 +504,7 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                     const float paid = plain + extra + fast_pay * saved * float(HOLD) / 120 - cost;
                     r.reward[at + i] = bad ? 0.0f : paid + (finished ? 5.0f : 0.0f);
-                    rewards += double(r.reward[at + i]);
+                    haul.reward += double(r.reward[at + i]);
                     const bool fresh = !bad && !gone && v.progress > best[i];
                     still[i] = fresh ? 0 : still[i] + 1;
                     const bool stalled = !bad && !finished && !floating && still[i] >= stall;
@@ -491,13 +512,13 @@ template <class Learner> int train(int argc, char **argv) {
                         best[i] = v.progress;
                     }
                     if (!pace.empty() && startBin[i] >= 0 && !timed[i] && best[i] > startAt[i] + set.gain) {
-                        float &late = behind[size_t(startBin[i])];
-                        timed[i] = 1,
-                        late += 0.01f * (float(age[i] + 1) - pace_at(best[i]) + pace_at(startAt[i]) - late);
+                        timed[i] = 1;
+                        haul.late.emplace_back(startBin[i], float(age[i] + 1) - pace_at(best[i]) + pace_at(startAt[i]));
                     }
                     const bool over =
                         bad || finished || gone || fell || stalled || ++age[i] >= (fromStart[i] ? EPISODE : practice);
-                    r.done[at + i] = over, broken += bad, wins += finished, won[i] = finished, lost += gone,
+                    r.done[at + i] = over, haul.broken += bad, haul.wins += finished, won[i] = finished,
+                                haul.lost += gone,
                                 ended[i] = bad                       ? 2
                                            : gone || fell || stalled ? 3
                                                                      : finished;
@@ -509,24 +530,23 @@ template <class Learner> int train(int argc, char **argv) {
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
                     if (!over && fresh && (floating || speed < set.kept_speed) && b >= 0 && b < BINS_KEPT &&
                         clock[i] < latest) {
-                        auto &keep = archive.bin[size_t(b)];
-                        const bool room = keep.size() < PER_BIN;
-                        if ((!room && ppo.rng() % 256) || !on_path(v, b)) {
+                        const int left = PER_BIN - int(archive.bin[size_t(b)].size());
+                        // each part fills its share of the room left
+                        const bool room = added[size_t(b)] * env.parts() < left;
+                        if ((!room && haul.rng() % 256) || !on_path(v, b)) {
                             continue;
                         }
-                        if (room) {
-                            keepers.push_back({t, &keep.emplace_back()}), keep.back().v = v;
-                        } else {
-                            keepers.push_back({t, &keep[ppo.rng() % PER_BIN]});
-                        }
+                        added[size_t(b)]++, keepers.push_back({t, &haul.kept.emplace_back(b, Start{}).second});
                     }
                 }
-                env.save(keepers), keepers.clear();
+                if (const std::scoped_lock only(copies); !keepers.empty()) {
+                    env.save(keepers), keepers.clear();
+                }
                 if constexpr (!Eyes<Learner>::SHARED_VIEWS) {
                     eyes.values_of(ppo, env, asked, after);
                 }
                 asked.clear();
-                restart.clear(), weigh();
+                restart.clear();
                 for (int t = from; t < to; ++t) {
                     const size_t i = size_t(t);
                     // a broken world counts as having stayed where it was
@@ -538,22 +558,17 @@ template <class Learner> int train(int argc, char **argv) {
                         continue;
                     }
                     if (fromStart[i] && !staggered[i]) {
-                        reached.push_back(best[i]);
-                        if (reached.size() > 500) {
-                            reached.pop_front();
-                        }
-                        climbs.push_back(won[i] ? age[i] + 1 : 0); // a win ends before its action is counted
-                        if (climbs.size() > 2000) {
-                            climbs.pop_front();
-                        }
+                        haul.whole.emplace_back(best[i],
+                                                won[i] ? age[i] + 1 : 0); // a win ends before its action counts
                     }
                     if (startBin[i] >= 0 && !staggered[i]) {
-                        rate[size_t(startBin[i])] +=
-                            0.01f * (float(won[i] || best[i] > startAt[i] + set.gain) - rate[size_t(startBin[i])]);
+                        haul.tried.emplace_back(startBin[i], float(won[i] || best[i] > startAt[i] + set.gain));
                     }
-                    begin_at(t, 0, restart), staggered[i] = 0;
+                    begin_at(t, 0, haul.rng, restart), staggered[i] = 0;
                 }
-                env.restore(restart);
+                if (const std::scoped_lock only(copies); !restart.empty()) {
+                    env.restore(restart);
+                }
             }
         };
         if constexpr (Eyes<Learner>::SHARED_VIEWS) {
@@ -569,6 +584,34 @@ template <class Learner> int train(int argc, char **argv) {
         if constexpr (Eyes<Learner>::SHARED_VIEWS) {
             ppo.close();
         }
+        double simTime = 0, rewards = 0, covered = 0;
+        for (Part &p : hauls) {
+            simTime += p.sim / env.parts(), rewards += p.reward, covered += p.covered;
+            wins += p.wins, broken += p.broken, lost += p.lost;
+            for (auto &[b, start] : p.kept) {
+                auto &keep = archive.bin[size_t(b)];
+                if (keep.size() < PER_BIN) {
+                    keep.push_back(start);
+                } else {
+                    keep[p.rng() % PER_BIN] = start;
+                }
+            }
+            for (const auto &[b, success] : p.tried) {
+                rate[size_t(b)] += 0.01f * (success - rate[size_t(b)]);
+            }
+            for (const auto &[b, late] : p.late) {
+                behind[size_t(b)] += 0.01f * (late - behind[size_t(b)]);
+            }
+            for (const auto &[top, took] : p.whole) {
+                reached.push_back(top), climbs.push_back(took);
+            }
+            if (!p.moves.empty() && p.moves.size() < record) {
+                record = p.moves.size(), write_replay(fastest, p.moves, p.pots);
+            }
+            p = Part{.rng = p.rng};
+        }
+        reached.erase(reached.begin(), reached.end() - std::min<long>(500, long(reached.size())));
+        climbs.erase(climbs.begin(), climbs.end() - std::min<long>(2000, long(climbs.size())));
         actions += long(n) * steps, taught += double(n) * steps;
         const double rollout = seconds(turn);
         const goi::PpoStats u = ppo.update(r);
