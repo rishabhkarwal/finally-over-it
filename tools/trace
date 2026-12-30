@@ -489,6 +489,12 @@ def first_move(pool: ProcessPoolExecutor, count: int, fps: float) -> int:
     return int(last[np.diff(np.r_[last, count]).argmax()])
 
 
+def grey(frame: int) -> bool:
+    """tell whether the picture is the game's menu, the only thing it shows without colour"""
+    im = picture(frame)
+    return np.ptp(im, axis=2).mean() < 5 and im.mean() > 40
+
+
 def main() -> None:
     if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
@@ -503,6 +509,10 @@ def main() -> None:
             start = max(0, first_move(pool, count, fps) - round(LEAD * fps))
             print(f"{count} frames at {fps:.2f}; starts at {start / fps:.2f} s; {still.mean():.1%} is overlay")
             looked = np.arange(start, count, round(fps / ANCHORS))
+            menu = np.flatnonzero(list(pool.map(grey, looked.tolist(), chunksize=8)))
+            if len(menu):
+                looked = looked[: menu[0]]
+                count = int(looked[-1]) + 1
             found = [np.array([(1.0, *START)]), *pool.map(places, looked[1:].tolist())]
             anchors = chain(found)
             print(f"{len(anchors)} anchors, the last at {looked[anchors[-1][0]] / fps:.2f} s", flush=True)
