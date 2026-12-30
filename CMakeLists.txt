@@ -193,6 +193,10 @@ add_executable(train_cpu learner/train.cpp)
 target_include_directories(train_cpu PRIVATE backends/cpu)
 target_link_libraries(train_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
 
+add_executable(score_cpu learner/score.cpp)
+target_include_directories(score_cpu PRIVATE backends/cpu)
+target_link_libraries(score_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
+
 add_executable(starts_gate tests/starts_gate.cpp)
 target_include_directories(starts_gate PRIVATE backends/cpu)
 target_link_libraries(starts_gate PRIVATE goi_lanes goi_learner Threads::Threads)

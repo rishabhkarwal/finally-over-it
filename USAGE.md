@@ -228,19 +228,20 @@ With an NVIDIA GPU:
 
 ```sh
 ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh policy
-CLOCK=2177 BREATH_AT=4.83817768 build/policy_gpu <ppo.bin> 2048 out.moves out.pot recs/start.bin
+CLOCK=2177 BREATH_AT=4.83817768 build/policy_gpu <ppo.bin> 2048 out recs/start.bin
 ```
 
-It plays 2,048 climbs, a quarter of them at each of four amounts of random variation: 0, 0.25, 0.5 and 1 times the network's own. It prints how many finish and how fast, and writes the fastest climb. Compare networks by their median and the share that finishes, as the fastest climb is mostly luck.
+It plays 2,048 climbs, a quarter of them at each of four amounts of random variation: 0, 0.25, 0.5 and 1 times the network's own. It prints how many finish and how fast. It writes the fastest climb to `out.moves` and `out.pot`, or the one that got furthest if none finished. Compare networks by their median and the share that finishes, as the fastest climb is mostly luck.
 
-On an Apple GPU, for networks with 30 actions a second only:
+The random variation is the same every time, so a second run gives the same scores. The hand and the clock come from `settings.txt` beside the network; `HUMAN`, `CLOCK` and `BREATH_AT` change them.
+
+On an Apple GPU, or on the processor for networks with 30 actions a second:
 
 ```sh
-backends/metal/build.sh policy
-build/metal_policy <ppo.bin> <actions in a climb> <worlds> out.moves recs/start.bin
+DEFS="-DHOLD_FRAMES=2" backends/metal/build.sh policy
+build/metal_policy <ppo.bin> 2048 out recs/start.bin
+build/score_cpu <ppo.bin> 512 out recs/start.bin
 ```
-
-`GREEDY=1` plays without random variation.
 
 **Check that a climb is fair.** This looks for parts of the climber inside rock or passing through it:
 
