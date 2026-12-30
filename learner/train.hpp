@@ -62,7 +62,8 @@ struct Archive {
             throw std::runtime_error("cannot write " + path);
         }
     }
-    void load(const std::string &path) {
+    // a start whose clock reads `latest` or more is left out
+    void load(const std::string &path, int latest) {
         std::FILE *f = std::fopen(path.c_str(), "rb");
         if (!f) {
             throw std::runtime_error("cannot open " + path);
@@ -73,7 +74,8 @@ struct Archive {
             if (k < 0 || k >= BINS_KEPT || std::fread(s.get(), sizeof *s, 1, f) != 1) {
                 throw std::runtime_error(path + " is damaged");
             }
-            if ((s->v.offRoute < LOST || s->v.v[1] > ZONE_Y) && bin[size_t(k)].size() < PER_BIN) {
+            if (s->f.frame < latest && (s->v.offRoute < LOST || s->v.v[1] > ZONE_Y) &&
+                bin[size_t(k)].size() < PER_BIN) {
                 bin[size_t(k)].push_back(*s);
             }
         }
@@ -239,9 +241,12 @@ template <class Learner> int train(int argc, char **argv) {
             goi::PpoConfig{.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(path)}, 1);
         teacher->load(path), ppo.learn_from(*teacher);
     }
+    // a start keeps its clock, so starts saved from tries that began at saved starts would run past the game's tables;
+    // none is kept later than a climb from the level start can get
+    const int latest = c.frameIn[0].frame + EPISODE * HOLD;
     // an archive on its own gives a new net starts along the whole route
     if (std::filesystem::exists(kept)) {
-        archive.load(kept), std::printf("%d bins of starts\n", archive.filled());
+        archive.load(kept, latest), std::printf("%d bins of starts\n", archive.filled());
     }
 
     // the level start, seen once so its view is known
@@ -305,6 +310,7 @@ template <class Learner> int train(int argc, char **argv) {
     std::vector<float> behind(BINS_KEPT, 0.0f); // actions lost to the climb over a practice of GAIN metres
     std::vector<char> timed(size_t(n), 0);
     std::vector<int> still(size_t(n), 0); // actions since the last new ground
+    std::vector<int> clock(size_t(n), 0); // the game's frame
     const HumanHand human = human_hand();
     // DRILL="<from> <to>": practice keeps to the ground the climb covered between these seconds of it
     float drill[2] = {0, INFINITY};
@@ -355,7 +361,7 @@ template <class Learner> int train(int argc, char **argv) {
         }
         moves[i].clear(), pots[i].clear();
         startAt[i] = best[i] = from->v.progress, age[i] = old, still[i] = 0, fromStart[i] = from == &first,
-        timed[i] = old != 0;
+        timed[i] = old != 0, clock[i] = from->f.frame;
         restart.push_back({t, from});
     };
     // staggered ages, so the cut-offs do not all land in one rollout
@@ -411,6 +417,7 @@ template <class Learner> int train(int argc, char **argv) {
                     const size_t i = size_t(t);
                     const View &v = env.views()[t];
                     const bool bad = env.overflow()[t] != 0;
+                    clock[i] += HOLD;
                     const bool finished = !bad && v.offRoute<0.0f, floating = v.v[1]> ZONE_Y;
                     if (fromStart[i]) {
                         moves[i].push_back(env.mouse()[t]), pots[i].emplace_back(v.v[0], v.v[1]);
@@ -451,7 +458,8 @@ template <class Learner> int train(int argc, char **argv) {
                     const float speed = std::hypot(v.v[2 + 7 + 4], v.v[2 + 7 + 5]);
                     const int b = int(v.progress / BIN);
                     // only new ground is kept, or worlds stuck in a trap would fill its bin
-                    if (!over && fresh && (floating || speed < KEPT_SPEED) && b >= 0 && b < BINS_KEPT) {
+                    if (!over && fresh && (floating || speed < KEPT_SPEED) && b >= 0 && b < BINS_KEPT &&
+                        clock[i] < latest) {
                         auto &keep = archive.bin[size_t(b)];
                         if (keep.size() < PER_BIN) {
                             keepers.push_back({t, &keep.emplace_back()}), keep.back().v = v;
