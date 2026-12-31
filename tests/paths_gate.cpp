@@ -32,7 +32,7 @@ static void climb(const Paths &map, const std::filesystem::path &file) {
     char line[200];
     std::snprintf(line, sizeof line, "%s: %.2f of %.2f s left at the end, %.2f in one step, %.2f lost, %.2f m off",
                   file.stem().c_str(), best, map.whole, step, lost, off);
-    check(best < 0.5f && step < 1.5f && lost < 0.5f && off < Paths::MEET, line);
+    check(best < 0.5f && step < 1.5f && lost < Paths::ONWARD && off < Paths::MEET, line);
 }
 
 int main(int argc, char **argv) {
