@@ -143,7 +143,7 @@ All settings are environment variables in front of the command, as above.
 | `KL_GOAL` | Off | Moves the learning rate by itself to keep the policy's change near this. Try 0.008 |
 | `MINIBATCH` | 16384 | Samples an update. 131072 is much faster on a GPU |
 | `GAMMA` | 0.995 | Discount over 4 physics steps. It adapts to `HOLD_FRAMES` |
-| `LAMBDA` | 0.95 | Use 0.975 at 60 actions a second. It does not adapt |
+| `LAMBDA` | 0.95 | Use 0.975 at 60 actions a second and 0.9875 at 120. Only `tools/run` adapts it |
 | `ENTROPY` | 3e-3 | Reward for random variation. Higher explores more |
 | `SMOOTH` | 0 | Seconds over which the random variation in the moves fades, so it bends whole swings instead of shaking the hand. 0 draws every action afresh |
 | `SEED` | Random | Fixes every random number, to repeat a run or compare two. The run's `settings.txt` keeps the one it used |
@@ -220,6 +220,14 @@ With `AUTO=1` a run needs nobody to watch it. It first learns to finish, at the 
 COPY=~/copies/first tools/run run_logs/first settings.txt 16384 recs/start.bin
 ```
 
+It can also move a run up to twice the [actions a second](#actions-a-second) by itself. Build both trainers, start on the slower one with `PROGRAM` and name the other in `FASTER`:
+
+```sh
+PROGRAM=build/train_60 FASTER=build/train_120 tools/run run_logs/first settings.txt 16384 recs/start.bin
+```
+
+When the network stops getting better, a copy of the run trains on the faster one until its next test. If its middle climb is over 0.3 s quicker, the run goes on from the copy, and what it had before stays in `before_faster`. If not, the run carries on as it was and tries again the next time it gets stuck. `LAMBDA` is changed to fit.
+
 **Copying**
 
 | Setting | Default | What it does |
@@ -253,6 +261,8 @@ This is set when the trainer is built. The default is 30 actions a second, each 
 ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh train
 HIDDEN=512 LAMBDA=0.975 build/train_gpu run_logs/sixty 60 32768 recs/start.bin
 ```
+
+120 (`HOLD_FRAMES=1`, `LAMBDA=0.9875`) was better still for a network already trained at 60: after 250 million more actions its middle climb was 1.4 s quicker than one left at 60. A network at 120 has not been trained from nothing.
 
 `-DMOUSE_SCALE=24.0f` in `DEFS` doubles the largest mouse move, but `tools/play` can't play such a network yet.
 
@@ -399,7 +409,7 @@ HOLD=2 GHOST= REPLAY=47_33.moves tools/play 54_23.bin
 
 | Setting | What it does |
 |---|---|
-| `HOLD` | Physics steps each action is held: 4 by default, 2 for a network or climb with 60 actions a second. It must match |
+| `HOLD` | Physics steps each action is held: 4 by default, 2 for a network or climb with 60 actions a second, 1 for 120. It must match |
 | `GREEDY=1` | Plays without random variation |
 | `HUMAN`, `HUMAN_EASE`, `HUMAN_MM`, `HUMAN_SPEED` | As in training. Use the same values |
 | `FULLSCREEN=1` | Fills the display |

@@ -3,8 +3,10 @@
 # usage: tools/run <run dir> <settings file> <worlds> <frames.bin>...   the settings file is only for a new run
 # COPY=<dir or host:dir> gets the net, its state and the logs every EVERY seconds (300); a lost run dir comes back from there
 # PROGRAM=<trainer> runs that one, such as one built for 60 actions a second, in place of tools/train
+# FASTER=<trainer> is one built for twice PROGRAM's actions a second: once an AUTO run stops getting better, a copy of it
+# trains with that one up to its next test, and the run goes on from the copy if it is over 0.3 s better
 set -euo pipefail
-[ $# -ge 4 ] || { sed -n 2,5p "$0" >&2; exit 2; }
+[ $# -ge 4 ] || { sed -n 2,7p "$0" >&2; exit 2; }
 dir=$1 settings=$2 worlds=$3
 shift 3
 PROGRAM=${PROGRAM:-$(dirname "$0")/train} FOREVER=1000000
@@ -15,7 +17,7 @@ mkdir -p "$dir"
 copy() {
     [ -n "${COPY:-}" ] && [ -f "$dir/state.txt" ] || return 0
     rsync -a "$dir/state.txt" "$COPY/" &&
-        rsync -a --exclude state.txt --exclude archive.bin --exclude nets --exclude '*.part' "$dir/" "$COPY/" ||
+        rsync -a --exclude state.txt --exclude archive.bin --exclude nets --exclude faster --exclude '*.part' "$dir/" "$COPY/" ||
         echo "could not copy to $COPY" >&2
 }
 if [ -n "${COPY:-}" ]; then
@@ -28,21 +30,69 @@ if [ -n "${COPY:-}" ]; then
     fi
 fi
 
+best() { awk '$1 == "BEST" {print $2}' "$1/state.txt"; }
+tests() { wc -l <"$1/tests.csv"; }
+flat() {
+    [ -n "${FASTER:-}" ] && [ ! -e "$dir/jumped" ] && [ "$(tail -n 1 "$dir/tests.csv" 2>/dev/null | cut -d, -f6)" = vary ] &&
+        [ "$(tests "$dir")" != "$(cat "$dir/tried" 2>/dev/null)" ]
+}
+# whatever is cut short here is picked up by the same call later: `faster` is only there once it is whole
+jump() {
+    if [ ! -d "$dir/faster" ]; then
+        rm -rf "$dir/faster.part"
+        mkdir -p "$dir/before_faster" "$dir/faster.part"
+        cp "$dir"/{ppo.bin,best.bin,state.txt,settings.txt,tests.csv} "$dir/before_faster/"
+        find "$dir" -maxdepth 1 -type f ! -name STOP ! -name tried ! -name '*.part' -exec cp {} "$dir/faster.part/" \;
+        # the same reach in seconds at half the time an action
+        awk '$1 == "LAMBDA" {$2 = 1 - (1 - $2) / 2} $1 != "HOLD_FRAMES"' "$dir/settings.txt" >"$dir/faster.part/settings.txt"
+        mv "$dir/faster.part" "$dir/faster"
+        echo "$(date '+%F %T') no better for long: trying twice the actions a second" >>"$dir/out.txt"
+    fi
+    if [ "$(tests "$dir/faster")" = "$(tests "$dir/before_faster")" ]; then
+        PROGRAM=$FASTER FASTER= COPY= "$self" "$dir/faster" "$settings" "$worlds" "$@" &
+        trainer=$!
+        while kill -0 $trainer 2>/dev/null; do
+            sleep 2
+            if [ -e "$dir/STOP" ] || [ "$(tests "$dir/faster")" != "$(tests "$dir/before_faster")" ]; then
+                touch "$dir/faster/STOP"
+            fi
+        done
+        wait $trainer || echo "the copy failed" >&2
+        [ -e "$dir/STOP" ] && { rm -f "$dir/faster/STOP"; return; }
+    fi
+    local was now
+    was=$(best "$dir/before_faster") now=$(best "$dir/faster")
+    if awk -v was="$was" -v now="$now" 'BEGIN {exit !(now < was - 0.3)}'; then
+        rsync -a --exclude STOP "$dir/faster/" "$dir/"
+        touch "$dir/jumped"
+        echo "$(date '+%F %T') twice the actions a second is better, $now for $was s: going on with it" >>"$dir/out.txt"
+    else
+        tests "$dir" >"$dir/tried"
+        echo "$(date '+%F %T') twice the actions a second is no better, $now for $was s" >>"$dir/out.txt"
+    fi
+    rm -rf "$dir/faster"
+}
+
+self=$0
 trainer=
 trap 'kill $trainer 2>/dev/null; exit 130' INT TERM
 failures=0
 while [ ! -e "$dir/STOP" ]; do
+    if [ -d "$dir/faster" ] || flat; then jump "$@"; continue; fi
+    [ -e "$dir/jumped" ] && PROGRAM=${FASTER:?this run went on to twice the actions a second and needs that trainer}
     [ -f "$dir/ppo.bin" ] && [ -f "$dir/settings.txt" ] && settings=$dir/settings.txt
     before=$(cksum "$dir/state.txt" 2>/dev/null) || before=
     SETTINGS=$settings "$PROGRAM" "$dir" $FOREVER "$worlds" "$@" >>"$dir/out.txt" 2>&1 &
     trainer=$!
-    last=$SECONDS
+    last=$SECONDS changing=
     while kill -0 $trainer 2>/dev/null; do
         sleep 2
+        if [ ! -e "$dir/STOP" ] && flat; then changing=1 && touch "$dir/STOP"; fi
         if [ $((SECONDS - last)) -ge "${EVERY:-300}" ]; then copy && last=$SECONDS; fi
     done
     code=0
     wait $trainer || code=$?
+    [ -z "$changing" ] || rm -f "$dir/STOP"
     copy
     [ $code = 0 ] && continue
     [ "$(cksum "$dir/state.txt" 2>/dev/null)" = "$before" ] && failures=$((failures + 1)) || failures=1

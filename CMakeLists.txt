@@ -53,6 +53,7 @@ set_tests_properties(step_gate PROPERTIES SKIP_RETURN_CODE 77)
 
 add_test(NAME ghost_gate COMMAND ${CMAKE_SOURCE_DIR}/tests/ghost_gate.py)
 set_tests_properties(ghost_gate PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME run_gate COMMAND ${CMAKE_SOURCE_DIR}/tests/run_gate.sh ${CMAKE_SOURCE_DIR}/tools/run)
 
 add_executable(curve_gate tests/curve_gate.cpp)
 target_link_libraries(curve_gate PRIVATE goi_sim)
