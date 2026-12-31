@@ -470,7 +470,7 @@ export GameDir=$HOME/goi_instances/instance_2
 tools/install-instance ~/goi_instances/instance_2 9101
 ```
 
-The port is 9099 plus the instance's number. A third argument caps the frame rate. The settings are in `BepInEx/config/goi.lockstep.cfg`:
+The port is 9099 plus the instance's number. Run the last command again for every instance after an update, since the tools expect the current plugin. A third argument caps the frame rate. The settings are in `BepInEx/config/goi.lockstep.cfg`:
 
 | Setting | Default | What it does |
 |---|---|---|
