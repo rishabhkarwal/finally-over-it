@@ -446,6 +446,7 @@ A ghost is a see-through climber from an earlier win. `LIVE` and `REPLAY` race o
 | The default | Leave `GHOST` out: `run_logs/show/wr.ghost` if you have one, else your fastest other win |
 | A certain climb | `GHOST=run_logs/show/wins/<name>.ghost` |
 | Someone's `.rec` file | `GHOST=<run>.rec` |
+| A climb in a video | Trace it first, below, then `GHOST=<run>.rec` |
 | Nobody | `GHOST=` with nothing after it |
 
 To make a win the default ghost:
@@ -465,6 +466,19 @@ tools/ghost <run>.rec <run>.ghost
 - A `.rec` holds the pot and the hammer at every physics step, so those are exact. It has no body, so the arms and the rest are borrowed from your own wins: you need at least one `.ghost` in `run_logs/show/wins`
 - The ghost starts when you do, at the hammer's first move, however long the player waited
 - It has to be one unbroken run. A file that loads a save is refused, with the time of the load
+
+**A ghost from a video.** `tools/trace` follows the pot and the hammer through a video and writes the same kind of `.rec`:
+
+```sh
+tools/trace <video> <run>.npz <check>.jpg
+GHOST=<run>.rec LIVE=1 bash tools/play <net>
+```
+
+- It needs `ffmpeg`, and `recs/scene.bin` and `recs/route.bin` from `tools/extract`
+- The video has to show the whole climb in one take, from before the first move, with the game's own camera. Text and timers over the picture are fine
+- It uses 6 cores. A one-minute run took 4 minutes at 30 frames a second and 7 minutes at 60
+- Open the check picture before you race the ghost: the outlines should lie on the rocks, the ring on the pot and the red line on the hammer
+- It is an estimate, unlike a recorded `.rec`. Against a trace of the record corrected by hand, the pot was 0.13 m off in the middle case and 0.65 m in the worst tenth. The hammer's head can sink into a rock by 0.2 m or so
 
 With a ghost on screen, keys 1 to 4 choose the camera:
 

@@ -8,6 +8,7 @@
 usage: tools/trace <video> <out.npz> [<check.jpg>]
 needs ffmpeg and tools/extract's recs/scene.bin and recs/route.bin
 the camera comes from the level's outlines and the game's own camera law, the pot from its silhouette
+a .rec of the same climb goes beside <out.npz>, in the speedrun plugin's format; tools/ghost makes it a ghost to race
 the check picture shows the outlines, the pot and the hammer drawn over the video
 """
 
@@ -52,6 +53,8 @@ ALONG = np.arange(0.4, 3.35, 0.05)  # metres along the handle
 HANDLE = np.array([[-0.5, 0, 1], [-1, 0.5, 0.5]], np.float32).T  # redder or yellower: blue light hides red
 BARE = 0.22  # how much of a handle a point must look like to count for it
 MESH, HUB = (0.03, -0.25), (0.034, 0.353)  # metres from the pot's body to its mesh and to the hammer's pivot
+PIECES = (2.252, 1.08, 0.0)  # metres from the hammer's head back to its handle, its pole and itself
+HINGE = 36.58  # degrees the hinge reads when the hammer points right
 BELLY = (58, 42)  # pixels from the hammer's pivot down to the middle of the pot, and the pot's radius
 
 shot: dict = {}  # each worker's own: the folder of frames, their width and the parts of the picture that never change
@@ -430,6 +433,40 @@ def swing(scores: np.ndarray, fps: float) -> tuple[np.ndarray, np.ndarray, np.nd
     return turn, smooth(REACH[way % reaches], sure, 0.07, 200, 0.5, fps).clip(0.4, 3.2), score
 
 
+def record(path: np.ndarray) -> np.ndarray:
+    """return the lines of a .rec, as the speedrun plugin writes them, for a pot, its lean, a hammer's turn and reach"""
+    pot, lean, turn, reach = path[:, :2], path[:, 2], path[:, 3], path[:, 4]
+    along, still = np.c_[np.cos(turn), np.sin(turn)], np.zeros(len(path))
+    c, s = np.cos(lean), np.sin(lean)
+    hub = pot + np.c_[HUB[0] * c - HUB[1] * s, HUB[0] * s + HUB[1] * c]
+    # the handle and the pole point back at the climber, and a real pole bends a little where this one is straight
+    pieces = [hub + (reach - back)[:, None] * along for back in PIECES]
+    places = np.stack([pot, hub, hub, *pieces], 1)
+    angles = np.stack([lean, still, turn, *[turn + np.pi] * 3], 1)
+    speeds = np.diff(places, axis=0, prepend=places[:1]) * STEPS
+    spins = np.degrees(np.diff(angles, axis=0, prepend=angles[:1])) * STEPS
+    slider = reach - PIECES[0]
+    return np.c_[
+        *(pot, still, still, still, np.sin(lean / 2), np.cos(lean / 2)),
+        *(places.reshape(-1, 12), speeds.reshape(-1, 12), spins, np.degrees(angles)),
+        # the plugin turns the slider's speed into degrees too, though it is in metres
+        *(np.degrees(turn) + HINGE, spins[:, 2], np.degrees(np.diff(slider, prepend=slider[0])) * STEPS, slider),
+    ]
+
+
+def rest(path: np.ndarray, head: np.ndarray, fps: float) -> np.ndarray:
+    """return a path that keeps one pose until the first move, since tools/ghost lines runs up on that move"""
+    path = path.copy()
+    begun = round(LEAD * fps)
+    off = np.hypot(*(head - np.median(head[:begun], axis=0)).T)
+    # the first frames shake as the fit settles, so look back from where the hammer is surely away
+    away = int((off > 0.5).argmax())
+    still = np.flatnonzero(off[:away] < 0.05)
+    if len(still):
+        path[: still[-1] + 1] = np.median(path[still], axis=0)
+    return path
+
+
 def sheet(path: str, frames: np.ndarray, camera: np.ndarray, body: np.ndarray, lean: np.ndarray, hub: np.ndarray,
           head: np.ndarray) -> None:  # fmt: skip
     """draw 42 frames with the traced outlines over them"""
@@ -557,6 +594,12 @@ def main() -> None:
             pot_sure=pot_sure * (wrong[1] < 0.3),
             head_sure=np.clip(score / 2, 0, 1),
         )
+        # the plugin's steps, from the first frame kept to the last that shows the pot: the end screen hides it
+        last = frames[pot_sure > 0.3][-1]
+        steps = np.arange(round((last - start) * STEPS / fps) + 1) * fps / STEPS + start
+        path = rest(np.c_[pot, np.radians(lean), np.unwrap(turn), reach], head, fps)
+        lines = record(np.stack([np.interp(steps, frames, column) for column in path.T], 1))
+        np.savetxt(pathlib.Path(out).with_suffix(".rec"), lines, "%.7g", ",")
         if len(sys.argv) == 4:
             sheet(sys.argv[3], frames, camera, pot, lean, hub, head)
 
