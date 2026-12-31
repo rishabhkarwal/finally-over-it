@@ -20,7 +20,10 @@ What works where:
 |---|---|---|
 | Extract, simulator, training | Yes | Yes |
 | Search | No | Yes, with an NVIDIA GPU |
-| Playing in the real game, films | Yes | No |
+| Playing in the real game | Yes | Yes |
+| Films, tracing a video | Yes | Not tested |
+
+On Windows, use Linux inside [WSL2](https://learn.microsoft.com/windows/wsl/install), with the Linux copy of the game. That isn't tested yet.
 
 ## 1. Set up
 
@@ -441,34 +444,27 @@ To go as fast as possible, repeat a loop: explore each section, explore the whol
 
 ## 5. Connect the real game
 
-macOS only. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) for macOS and the [.NET SDK](https://dotnet.microsoft.com/download).
-
-> [!IMPORTANT]
-> The plugin reads the game's memory, and the offsets it needs aren't included. You have to find them yourself.
-
-**The offsets.** Fill in every `null`, then write the source files that use them:
-
-```sh
-cp -n tools/native.example.json recs/native.json
-python3 tools/make_native.py
-```
+For version 1.5861 only, on macOS or Linux. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (the macOS or the Linux x64 file) and the [.NET SDK](https://dotnet.microsoft.com/download).
 
 **A copy of the game.** The tools never start your Steam copy. They use copies in `~/goi_instances`, and `tools/play` uses the one called `instance_2`:
 
 ```sh
 mkdir -p ~/goi_instances/instance_2
+# macOS
 cp -R "$HOME/Library/Application Support/Steam/steamapps/common/Getting Over It/GettingOverIt.app" ~/goi_instances/instance_2/
+# Linux
+cp -R "$HOME/.local/share/Steam/steamapps/common/Getting Over It/." ~/goi_instances/instance_2/
 ```
 
-Unpack BepInEx into the same folder, and set `executable_name="GettingOverIt.app"` in its `run_bepinex.sh`. The folder should then hold `GettingOverIt.app`, `BepInEx`, `libdoorstop.dylib` and `run_bepinex.sh`.
+Unpack BepInEx into the same folder. In its `run_bepinex.sh`, set `executable_name="GettingOverIt.app"` on macOS, or `executable_name="GettingOverIt.x86_64"` on Linux. The folder should then hold the game, `BepInEx`, `run_bepinex.sh` and `libdoorstop.dylib` or `libdoorstop.so`.
 
 **The plugin:**
 
 ```sh
-mkdir -p ~/goi_instances/instance_2/BepInEx/{plugins,config}
-export GameDir=$HOME/goi_instances/instance_2
 tools/install-instance ~/goi_instances/instance_2 9101
 ```
+
+On Linux this also deletes the game's start-up window from the copy (`ScreenSelector.so`), because it crashes once BepInEx is loaded.
 
 The port is 9099 plus the instance's number. Run the last command again for every instance after an update, since the tools expect the current plugin. A third argument caps the frame rate. The settings are in `BepInEx/config/goi.lockstep.cfg`:
 
@@ -488,6 +484,13 @@ curl -o recs/autosplitter.asl https://raw.githubusercontent.com/Tairoon92/LiveSp
 ```
 
 `opening.bin` is the mouse during the opening, before the player can move: 656 steps of no movement. `autosplitter.asl` is the speedrunning community's list of splits, which the display uses.
+
+**Memory offsets, for recording only.** `tools/dump` records the game's memory for the tests, on macOS only. The offsets it needs aren't included, and playing doesn't use them. To record, fill in every `null`, write the source files that use them, and install the plugin again:
+
+```sh
+cp -n tools/native.example.json recs/native.json
+python3 tools/make_native.py
+```
 
 ## 6. Play in the real game
 
@@ -510,6 +513,8 @@ To try it without training, download `57_65.moves`, `57_65.pot`, `57_65.bin` and
 ```sh
 GHOST= REPLAY=<folder>/57_65.moves tools/play <folder>/57_65.bin
 ```
+
+On Linux, a climb made for macOS leaves its path after about half a second, because the game rounds sines and arctangents with the system's own maths library. The network then plays the rest itself.
 
 To watch the network play by itself, use `LIVE=1` instead of `REPLAY=...`. Its climbs differ each time, most are slower than 57.65 s, and about 1 in 70 doesn't reach the top.
 
