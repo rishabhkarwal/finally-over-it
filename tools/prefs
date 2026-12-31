@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""keep, put back or change the game's own settings, its PlayerPrefs, on macOS and Linux
+
+usage: tools/prefs save <file> | tools/prefs restore <file> | tools/prefs set <name> <whole number>
+"""
+
+import plistlib
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+MAC = sys.platform == "darwin"
+DOMAIN = "net.Foddy.GettingOverIt"
+LINUX = Path.home() / ".config/unity3d/Bennett Foddy/Getting Over It/prefs"
+EMPTY = b'<unity_prefs version_major="1" version_minor="1">\n</unity_prefs>\n'
+
+
+def read() -> bytes:
+    """the settings now; the same as no settings if the game never ran"""
+    if MAC:
+        return subprocess.run(["defaults", "export", DOMAIN, "-"], check=True, capture_output=True).stdout
+    return LINUX.read_bytes() if LINUX.exists() else EMPTY
+
+
+def write(data: bytes) -> None:
+    if MAC:
+        subprocess.run(["defaults", "import", DOMAIN, "-"], check=True, input=data)
+        return
+    LINUX.parent.mkdir(parents=True, exist_ok=True)
+    LINUX.write_bytes(data)
+
+
+def put(name: str, value: int) -> None:
+    if MAC:
+        subprocess.run(["defaults", "write", DOMAIN, name, "-int", str(value)], check=True)
+        return
+    prefs = ET.fromstring(read())
+    for old in prefs.findall(f"pref[@name='{name}']"):
+        prefs.remove(old)
+    ET.SubElement(prefs, "pref", name=name, type="int").text = str(value)
+    write(ET.tostring(prefs))
+
+
+def restore(file: str) -> None:
+    data = Path(file).read_bytes()
+    write(data)
+    now = read()
+    if not (plistlib.loads(now) == plistlib.loads(data) if MAC else now == data):
+        sys.exit(f"prefs NOT restored; the copy is {file}")
+    print("prefs restored")
+
+
+def main() -> None:
+    what, *rest = sys.argv[1:] or [""]
+    if what == "save" and len(rest) == 1:
+        Path(rest[0]).write_bytes(read())
+    elif what == "restore" and len(rest) == 1:
+        restore(rest[0])
+    elif what == "set" and len(rest) == 2:
+        put(rest[0], int(rest[1]))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

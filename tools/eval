@@ -6,7 +6,6 @@ it carries on after a stop, and plays one climb at a time in each instance
 """
 
 import os
-import plistlib
 import queue
 import re
 import shutil
@@ -19,7 +18,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GAME = "net.Foddy.GettingOverIt"
 CLOCK, LOAD_IN, RATE = "2177", 656, 120
 # clip_check's clock tables end after 8,000 steps
 LONGEST = 7900
@@ -93,9 +91,9 @@ def main() -> None:
         free.put(int(instance))
     subprocess.run([sys.executable, "tools/splits.py"], check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
     # all the games share one set of PlayerPrefs, and a win deletes the saved game from it
-    prefs = Path.home() / f"goi_instances/prefs/eval-{time.strftime('%Y%m%d-%H%M%S')}.plist"
+    prefs = Path.home() / f"goi_instances/prefs/eval-{time.strftime('%Y%m%d-%H%M%S')}"
     prefs.parent.mkdir(exist_ok=True)
-    subprocess.run(["defaults", "export", GAME, str(prefs)], check=True)
+    subprocess.run(["tools/prefs", "save", str(prefs)], check=True, cwd=ROOT)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     pool = ThreadPoolExecutor(free.qsize())
     try:
@@ -106,10 +104,7 @@ def main() -> None:
             print(climb.result(), flush=True)
     finally:
         pool.shutdown(cancel_futures=True)
-        subprocess.run(["defaults", "import", GAME, str(prefs)], check=True)
-        now = subprocess.run(["defaults", "export", GAME, "-"], check=True, capture_output=True).stdout
-        same = plistlib.loads(now) == plistlib.loads(prefs.read_bytes())
-        print("prefs restored" if same else f"prefs NOT restored; the copy is {prefs}")
+        subprocess.run(["tools/prefs", "restore", str(prefs)], check=False, cwd=ROOT)
     rows = [line.split("\t") for line in table.read_text().splitlines()[1:]]
     print(f"{sum(r[1] == '1' for r in rows)} of {len(rows)} won, {sum(r[6] == '1' for r in rows)} clean")
 
