@@ -7,21 +7,21 @@ using Pot = std::array<float, 2>;
 
 static int failed = 0;
 static void check(bool ok, const std::string &what) {
-    failed += !ok;
+    failed += ok ? 0 : 1;
     std::printf("%s: %s\n", ok ? "ok" : "FAILED", what.c_str());
 }
 
 static void climb(const Paths &map, const std::filesystem::path &file) {
     std::vector<Pot> pot(std::filesystem::file_size(file) / sizeof(Pot));
     std::FILE *f = std::fopen(file.c_str(), "rb");
-    if (!f || std::fread(pot.data(), sizeof(Pot), pot.size(), f) != pot.size()) {
+    if (f == nullptr || std::fread(pot.data(), sizeof(Pot), pot.size(), f) != pot.size()) {
         throw std::runtime_error("cannot read " + file.string());
     }
     std::fclose(f);
     std::filesystem::path moves = file;
     // a move for each of 120 steps a second
     const float rate =
-        120.0f * float(pot.size()) / float(std::filesystem::file_size(moves.replace_extension(".moves")) / 8);
+        120.0f * float(pot.size()) / (float(std::filesystem::file_size(moves.replace_extension(".moves"))) / 8);
     float last = map.whole, best = last, lost = 0, step = 0, off = 0;
     for (size_t k = 1; k < pot.size() && pot[k][1] < 467.0f; ++k) {
         const auto [x, y] = pot[k];
@@ -60,17 +60,17 @@ int main(int argc, char **argv) {
     }
     check(gained < 0.5f, "waiting beside a path gains " + std::to_string(gained) + " s at most");
     int seen = 0;
-    for (float x = 28; x < 200; ++x) {
-        for (float y = -15; y < 10; ++y) {
-            seen += map.at(x, y, 0, 0, 0.0f).off < map.box[3];
+    for (int x = 28; x < 200; ++x) {
+        for (int y = -15; y < 10; ++y) {
+            seen += map.at(float(x), float(y), 0, 0, 0.0f).off < map.box[3] ? 1 : 0;
         }
     }
-    check(!seen, "the ground right of the mountain is on no path");
+    check(seen == 0, "the ground right of the mountain is on no path");
     try {
         Paths broken(argv[2]);
         check(false, "a damaged file is refused");
     } catch (const std::runtime_error &) {
         check(true, "a damaged file is refused");
     }
-    return failed != 0;
+    return failed > 0 ? 1 : 0;
 }

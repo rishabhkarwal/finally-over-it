@@ -32,12 +32,12 @@ Seen play(const Settings &set, const std::function<float(double)> &share, const 
           bool restart, const std::string &path) {
     auto stages = std::make_unique<Stages>(set);
     Seen seen;
-    for (long long m = 1; m <= 20000 && !seen.stop; ++m) {
+    for (long long m = 1; m <= 20000 && seen.stop == 0; ++m) {
         stages->actions += Stages::MILLION;
         if (stages->check_due()) {
             stages->check(share(double(m)));
             seen.costs.push_back(stages->cost()), seen.pushes.push_back(stages->entropy());
-            if (stages->stage == Stages::FAST && !seen.fast) {
+            if (stages->stage == Stages::FAST && seen.fast == 0) {
                 seen.fast = m;
             }
         }
@@ -77,15 +77,15 @@ int main() {
     check(std::is_sorted(rises.costs.begin(), rises.costs.end()), "the charge rises steadily");
     check(rises.pushes[600 / 20 - 2] == 0.01f && rises.pushes[600 / 20 - 1] == 3e-3f && rises.pushes.back() == 3e-3f,
           "ENTROPY becomes LATE_ENTROPY when 60% finish");
-    check(rises.costs[size_t(840 / 20 + 12)] < 0.8f, "the charge takes RAMP actions to rise");
-    check(!rises.stop, "a net that gets better is never stopped");
+    check(rises.costs[840 / 20 + 12] < 0.8f, "the charge takes RAMP actions to rise");
+    check(rises.stop == 0, "a net that gets better is never stopped");
 
     const Seen flat = run([](double m) { return float(std::min(m / 1000, 0.7)); }, better);
     check(flat.fast > 700 && flat.fast <= 1100, "a share stuck at 70% moves on");
     const Seen low = run([](double) { return 0.3f; }, better);
-    check(!low.fast && low.costs.back() == 0.3f, "a share stuck at 30% does not");
+    check(low.fast == 0 && low.costs.back() == 0.3f, "a share stuck at 30% does not");
     const Seen falls = run([](double m) { return m < 2000 ? 0.9f : 0.5f; }, better);
-    check(falls.fast && falls.costs.back() == 0.3f, "the charge eases back when too few finish");
+    check(falls.fast > 0 && falls.costs.back() == 0.3f, "the charge eases back when too few finish");
 
     // the best net comes back after two bad tests, not after one
     const Seen drops = run([](double) { return 0.9f; },
@@ -98,7 +98,7 @@ int main() {
     const Seen ends =
         run([](double) { return 0.9f; }, [&](int k) { return Test{0.9f, 50.0f + 0.1f * float(k % 3), 700}; });
     const auto count = [&](int v) { return std::count(ends.verdicts.begin(), ends.verdicts.end(), v); };
-    check(ends.stop && count(Stages::VARY) == Stages::VARIES && count(Stages::STOP) == 1,
+    check(ends.stop > 0 && count(Stages::VARY) == Stages::VARIES && count(Stages::STOP) == 1,
           "without gains the starts vary more, then the run stops");
 
     Stages s(set);

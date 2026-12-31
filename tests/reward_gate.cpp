@@ -1,6 +1,8 @@
 // the reward pays what was agreed on real climbs, and standing, circling and falling all lose
 // usage: reward_gate <paths.bin> <folder of climbs>...
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include "reward.hpp"
 #include "teach.hpp"
 
@@ -9,7 +11,7 @@ constexpr float SECOND = 1.0f / 60;
 
 static int failed = 0;
 static void check(bool ok, const std::string &what) {
-    failed += !ok;
+    failed += ok ? 0 : 1;
     std::printf("%s: %s\n", ok ? "ok" : "FAILED", what.c_str());
 }
 
@@ -17,20 +19,22 @@ static void check(bool ok, const std::string &what) {
 static std::vector<Pot> read(const std::filesystem::path &file) {
     std::vector<Pot> pot(std::filesystem::file_size(file) / sizeof(Pot)), even;
     std::FILE *f = std::fopen(file.c_str(), "rb");
-    if (!f || std::fread(pot.data(), sizeof(Pot), pot.size(), f) != pot.size()) {
+    if (f == nullptr || std::fread(pot.data(), sizeof(Pot), pot.size(), f) != pot.size()) {
         throw std::runtime_error("cannot read " + file.string());
     }
     std::fclose(f);
     std::filesystem::path moves = file;
     const float step =
-        float(pot.size()) / float(std::filesystem::file_size(moves.replace_extension(".moves")) / 8) * 120 * SECOND;
-    for (float at = 0; size_t(at) + 1 < pot.size(); at += step) {
+        float(pot.size()) / (float(std::filesystem::file_size(moves.replace_extension(".moves"))) / 8) * 120 * SECOND;
+    float at = 0;
+    while (size_t(at) + 1 < pot.size()) {
         const size_t k = size_t(at);
         const float u = at - float(k);
         even.push_back({pot[k][0] * (1 - u) + pot[k + 1][0] * u, pot[k][1] * (1 - u) + pot[k + 1][1] * u});
         if (even.back()[1] >= 467.0f) {
             break;
         }
+        at += step;
     }
     return even;
 }
@@ -40,7 +44,7 @@ struct Score {
     double discounted = 0, total = 0;
     float most = 0, banked = 0; // the most one step paid before the last, and human seconds banked
 };
-enum End { WON, FELL, CUT };
+enum End : std::uint8_t { WON, FELL, CUT };
 // what a try along `pot` is paid; `value` is what a cut try could still expect
 static Score play(const Reward &reward, const std::vector<Pot> &pot, End end) {
     Score s;
@@ -86,7 +90,7 @@ int main(int argc, char **argv) {
         set.time_cost = fast ? 1.0f : 0.3f, set.fast_pay = fast ? 1.5f : 0.0f;
         const Reward reward(set, SECOND, std::sqrt(0.995f));
         std::printf("%s stage\n", fast ? "fast" : "finish");
-        double before = -INFINITY;
+        double before = -std::numeric_limits<double>::infinity();
         for (const auto &[name, path] : climbs) {
             const Score s = play(reward, path, WON);
             const float took = float(path.size() - 1) * SECOND;
@@ -126,6 +130,7 @@ int main(int argc, char **argv) {
     // a teacher's pose is worth 1 in its place, less with the hammer elsewhere, and nothing once the split is learnt
     const Reward reward(set, SECOND, std::sqrt(0.995f));
     std::vector<Teach::Pose> poses;
+    poses.reserve(pot.size());
     for (const Pot &p : pot) {
         poses.push_back({p[0], p[1], 1.0f, 2.0f});
     }
@@ -158,5 +163,5 @@ int main(int argc, char **argv) {
     }
     shaped += worth / double(reward.gamma) * 2;
     check(std::abs(shaped + 0.4) < 1e-3, "poses add up to minus where they began: " + std::to_string(shaped));
-    return failed != 0;
+    return failed > 0 ? 1 : 0;
 }

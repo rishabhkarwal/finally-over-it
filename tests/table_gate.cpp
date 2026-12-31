@@ -41,7 +41,7 @@ int main() {
     }
     check(refused && text() == names + "\n0,100,a\n1,200,b\n2,300,d\n", "does not refuse a table with other columns");
     std::filesystem::remove_all(dir);
-    if (!failed) {
+    if (failed == 0) {
         std::puts("a killed run's tables go on with no gap");
     }
     return failed;

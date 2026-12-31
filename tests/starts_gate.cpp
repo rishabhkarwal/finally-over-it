@@ -10,7 +10,7 @@
 
 static int failed = 0;
 static void check(bool ok, const std::string &what) {
-    failed += !ok;
+    failed += ok ? 0 : 1;
     std::printf("%s: %s\n", ok ? "ok" : "FAILED", what.c_str());
 }
 
@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
             Starts starts(set);
             starts.add(climb);
             const int before = starts.known.filled();
-            std::mt19937_64 rng(1);
+            std::mt19937_64 rng(1); // NOLINT(bugprone-random-generator-seed): the same draws every time
             const float kept = starts.vary(env, &map, rng);
             const std::string with = hand + "error " + std::to_string(error).substr(0, 4) + ": ";
             int other = 0, fallen = 0, stretches = 0, bare = 0;
@@ -64,27 +64,29 @@ int main(int argc, char **argv) {
                 for (const Kept &s : starts.known.bin[size_t(b)]) {
                     const Kept &meant = *at.at(s.start.f.frame);
                     const float *v = s.start.v.v, *w = meant.start.v.v;
-                    other += std::memcmp(&s.start, &meant.start, sizeof(Start)) != 0 || s.left != meant.left;
-                    fallen += w[1] - v[1] > 5.0f && w[1] < ZONE_Y;
+                    // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison): bit identity is the test
+                    const bool same = std::memcmp(&s.start, &meant.start, sizeof(Start)) == 0 && s.left == meant.left;
+                    other += same ? 0 : 1;
+                    fallen += w[1] - v[1] > 5.0f && w[1] < ZONE_Y ? 1 : 0;
                     apart += std::hypot(v[0] - w[0], v[1] - w[1]),
                         faster += std::hypot(v[SPEED_AT] - w[SPEED_AT], v[SPEED_AT + 1] - w[SPEED_AT + 1]), ++count;
                 }
             }
             for (int b = 0; b <= top; b += STRETCH, ++stretches) {
                 const auto from = starts.known.bin.begin() + b;
-                bare += std::all_of(from, from + STRETCH, [](const auto &bin) { return bin.empty(); });
+                bare += std::all_of(from, from + STRETCH, [](const auto &bin) { return bin.empty(); }) ? 1 : 0;
             }
             std::printf("%s%.0f%% kept, %zu starts, %.2f m and %.1f m/s from the climb on average\n", with.c_str(),
                         100 * double(kept), count, double(apart) / double(count), double(faster) / double(count));
             if (error == 0) {
-                check(!other && kept == 1.0f, with + std::to_string(other) + " starts differ from the climb's own");
+                check(other == 0 && kept == 1.0f, with + std::to_string(other) + " starts differ from the climb's own");
             }
-            check(!fallen, with + std::to_string(fallen) + " starts have fallen");
+            check(fallen == 0, with + std::to_string(fallen) + " starts have fallen");
             check(starts.known.filled() >= before, with + "no bin lost its starts");
             // a leap may cross a stretch
             check(bare * 10 <= stretches,
                   with + std::to_string(bare) + " of " + std::to_string(stretches) + " stretches of 20 m are bare");
         }
     }
-    return failed != 0;
+    return failed > 0 ? 1 : 0;
 }
