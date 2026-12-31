@@ -75,6 +75,16 @@ It builds what it needs, and uses an NVIDIA GPU if there is one, then an Apple s
 | NVIDIA with 4 GB, or Apple M1 Max | 16384 |
 | Processor only | 4096 |
 
+The README has the speed of the five fastest machines. Slower ones, at 30 actions a second:
+
+| Machine | Memory | Game steps per second | Against real time |
+|---|---|---|---|
+| AMD EPYC 9654P, 6 cores | 32 GB | 127,000 | 1,060× |
+| Intel i5-9500, 6 cores | 64 GB | 50,400 | 420× |
+| Arm Neoverse-N1, 4 cores (cloud) | 24 GB | 33,000 | 275× |
+| Intel Xeon 2.2 GHz, 2 cores (cloud) | 30 GB | 18,700 | 156× |
+| Intel Xeon 2.2 GHz, 1 core (cloud) | 12 GB | 8,700 | 73× |
+
 A good first run, with the network size and the human limits I use:
 
 ```sh
@@ -302,6 +312,8 @@ The trainer was built with `DEFS="-DHOLD_FRAMES=1 -DFAR_SIGHT"`. `FAR_SIGHT` add
 | 3.25 billion | `HUMAN_EASE`, `HUMAN_SPEED` | 2, 24 (up to 1.0 m/s) | 1, 33 (0.7 m/s) |
 | 4.3 billion | `HOLD_FRAMES`, `LAMBDA` | 2, 0.975 | 1, 0.9875 |
 
+The network is paid for new ground, for time saved on the human runs and for reaching the top. It loses a little for every second, and more for a fall. It's also paid for holding the hammer and pot as the human runs did, which stops on each part of the route once it is as quick there. It learns to finish first, and then time gets more expensive. With `AUTO`, the trainer does this by itself, tests the network every 250 million actions and keeps the best one.
+
 **The human climbs.** `STARTS`, `TEACH` and `PATHS` were made from five of the top 10 speedruns. They aren't included, but you can make your own from videos:
 
 ```sh
@@ -312,6 +324,33 @@ tools/paths.py <run>.moves ...
 ```
 
 `tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way, and needs an NVIDIA GPU. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_65.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
+
+### The human limits
+
+`HUMAN=0 HUMAN_SPEED=33` gives the limits in the [README](README.md#human-limits). Where they come from:
+
+| Limit | Value | Based on |
+|---|---|---|
+| Hand speed | 0.7 m/s | The game and the speedruns: the hammer's head reaches 38 to 43 m/s in the traced runs' fastest 1% of moments, close to the most the game allows, and a faster hand swings it no more often. The quickest professional's hand reaches 1.80 m/s |
+| Acceleration | 27 m/s² | The highest professional's hardest 1% of moments |
+| Sideways acceleration | 11.5 m/s² | The highest professional's hardest 0.1% of moments. It limits tight circles and corners |
+| Change of acceleration | 700 m/s³ | Set so that no turn is slower than the quickest professional's. Turning the hand round takes 38 ms for a 3 mm stroke and 75 ms for a 25 mm one, where the quickest professional takes 47 and 78 |
+| Finest move | 0.018 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
+| Reaction delay | None | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275). The trainer can add a delay, but this network was trained without one |
+
+The hand in the 57.65 s climb, measured from its mouse moves:
+
+| | Half the time under | 99% under | Highest |
+|---|---|---|---|
+| Speed | 0.59 m/s | 0.70 m/s | 0.70 m/s |
+| Acceleration | 6.7 m/s² | 18.7 m/s² | 27.1 m/s² |
+| Sideways acceleration | 4.9 m/s² | 11.7 m/s² | 11.8 m/s² |
+
+The highest accelerations are slightly over the limits because each move is rounded to the finest one.
+
+Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
+
+Hand error, tiredness, pad size and lifting the mouse are not limited. The network also reads the game's internal state, where a person only sees the screen.
 
 ### Actions a second
 
