@@ -8,6 +8,7 @@
 usage: tools/trace <video> <out.npz> [<check.jpg>]
 needs ffmpeg and tools/extract's recs/scene.bin and recs/route.bin
 the camera comes from the level's outlines and the game's own camera law, the pot from its silhouette
+the last pass fits the average edges of the pot and of the hammer's head, kept in tools/moulds.npz
 a .rec of the same climb goes beside <out.npz>, in the speedrun plugin's format; tools/ghost makes it a ghost to race
 the check picture shows the outlines, the pot and the hammer drawn over the video
 """
@@ -33,6 +34,7 @@ START = np.array([-42.46717, -1.342597])  # the camera before the first move
 LOWEST = START[1]  # the camera never goes below where it starts
 LEAD = 0.75  # seconds kept before the camera moves, since the hammer moves first
 STEPS = 120  # physics steps a second
+LAGS = np.arange(-1, 2.1, 0.25)  # steps between a picture's camera and its pot: recorders differ
 FASTEST = 32.0  # metres a second between two anchors
 ANCHORS = 4  # a second
 GAP = 3 * ANCHORS  # anchors that may be missing in a row
@@ -56,6 +58,10 @@ MESH, HUB = (0.03, -0.25), (0.034, 0.353)  # metres from the pot's body to its m
 PIECES = (2.252, 1.08, 0.0)  # metres from the hammer's head back to its handle, its pole and itself
 HINGE = 36.58  # degrees the hinge reads when the hammer points right
 BELLY = (58, 42)  # pixels from the hammer's pivot down to the middle of the pot, and the pot's radius
+
+FINE = np.radians(np.arange(-1.5, 358.5, 1.5))  # the hammer's angles and reaches the head's mould is tried at
+FAR = np.arange(0.55, 3.26, 0.05)
+SURE = (900, 1500)  # a mould's score where it starts to count, and how much more makes it certain
 
 shot: dict = {}  # each worker's own: the folder of frames, their width and the parts of the picture that never change
 
@@ -192,6 +198,85 @@ def silhouette(degrees: float) -> list[np.ndarray]:
 MOULDS = [silhouette(a) for a in ANGLES]
 
 
+def unit(mould: np.ndarray) -> np.ndarray:
+    """return a mould scaled so that its edges' squares add up to 1"""
+    return mould / np.float32(np.sqrt((mould**2).sum()))
+
+
+with np.load(pathlib.Path(__file__).with_name("moulds.npz")) as file:
+    AVERAGE = [unit(file[part].astype(np.float32)) for part in ("pot", "head")]
+
+
+def blurred(images: list[np.ndarray]) -> list[np.ndarray]:
+    return [cv2.GaussianBlur(x.astype(np.float32), (0, 0), 1.5) for x in images]
+
+
+def head_points() -> tuple[np.ndarray, ...]:
+    """return every third pixel of the head's mould that says something, turned to every angle: x, y and both edges"""
+    c, s = (x[::3, ::3] for x in blurred(AVERAGE[1]))
+    y, x = np.mgrid[: len(c), : len(c)] * 3 - len(AVERAGE[1][0]) // 2
+    size = np.hypot(c, s)
+    keep = size > 0.15 * size.max()
+    norm = np.sqrt((size[keep] ** 2).sum())
+    x, y, c, s = x[keep], y[keep], c[keep] / norm, s[keep] / norm
+    turn = FINE[:, None]
+    one, two = np.exp(1j * turn), np.exp(2j * turn)
+    return tuple(
+        a.astype(np.float32)
+        for a in (
+            one.real * x + one.imag * y,
+            one.real * y - one.imag * x,
+            two.real * c + two.imag * s,
+            two.real * s - two.imag * c,
+        )
+    )
+
+
+HEAD = head_points()
+
+
+def turned(mould: np.ndarray, angle: float) -> list[np.ndarray]:
+    """return a mould's edges turned by an angle"""
+    half = mould.shape[1] // 2
+    around = cv2.getRotationMatrix2D((half, half), np.degrees(angle), 1)
+    c, s = (cv2.warpAffine(x, around, (2 * half + 1,) * 2) for x in mould)
+    two = np.exp(2j * angle)
+    return [np.float32(two.real * c + two.imag * s), np.float32(two.real * s - two.imag * c)]
+
+
+def place(seen: list[np.ndarray], mould: np.ndarray, at: np.ndarray, angle: float, by: int) -> tuple[float, ...]:
+    """return the best place for a mould within `by` pixels and 9 degrees of a guess: its score, x, y and angle"""
+    half, edge = mould.shape[1] // 2, 200
+    size = 2 * (half + by) + 1
+    x0, y0 = (
+        int(np.clip(round(v) + edge - half - by, 0, most + 2 * edge - size))
+        for v, most in zip(at, (shot["wide"], HIGH))
+    )
+    part = [x[y0 : y0 + size, x0 : x0 + size] for x in padded(seen, edge)]
+    angles = angle + np.radians(np.arange(-9, 9.1, 1.5))
+    scores = [agreement(part, turned(mould, a)) for a in angles]
+    tops = [float(score.max()) for score in scores]
+    k = int(np.argmax(tops))
+    top, x, y = peak(scores[k], scores[k])
+    if 0 < k < len(angles) - 1:
+        angles[k] += np.radians(1.5) * (tops[k - 1] - tops[k + 1]) / (tops[k - 1] - 2 * top + tops[k + 1] - 1e-6) / 2
+    return top, x + x0 + half - edge, y + y0 + half - edge, angles[k]
+
+
+def closer(job: tuple[int, np.ndarray, np.ndarray, float, float, float]) -> tuple[float, ...]:
+    """fit the moulds of the pot and of the hammer's head to a frame, around the last guess"""
+    frame, camera, pot, lean, turn, reach = job
+    seen = edges(frame)
+    found = place(seen, AVERAGE[0], on_screen(pot, camera), lean, 14)
+    c, s = np.cos(found[3]), np.sin(found[3])
+    hub = np.array(found[1:3]) + SCALE * np.array([HUB[0] * c - HUB[1] * s, -HUB[0] * s - HUB[1] * c])
+    return *found, *place(seen, AVERAGE[1], hub + SCALE * reach * np.array([np.cos(turn), -np.sin(turn)]), turn, 30)
+
+
+def certain(score: np.ndarray) -> np.ndarray:
+    return np.clip((score - SURE[0]) / SURE[1], 0, 1) ** 2
+
+
 def find_pot(seen: list[np.ndarray], solid: np.ndarray, at: np.ndarray, lean: float, by: int) -> tuple[float, ...]:
     """return the best silhouette within `by` pixels of a place and 10 degrees of a lean: its score, x, y and lean"""
     edge, size = 200, 2 * (HALF + by)
@@ -214,6 +299,12 @@ def find_pot(seen: list[np.ndarray], solid: np.ndarray, at: np.ndarray, lean: fl
 
 def on_screen(points: np.ndarray, camera: np.ndarray) -> np.ndarray:
     return (points - camera) * [SCALE, -SCALE] + [shot["wide"] / 2, HIGH / 2]
+
+
+def beside(pot: np.ndarray, lean: np.ndarray, off: tuple[float, float]) -> np.ndarray:
+    """return the places `off` from the pot's body as it leans, in radians"""
+    c, s = np.cos(lean), np.sin(lean)
+    return pot + np.c_[off[0] * c - off[1] * s, off[0] * s + off[1] * c]
 
 
 def opening(frame: int) -> tuple[float, float, float]:
@@ -280,7 +371,7 @@ def slopes(n: int, fps: float) -> tuple[sp.dia_matrix, sp.dia_matrix, sp.dia_mat
 
 
 def settle(camera: np.ndarray, camera_sure: np.ndarray, off: np.ndarray, pot_sure: np.ndarray, pot: np.ndarray,
-           fps: float) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:  # fmt: skip
+           fps: float, lag: float) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:  # fmt: skip
     """return the camera and pot paths nearest to the fits, to the camera's law and to smooth motion, and the misfits
 
     `off` is where the pot was seen from the camera; fits far from the rest lose their weight
@@ -288,7 +379,7 @@ def settle(camera: np.ndarray, camera_sure: np.ndarray, off: np.ndarray, pot_sur
     n = len(pot)
     bend, speed, here = slopes(n, fps)
     law = (bend + 14.4 * speed) / 60 + here  # each step adds 0.5 * (aim - camera) - 0.12 * velocity to the velocity
-    aim = here + speed / STEPS  # the camera follows where the pot was heading one step on
+    aim = here + lag * speed / STEPS  # the camera follows where the pot was heading `lag` steps on
     none, ends = sp.csr_matrix((n, n)), sp.csr_matrix((n - 2, n))
     w1, w2, w3 = camera_sure, pot_sure, np.ones(n - 2)
     for _ in range(12):
@@ -347,7 +438,7 @@ def fits(pool: ProcessPoolExecutor, frames: np.ndarray, camera: np.ndarray, pot:
 
 
 def onward(pool: ProcessPoolExecutor, frames: np.ndarray, camera: np.ndarray, pot: np.ndarray, lean: np.ndarray,
-           count: int, fps: float) -> tuple[np.ndarray, ...]:  # fmt: skip
+           count: int, fps: float, lag: float) -> tuple[np.ndarray, ...]:  # fmt: skip
     """carry the paths on a quarter of a second at a time until the pot is gone: space has too few rocks for anchors"""
     more, kept = round(fps / 4), round(fps / 2)
     unseen = 0
@@ -360,7 +451,7 @@ def onward(pool: ProcessPoolExecutor, frames: np.ndarray, camera: np.ndarray, po
         next_lean = np.r_[lean[-kept:], np.full(more, lean[-1])]
         for by in (120, 60):
             fitted, camera_sure, off, pot_sure, next_lean = fits(pool, new, next_camera, next_pot, next_lean, by)
-            next_camera, next_pot, _ = settle(fitted, camera_sure, off, pot_sure, next_pot, fps)
+            next_camera, next_pot, _ = settle(fitted, camera_sure, off, pot_sure, next_pot, fps, lag)
         frames = np.r_[frames[:-kept], new]
         camera, pot, lean = (
             np.r_[camera[:-kept], next_camera],
@@ -373,25 +464,38 @@ def onward(pool: ProcessPoolExecutor, frames: np.ndarray, camera: np.ndarray, po
     return frames, camera, pot, lean
 
 
-def handle(job: tuple[int, np.ndarray]) -> np.ndarray:
-    """score every angle and reach of the hammer by the red or yellow ridge its handle makes from its pivot on"""
-    frame, (x, y) = job
+def handle(job: tuple[int, np.ndarray, np.ndarray]) -> np.ndarray:
+    """score every angle and reach of the hammer by its head, its red or yellow handle and the rock it cannot be in"""
+    frame, camera, (x, y) = job
     im = cv2.GaussianBlur(picture(frame), (0, 0), 1.2).astype(np.float32)
     c, s = np.cos(TURNS)[:, None], np.sin(TURNS)[:, None]
     px, py = x + SCALE * ALONG * c, y - SCALE * ALONG * s
 
-    def beside(by: float) -> np.ndarray:
+    def along(by: float) -> np.ndarray:
         places = (px + by * s).astype(np.float32), (py + by * c).astype(np.float32)
         return cv2.remap(im, *places, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
-    middle = beside(0)
-    sides = [(middle - beside(by)) @ HANDLE for by in (9, -9)]
+    middle = along(0)
+    sides = [(middle - along(by)) @ HANDLE for by in (9, -9)]
     ridge = np.clip(np.minimum(*sides).max(-1) / (6 + 0.12 * middle.mean(-1)), -1, 1.5)
     # the gold pot looks like a short handle pointing down, so what is in front of it says nothing
     ridge[np.hypot(px - x, py - y - BELLY[0]) < BELLY[1]] = BARE
     ridge[(px < 0) | (px > shot["wide"] - 1) | (py < 0) | (py > HIGH - 1)] = BARE
     ends = np.searchsorted(ALONG, REACH - 0.08)
-    return (np.cumsum(ridge - BARE, 1) * 0.05)[:, ends].astype(np.float32) * 4
+    ridge = (np.cumsum(ridge - BARE, 1) * 0.05)[:, ends].astype(np.float32) * 4
+
+    seen, (dx, dy, one, two) = np.stack(blurred(edges(frame)), -1), HEAD
+    like = np.zeros((len(FINE), len(FAR)), np.float32)
+    for j, far in enumerate(FAR):
+        places = x + SCALE * far * np.cos(FINE)[:, None] + dx, y - SCALE * far * np.sin(FINE)[:, None] + dy
+        there = cv2.remap(seen, *(p.astype(np.float32) for p in places), cv2.INTER_LINEAR)
+        like[:, j] = (there[..., 0] * one + there[..., 1] * two).sum(1)
+    # the best of the angles and reaches around each of the coarser ones
+    like = np.maximum.reduce([like[::2], like[1::2], np.roll(like[::2], -1, 0)])
+    like = np.maximum.reduce([like[:, :-2:2], like[:, 1:-1:2], like[:, 2::2]])
+    tips = (x + SCALE * REACH * c).astype(np.float32), (y - SCALE * REACH * s).astype(np.float32)
+    deep = cv2.remap(cv2.distanceTransform(rock(camera), cv2.DIST_L2, 5), *tips, cv2.INTER_LINEAR) / SCALE
+    return ridge / 2 + 6 * np.clip((like - 400) / 1000, -0.5, 2) - 3 * np.clip((deep - 0.15) / 0.1, 0, 1)
 
 
 def smooth(y: np.ndarray, sure: np.ndarray, near: float, bend: float, cut: float, fps: float) -> np.ndarray:
@@ -437,8 +541,7 @@ def record(path: np.ndarray) -> np.ndarray:
     """return the lines of a .rec, as the speedrun plugin writes them, for a pot, its lean, a hammer's turn and reach"""
     pot, lean, turn, reach = path[:, :2], path[:, 2], path[:, 3], path[:, 4]
     along, still = np.c_[np.cos(turn), np.sin(turn)], np.zeros(len(path))
-    c, s = np.cos(lean), np.sin(lean)
-    hub = pot + np.c_[HUB[0] * c - HUB[1] * s, HUB[0] * s + HUB[1] * c]
+    hub = beside(pot, lean, HUB)
     # the handle and the pole point back at the climber, and a real pole bends a little where this one is straight
     pieces = [hub + (reach - back)[:, None] * along for back in PIECES]
     places = np.stack([pot, hub, hub, *pieces], 1)
@@ -561,15 +664,20 @@ def main() -> None:
             camera = np.c_[np.interp(frames, at, spots[:, 0]), np.interp(frames, at, spots[:, 1])]
             speed = np.gradient(camera, 1 / fps, axis=0)
             pot = camera + 0.24 * speed - looks(camera, round(STEPS / fps))
-            lean = np.zeros(len(frames))
+            lean, lag = np.zeros(len(frames)), 0.0
             for i, by in enumerate(SEARCH):
                 if i == 2:
                     # nothing after the last anchors holds them, and the tower repeats: walk the last 2 s again
                     held = [x[: -round(2 * fps)] for x in (frames, camera, pot, lean)]
-                    frames, camera, pot, lean = onward(pool, *held, count, fps)
+                    frames, camera, pot, lean = onward(pool, *held, count, fps, lag)
                     print(f"carried on to {frames[-1] / fps:.2f} s", flush=True)
                 fitted, camera_sure, off, pot_sure, lean = fits(pool, frames, camera, pot, lean, by)
-                camera, pot, wrong = settle(fitted, camera_sure, off, pot_sure, pot, fps)
+                seen = fitted, camera_sure, off, pot_sure, pot, fps
+                if i == 1:
+                    # a step too many is 4% of the speed, which adds up where space has no rocks to correct it
+                    lag = min(LAGS, key=lambda lag: np.percentile(settle(*seen, lag)[2][2], 75))
+                    print(f"the camera follows the pot {lag:g} steps on")
+                camera, pot, wrong = settle(*seen, lag)
                 parts = zip(("camera", "pot"), wrong, (camera_sure > 0.5, pot_sure > 0.3))
                 print(
                     f"within {by} px:",
@@ -578,13 +686,24 @@ def main() -> None:
                     flush=True,
                 )
 
-            # the pot's mesh hangs below its body's origin, and the hammer turns above the mesh
-            c, s = np.cos(np.radians(lean)), np.sin(np.radians(lean))
-            mesh, hub = (pot + np.c_[x * c - y * s, x * s + y * c] for x, y in (MESH, HUB))
-            pivots = [on_screen(h, k) for h, k in zip(hub, camera)]
-            scores = np.stack(list(pool.map(handle, zip(frames.tolist(), pivots), chunksize=16)))
-        turn, reach, score = swing(scores, fps)
+            tilt = np.radians(lean)
+            pivots = [on_screen(h, k) for h, k in zip(beside(pot, tilt, HUB), camera)]
+            scores = np.stack(list(pool.map(handle, zip(frames.tolist(), camera, pivots), chunksize=16)))
+            turn, reach, score = swing(scores, fps)
+            jobs = zip(frames.tolist(), camera, pot, tilt, turn, reach)
+            close = np.array(list(pool.map(closer, jobs, chunksize=16)))
+        middle, flip = [shot["wide"] / 2, HIGH / 2], [SCALE, -SCALE]
+        pot_sure, head_sure = certain(close[:, 0]), certain(close[:, 4])
+        camera, pot, wrong = settle(fitted, camera_sure, (close[:, 1:3] - middle) / flip, pot_sure, pot, fps, lag)
+        tilt = smooth(np.unwrap(close[:, 3]), pot_sure + 1e-3, 0.025, 250, 0.12, fps)
+        hub = beside(pot, tilt, HUB)
+        away = camera + (close[:, 5:7] - middle) / flip - hub
+        angle = np.arctan2(away[:, 1], away[:, 0])
+        angle += 2 * np.pi * np.round((turn - angle) / (2 * np.pi))
+        turn = smooth(angle, head_sure + 1e-3, 0.015, 500, 0.12, fps)
+        reach = smooth(np.hypot(*away.T), head_sure + 1e-3, 0.02, 300, 0.12, fps).clip(0.4, 3.2)
         head = hub + reach[:, None] * np.c_[np.cos(turn), np.sin(turn)]
+        mesh = beside(pot, tilt, MESH)
         print(f"hammer seen in {(score > 0.5).mean():.0%}; the climb ends at {mesh[-1].round(1)}")
         np.savez(
             out,
@@ -597,11 +716,11 @@ def main() -> None:
         # the plugin's steps, from the first frame kept to the last that shows the pot: the end screen hides it
         last = frames[pot_sure > 0.3][-1]
         steps = np.arange(round((last - start) * STEPS / fps) + 1) * fps / STEPS + start
-        path = rest(np.c_[pot, np.radians(lean), np.unwrap(turn), reach], head, fps)
+        path = rest(np.c_[pot, tilt, turn, reach], head, fps)
         lines = record(np.stack([np.interp(steps, frames, column) for column in path.T], 1))
         np.savetxt(pathlib.Path(out).with_suffix(".rec"), lines, "%.7g", ",")
         if len(sys.argv) == 4:
-            sheet(sys.argv[3], frames, camera, pot, lean, hub, head)
+            sheet(sys.argv[3], frames, camera, pot, np.degrees(tilt), hub, head)
 
 
 if __name__ == "__main__":
