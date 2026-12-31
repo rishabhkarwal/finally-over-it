@@ -1,0 +1,168 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12,<3.15"
+# dependencies = ["numpy>=2"]
+# ///
+"""turn a .rec, from the speedrun plugin or from tools/trace, into a ghost to race
+
+usage: tools/ghost <run.rec> <out.ghost>
+a .rec holds the pot and the hammer only, so the climber's body comes from your own wins in run_logs/show/wins,
+and the loose objects stay where they start
+"""
+
+import pathlib
+import sys
+
+import numpy as np
+
+WINS = pathlib.Path(__file__).resolve().parent.parent / "run_logs/show/wins"
+EVERY = 4  # physics steps between two poses, as in plugin/Ghost.cs
+NUMBERS = 47  # in a line of a .rec
+JUMP = 2.0  # metres in one step beyond what the pot's speed explains; the plugin's own hiccups stay under 0.7
+MOVED = 0.05  # metres the hammer's head goes before a run counts as started
+LIKELY = 80  # body poses considered for each pose
+HAMMER = ["Handle", "PoleMiddle", "RetopoGroup1"]
+HEAD_TURN = np.radians(91.73)  # between the head's own axis and the pole's
+HEAD_OFF = (-0.01, -0.019)  # metres from the head's body to its mesh
+MESH = (0.03, -0.25)  # metres from the pot's body to its mesh
+
+
+def turned(points: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """return points of shape (poses, ..., 2) turned by an angle for each pose"""
+    c, s = (f(angle).reshape(-1, *[1] * (points.ndim - 2)) for f in (np.cos, np.sin))
+    x, y = points[..., 0], points[..., 1]
+    return np.stack([c * x - s * y, s * x + c * y], -1)
+
+
+def spun(q: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """return quaternions of shape (poses, parts, 4) turned about the view's axis by an angle for each pose"""
+    c, s = np.cos(angle / 2)[:, None], np.sin(angle / 2)[:, None]
+    x, y, z, w = np.moveaxis(q, -1, 0)
+    return np.stack([c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z], -1)
+
+
+def read_ghost(path: pathlib.Path) -> tuple[bytes, np.ndarray]:
+    """return a ghost's header and its poses: poses, parts, then place and quaternion"""
+    data, length, at = path.read_bytes(), 0, 0
+    while True:
+        length |= (data[at] & 127) << 7 * at
+        at += 1
+        if data[at - 1] < 128:
+            break
+    header = data[: at + length]
+    size = 7 * (header[at:].count(b"\n") + 1)
+    poses = np.frombuffer(data, "<f4", (len(data) - len(header)) // (4 * size) * size, len(header))
+    return header, poses.reshape(-1, size // 7, 7).astype(float)
+
+
+def read_rec(path: str) -> np.ndarray:
+    """return a .rec's lines, or stop if they are not one whole run"""
+    try:
+        run = np.loadtxt(path, delimiter=",", ndmin=2)
+    except ValueError as error:
+        raise SystemExit(f"{path} is not a .rec: {error}") from None
+    if run.shape[1] != NUMBERS or not np.isfinite(run).all():
+        raise SystemExit(f"{path} is not a .rec: it needs {NUMBERS} numbers in every line")
+    jumps = np.flatnonzero(np.hypot(*(np.diff(run[:, :2], axis=0) - run[1:, 19:21] / 120).T) > JUMP)
+    if len(jumps):
+        raise SystemExit(f"{path} jumps {jumps[0] / 120:.2f} s in: it loads a save, and a ghost needs one unbroken run")
+    return run
+
+
+def started(head: np.ndarray, path: str) -> float:
+    """return where the hammer's head has left its place, between two poses if need be"""
+    moved = np.hypot(*(head - head[0]).T)
+    if moved.max() <= MOVED:
+        raise SystemExit(f"the hammer never moves in {path}")
+    i = int((moved > MOVED).argmax())
+    return i - (moved[i] - MOVED) / (moved[i] - moved[i - 1])
+
+
+def library() -> tuple[bytes, list[np.ndarray]]:
+    """return the header the wins' ghosts share, and their poses"""
+    wins = [read_ghost(path) for path in sorted(WINS.glob("*.ghost"))]
+    if not wins:
+        raise SystemExit(f"no ghost in {WINS}: play a climb to a win first, as USAGE.md section 6 shows")
+    header = wins[-1][0]
+    return header, [poses for own, poses in wins if own == header]
+
+
+def choose(miss: np.ndarray, body: np.ndarray) -> np.ndarray:
+    """return the body pose for each pose of the run: near its hammer, and changing little from one to the next"""
+    likely = np.argpartition(miss, min(LIKELY, miss.shape[1] - 1), 1)[:, :LIKELY]
+    total, back = miss[0, likely[0]] ** 2, []
+    for i in range(1, len(miss)):
+        change = ((body[likely[i - 1]][:, None] - body[likely[i]][None]) ** 2).sum((2, 3)) / body.shape[1]
+        cost = total[:, None] + 2 * change
+        back.append(cost.argmin(0))
+        total = cost.min(0) + miss[i, likely[i]] ** 2
+    way = [int(total.argmin())]
+    for came in back[::-1]:
+        way.append(int(came[way[-1]]))
+    return likely[np.arange(len(miss)), way[::-1]]
+
+
+def blend(poses: np.ndarray) -> np.ndarray:
+    """return the poses averaged over three neighbours, since they come from different climbs"""
+    poses = poses.copy()
+    for i in range(1, len(poses)):
+        poses[i, (poses[i, :, 3:] * poses[i - 1, :, 3:]).sum(1) < 0, 3:] *= -1
+    wide = np.pad(poses, ((1, 1), (0, 0), (0, 0)), "edge")
+    out = (wide[:-2] + 2 * wide[1:-1] + wide[2:]) / 4
+    out[..., 3:] /= np.linalg.norm(out[..., 3:], axis=-1, keepdims=True)
+    return out
+
+
+def ghost(run: np.ndarray, path: str, names: list[str], wins: list[np.ndarray]) -> np.ndarray:
+    """return the poses of a ghost that climbs as the run did"""
+    pot, handle, head = (names.index(name) for name in ("Mesh", HAMMER[0], HAMMER[2]))
+    # the climber's parts come first, then the loose objects'
+    climber = names.index("Metal")
+
+    # both runs start at the hammer's first move, or a player's wait would count against the ghost
+    wait = round(EVERY * started(wins[-1][:, head, :2], "your own win") - started(run[:, 17:19], path))
+    run = run[np.arange(-wait, len(run), EVERY).clip(0)]
+    count = len(run)
+    lean, origin = np.radians(run[:, 37]), run[:, 7:9]
+    tip = run[:, 17:19] + turned(np.tile(HEAD_OFF, (count, 1)), np.radians(run[:, 42]))
+
+    # every pose of the wins, as seen from its pot
+    own = np.concatenate([poses[:, :climber] for poses in wins])
+    place = own[:, pot, :3].copy()
+    tilt = 2 * np.arctan2(own[:, pot, 5], own[:, pot, 6])
+    middle = place[:, :2] - turned(np.tile(MESH, (len(own), 1)), tilt)
+    own[..., :2] = turned(own[..., :2] - middle[:, None], -tilt)
+    own[..., 2] -= place[:, None, 2]
+    own[..., 3:] = spun(own[..., 3:], -tilt)
+
+    seen = turned(tip - origin, -lean)
+    miss = np.stack([np.hypot(*(own[:, head, :2] - at).T) for at in seen]).astype(np.float32)
+    out = blend(own[choose(miss, own[..., :3])])
+    out[..., :2] = turned(out[..., :2], lean) + origin[:, None]
+    out[..., 3:] = spun(out[..., 3:], lean)
+    # the game moves the climber in depth along the way up
+    out[..., 2] += np.array([place[((place[:, :2] - at) ** 2).sum(1).argmin(), 2] for at in out[:, pot, :2]])[:, None]
+
+    # the .rec has the hammer's three pieces themselves
+    for piece, body in zip(range(handle, handle + 3), (3, 4, 5)):
+        x, y, z, w = out[:, piece, 3:].T
+        axis = np.arctan2(2 * (y * z - w * x), 2 * (x * z + w * y)) + np.pi - (HEAD_TURN if body == 5 else 0)
+        out[:, piece, 3:] = spun(out[:, piece : piece + 1, 3:], np.radians(run[:, 37 + body]) - axis)[:, 0]
+        out[:, piece, :2] = tip if body == 5 else run[:, 7 + 2 * body : 9 + 2 * body]
+    return np.concatenate([out, np.broadcast_to(wins[-1][0, climber:], (count, len(names) - climber, 7))], 1)
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    source, to = sys.argv[1:]
+    run = read_rec(source)
+    header, wins = library()
+    names = header[header.index(b"Handle") :].decode().split("\n")
+    poses = ghost(run, source, names, wins)
+    pathlib.Path(to).write_bytes(header + poses.astype("<f4").tobytes())
+    print(f"{to}: {len(poses) * EVERY / 120:.1f} s, ends {run[-1, 1]:.0f} m up")
+
+
+if __name__ == "__main__":
+    main()

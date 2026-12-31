@@ -5,7 +5,7 @@
 # with REPLAY=<climb.moves> and a net it plays that climb, its .pot beside it, and the net takes over only if the pot leaves it
 # recs/opening.bin is the opening for those two: tools/dump's 240 warm frames, which it plays by itself, then seg3's 416
 # the env starts after the opening, so seg3's first 416 moves are played before the file
-# LIVE and REPLAY race a see-through ghost: the world record, else the fastest other win; GHOST=<file>, or none if empty
+# LIVE and REPLAY race a see-through ghost: the world record, else the fastest other win; GHOST=<file.ghost or file.rec>, or none if empty
 # with a ghost, keys 1 to 4 choose the view: you, the ghost, the leader, or both
 # with FULLSCREEN=1 the game fills the main display
 # with FILM=<out.mkv> it films a REPLAY at 60 frames a second on the best graphics, with the official splits only
@@ -22,6 +22,10 @@ fi
 [ -f "${1:-}" ] || { echo "no file ${1:-}: give a mouse file, or a net with LIVE=1"; exit 1; }
 [ -n "${SHOW:-}${LIVE:-}${2:-}" ] || { echo "give a segment dir to record into"; exit 1; }
 [ -z "${FILM:-}" ] || [ -f "${REPLAY%.moves}.ghost" ] || { echo "FILM needs a REPLAY with its .ghost beside it"; exit 1; }
+if [[ ${GHOST:-} == *.rec ]]; then
+    tools/ghost "$GHOST" "$W/rec.ghost" || exit 1
+    export GHOST=$W/rec.ghost
+fi
 pgrep -f "${INSTANCE:+$I/}GettingOverIt.app" >/dev/null && { echo "a game is already running"; exit 1; }
 if [ -n "${SHOW:-}" ]; then
     cat recs/opening.bin "$1" >"$W/moves.bin"

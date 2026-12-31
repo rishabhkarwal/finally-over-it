@@ -445,6 +445,7 @@ A ghost is a see-through climber from an earlier win. `LIVE` and `REPLAY` race o
 |---|---|
 | The default | Leave `GHOST` out: `run_logs/show/wr.ghost` if you have one, else your fastest other win |
 | A certain climb | `GHOST=run_logs/show/wins/<name>.ghost` |
+| Someone's `.rec` file | `GHOST=<run>.rec` |
 | Nobody | `GHOST=` with nothing after it |
 
 To make a win the default ghost:
@@ -454,6 +455,16 @@ cp run_logs/show/wins/<name>.ghost run_logs/show/wr.ghost
 ```
 
 There is no ghost until you have a win, so play one climb with `GHOST=` first. The ghost of the human record isn't included.
+
+**A ghost from a `.rec` file.** The speedrun plugin records these. `tools/play` takes one as it is, or make a ghost file from it once and keep it:
+
+```sh
+tools/ghost <run>.rec <run>.ghost
+```
+
+- A `.rec` holds the pot and the hammer at every physics step, so those are exact. It has no body, so the arms and the rest are borrowed from your own wins: you need at least one `.ghost` in `run_logs/show/wins`
+- The ghost starts when you do, at the hammer's first move, however long the player waited
+- It has to be one unbroken run. A file that loads a save is refused, with the time of the load
 
 With a ghost on screen, keys 1 to 4 choose the camera:
 
