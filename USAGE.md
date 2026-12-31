@@ -145,6 +145,7 @@ All settings are environment variables in front of the command, as above.
 | `GAMMA` | 0.995 | Discount over 4 physics steps. It adapts to `HOLD_FRAMES` |
 | `LAMBDA` | 0.95 | Use 0.975 at 60 actions a second. It does not adapt |
 | `ENTROPY` | 3e-3 | Reward for random variation. Higher explores more |
+| `SEED` | Random | Fixes every random number, to repeat a run or compare two. The run's `settings.txt` keeps the one it used |
 | `BOUND` | 0 | Cost of aiming outside the limits of the mouse. Try 0.01 |
 | `HALVES` | On, except on Apple | Half-precision arithmetic, 0 or 1 |
 
@@ -156,6 +157,9 @@ All settings are environment variables in front of the command, as above.
 | `RUN_UP` | 0 | With `STARTS`: each start first plays up to this many seconds of its climb with a small error in the moves, so no two are the same. Those that fall or lose the path are dropped. Try 1 |
 | `SMALL_ERROR`, `LARGE_ERROR` | 0.5, 2 | The size of that error, in mouse units a step. A person's hand manages about 12 |
 | `EXACT`, `LARGE_SHARE` | 0.2, 0.2 | The share of starts with no error and with the large one. The rest have the small one |
+| `WHOLE` | A third with `STARTS`, else a quarter | The share of games that begin at the bottom |
+| `SEEK` | 0 | With `STARTS`: 1 practises most where about half the tries work, instead of evenly over the route |
+| `NEAR_PATH`, `KEPT_SPEED` | 5, 6 | The network's own places become starts only this many metres from a known climb, and below this many metres a second. A launch is faster than 6, so try 100 |
 | `CLIMB=<climb.moves>` | None | Races a known climb: its places are starts, and the reward is time gained on it. Not together with `STARTS` |
 | `DRILL="<from> <to>"` | Everywhere | With `CLIMB`: keeps practice between these seconds of it |
 
@@ -182,9 +186,10 @@ By default it gets 0.1 for each new metre of the route, and loses a little for e
 | `TIME_COST` | 0.06 | Reward lost a second, without `CLIMB` |
 | `WIN_PAY` | 5 | Reward for reaching the top |
 | `FALL_PAY` | 0 | Reward lost once when a fall, or being stuck, ends a try |
-| `PATHS=<paths.bin>` | None | The way up as human climbs took it, written by `tools/paths.py <climb.moves>...`. The next six settings need it, and it can't be used with `CLIMB` |
+| `PATHS=<paths.bin>` | None | The way up as human climbs took it, written by `tools/paths.py <climb.moves>...`. The next seven settings need it, and it can't be used with `CLIMB` |
 | `PACE_PAY` | 0 | Pays for the seconds the quickest human took over new ground, instead of for metres. Slow, hard parts are then worth more. Set it whenever you set `PATHS`: 1.5 is a good start |
 | `WIDE` | 4 | Metres from the nearest human path with full pay. It falls to 0 at twice that |
+| `METRE_PAY` | 0 | Pays for each new metre too. Without it a long launch is worth little, since it is over so quickly, and my run got stuck below one. Try 0.1 |
 | `MOST_PAY` | 1.5 | The most one action is paid for ground and speed. The next actions are paid the rest |
 | `FAST_PAY` | 0 | Pays for each second saved on the quickest human, every 2 seconds of the way |
 | `TEACH="<climb.moves> ..."` | None | Human climbs whose poses draw the network. The pull adds up to nothing over a try, and goes from each part of the climb once the network is as quick there in half its tries. It also needs `CLOCK` and `BREATH_AT` |
@@ -200,6 +205,7 @@ With `AUTO=1` a run needs nobody to watch it. It first learns to finish, at the 
 | `CHECK_EVERY` | 20 | Million actions between looks at the share of climbs from the bottom that finish |
 | `FINISHED`, `HELD` | 0.8, 3 | Speed starts to count once this share finishes, this many looks in a row |
 | `EASE`, `PLATEAU` | 0.6, 15 | A share above `EASE` is also enough if it hasn't risen for `PLATEAU` looks. Below `EASE`, time gets cheaper again |
+| `LATE_ENTROPY` | 3e-3 | What `ENTROPY` becomes once a share of `EASE` finishes. A finished network gets faster with less random variation |
 | `FAST_COST`, `RAMP` | 1, 500 | What `TIME_COST` rises to, and the million actions that takes. `FAST_PAY` rises from 0 beside it |
 | `TEST_EVERY`, `TEST_WORLDS` | 250, 2048 | Million actions between tests, and climbs in each. A quarter of them count: those with all the random variation |
 | `COLLAPSE` | 1.25 | Two tests in a row this many times slower than the best send the run back to `best.bin` |
