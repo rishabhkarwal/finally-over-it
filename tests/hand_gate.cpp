@@ -75,6 +75,11 @@ int main() {
             m = hand.move(state, b2Vec2(48.0f, 0.0f), 4);
         }
         check(std::fabs(m.x - HAND_SPEED) < HAND_FINEST / HAND_MM / 4, "did not settle at full speed");
+        const HumanHand quick{delay, 1.0f, HAND_MM, 2 * HAND_SPEED};
+        for (int t = 0; t < 30; ++t) {
+            m = quick.move(state, b2Vec2(48.0f, 0.0f), 4);
+        }
+        check(std::fabs(m.x - 2 * HAND_SPEED) < HAND_FINEST / HAND_MM / 4, "did not settle at a higher top speed");
     }
     float state[HAND] = {};
     for (int s = 0; s < 1000; ++s) {

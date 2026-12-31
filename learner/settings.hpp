@@ -68,9 +68,10 @@ struct Settings {
     int keep_every = 0;     // million actions between nets kept in nets/, a fifth of that early on; 0 keeps none
     int patience = 6;       // tests without a better net before the starts vary more, and in the end the run stops
 
-    int human = -1;          // the hand's delay in actions; -1 lets the policy move the mouse itself
-    float human_ease = 1.0f; // times a person's limits
-    float human_mm = 0.176f; // of hand for one mouse unit: an 800 DPI mouse at the top of the game's slider
+    int human = -1;            // the hand's delay in actions; -1 lets the policy move the mouse itself
+    float human_ease = 1.0f;   // times a person's limits
+    float human_speed = 12.0f; // the hand's top speed, mouse units a step before HUMAN_EASE; 12 is 0.25 m/s
+    float human_mm = 0.176f;   // of hand for one mouse unit: an 800 DPI mouse at the top of the game's slider
 
     // fixed when the trainer is built, and 0 in a file that does not say; a net plays only as it was trained
     int hold_frames = 0;
@@ -95,7 +96,7 @@ struct Settings {
         f("AUTO", auto_run), f("CHECK_EVERY", check_every), f("FINISHED", finished), f("HELD", held), f("EASE", ease);
         f("PLATEAU", plateau), f("FAST_COST", fast_cost), f("RAMP", ramp), f("TEST_EVERY", test_every);
         f("TEST_WORLDS", test_worlds), f("COLLAPSE", collapse), f("PATIENCE", patience), f("KEEP_EVERY", keep_every);
-        f("HUMAN", human), f("HUMAN_EASE", human_ease), f("HUMAN_MM", human_mm);
+        f("HUMAN", human), f("HUMAN_EASE", human_ease), f("HUMAN_MM", human_mm), f("HUMAN_SPEED", human_speed);
         f("HOLD_FRAMES", hold_frames), f("MOUSE_SCALE", mouse_scale), f("INPUTS", inputs);
     }
 

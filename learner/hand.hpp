@@ -11,7 +11,7 @@
 constexpr float HAND_SPEED = 12.0f;
 // how far the hand moves for one mouse unit: an 800 DPI mouse at the top of the game's slider, 338.7 / (800 x 2.4)
 constexpr float HAND_MM = 0.176f;
-// the most HUMAN_MM may be: above it HAND_SPEED is faster than the middle professional's fastest 1%, 1.12 m/s
+// the most HUMAN_MM may be at HAND_SPEED: above it the hand beats the middle professional's fastest 1%, 1.12 m/s
 constexpr float HAND_MM_MOST = 0.75f;
 // how fast a push can change, m/s3: gives the fastest turns of the middle one of 74 professionals
 constexpr float HAND_JERK = 200.0f;
@@ -33,6 +33,7 @@ struct HumanHand {
     int delay = -1;     // actions from seeing to moving, at most HAND_DELAY; below 0 the policy moves the mouse itself
     float ease = 1.0f;  // times a person's limits, for a net that is still learning to live with them
     float mm = HAND_MM; // of hand for one mouse unit
+    float top = HAND_SPEED; // speed, mouse units a step before ease
 
     // the mouse for this action of `hold` steps, given what the policy wants now
     // `state` is the view's HAND floats: the moves on their way, next one first, then the hand's speed and the last
@@ -41,7 +42,7 @@ struct HumanHand {
         if (delay < 0) {
             return want;
         }
-        want = (1.0f / HAND_SPEED) * at_most(want, ease * HAND_SPEED);
+        want = (1.0f / HAND_SPEED) * at_most(want, ease * top);
         if (delay > 0) {
             const b2Vec2 due(state[0], state[1]);
             std::copy_n(state + 2, 2 * HAND_DELAY - 2, state);
@@ -61,7 +62,7 @@ struct HumanHand {
             const float side = b2Dot(across, push);
             push += (std::clamp(side, -sideways, sideways) - side) * across;
         }
-        const b2Vec2 next = at_most(now + at_most(push, HAND_ACCEL * scale), ease);
+        const b2Vec2 next = at_most(now + at_most(push, HAND_ACCEL * scale), ease * top / HAND_SPEED);
         speed[0] = next.x, speed[1] = next.y, change[0] = next.x - now.x, change[1] = next.y - now.y;
         // whole finest moves an action, so the hand is always on a grid
         const float finest = HAND_FINEST / (ease * mm * float(hold));
@@ -70,18 +71,19 @@ struct HumanHand {
 };
 
 // HUMAN is the delay in actions; HUMAN_EASE loosens the limits, 1 is a person; HUMAN_MM is the hand's way for one
-// mouse unit: twice the game's sensitivity is half the mm
+// mouse unit: twice the game's sensitivity is half the mm; HUMAN_SPEED is its top speed
 inline HumanHand human_hand(const Settings &s) {
     if (s.human < -1 || s.human > HAND_DELAY) {
         throw std::runtime_error("HUMAN is the delay in actions, 0 to " + std::to_string(HAND_DELAY) +
                                  ", or -1 for none");
     }
-    if (!(s.human_ease > 0.0f) || !(s.human_mm > 0.0f && s.human_mm <= HAND_MM_MOST)) {
-        throw std::runtime_error("HUMAN_EASE and HUMAN_MM are above 0, HUMAN_MM at most " +
-                                 std::to_string(HAND_MM_MOST));
+    if (!(s.human_ease > 0.0f && s.human_mm > 0.0f && s.human_speed > 0.0f) ||
+        s.human_mm * s.human_speed > HAND_MM_MOST * HAND_SPEED) {
+        throw std::runtime_error("HUMAN_EASE, HUMAN_MM and HUMAN_SPEED are above 0, the last two at most " +
+                                 std::to_string(HAND_MM_MOST * HAND_SPEED) + " multiplied");
     }
-    if (s.human < 0 && (s.human_ease != 1.0f || s.human_mm != HAND_MM)) {
-        throw std::runtime_error("HUMAN_EASE and HUMAN_MM need HUMAN");
+    if (s.human < 0 && (s.human_ease != 1.0f || s.human_mm != HAND_MM || s.human_speed != HAND_SPEED)) {
+        throw std::runtime_error("HUMAN_EASE, HUMAN_MM and HUMAN_SPEED need HUMAN");
     }
-    return {s.human, s.human_ease, s.human_mm};
+    return {s.human, s.human_ease, s.human_mm, s.human_speed};
 }
