@@ -51,11 +51,9 @@ Scores score(Learner &ppo, Env &env, const Start &first, const HumanHand &human,
         ppo.normalise(raw.data(), n, x.data()), ppo.act(x.data(), n, mean.data(), logp.data(), value.data(), true);
         ppo.act(x.data(), n, a.data(), logp.data(), value.data());
         for (int t = 0; t < n; ++t) {
-            const auto aim = [&](size_t k) {
-                return std::clamp(mean[k] + (a[k] - mean[k]) * NOISE[size_t(t % kinds)], -4.0f, 4.0f) * MOUSE;
-            };
-            const b2Vec2 want(aim(size_t(t) * 2), aim(size_t(t) * 2 + 1));
-            env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, want, HOLD);
+            const auto aim = [&](size_t k) { return mean[k] + (a[k] - mean[k]) * NOISE[size_t(t % kinds)]; };
+            const float want[2] = {aim(size_t(t) * 2), aim(size_t(t) * 2 + 1)};
+            env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, human.wanted(want, MOUSE), HOLD);
         }
         const bool open = !out.win;
         if (open) {

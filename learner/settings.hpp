@@ -71,8 +71,8 @@ struct Settings {
     int patience = 6;           // tests without a better net before the starts vary more, and in the end the run stops
 
     int human = -1;            // the hand's delay in actions; -1 lets the policy move the mouse itself
-    float human_ease = 1.0f;   // times a person's limits
-    float human_speed = 12.0f; // the hand's top speed, mouse units a step before HUMAN_EASE; 12 is 0.25 m/s
+    float human_ease = 1.0f;   // times the limits of the quickest professionals
+    float human_speed = 85.2f; // the hand's top speed, mouse units a step before HUMAN_EASE; 85.2 is 1.8 m/s
     float human_mm = 0.176f;   // of hand for one mouse unit: an 800 DPI mouse at the top of the game's slider
 
     // fixed when the trainer is built, and 0 in a file that does not say; a net plays only as it was trained

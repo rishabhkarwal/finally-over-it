@@ -231,9 +231,9 @@ COPY=~/copies/first tools/run run_logs/first settings.txt 16384 recs/start.bin
 | Setting | Default | What it does |
 |---|---|---|
 | `HUMAN=<0 to 4>` | Off | Moves the mouse through a hand with [human limits](README.md#human-limits). The number is the reaction delay in actions, and 0 is no delay |
-| `HUMAN_EASE` | 1 | Times the limits are loosened, to start training gently |
+| `HUMAN_EASE` | 1 | Times the limits are loosened. 1 is the quickest of 74 professionals on each limit |
 | `HUMAN_MM` | 0.176 | Millimetres of hand for one unit of mouse movement |
-| `HUMAN_SPEED` | 12 | The hand's top speed in mouse units a step, before `HUMAN_EASE`. 12 is 0.25 m/s |
+| `HUMAN_SPEED` | 85.2 | The hand's top speed in mouse units a step, before `HUMAN_EASE`. 85.2 is 1.8 m/s |
 
 **Speed.** These change nothing about what is learned:
 

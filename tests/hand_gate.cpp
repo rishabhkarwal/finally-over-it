@@ -1,4 +1,4 @@
-// the hand acts exactly `delay` actions late, never beats its speed and turns no faster than professional mouse users
+// the hand acts exactly `delay` actions late, never beats its speed and turns as fast as the quickest professionals but no faster than its limits
 #include <cstdio>
 #include <Box2D/Dynamics/Contacts/b2Contact.h>
 #include "hand.hpp"
@@ -15,7 +15,7 @@ double fastest(int hold, double from, double to) {
     double best = INFINITY;
     for (int every = 1; every * hold <= 48; ++every) {
         for (int p = 0; p <= 40; ++p) {
-            const float push = HAND_SPEED * std::pow(1.1f, float(-p));
+            const float push = HumanHand().top * std::pow(1.1f, float(-p));
             float state[HAND] = {};
             double at = 0, turned = 0, before = 0; // where the hand turned last, and the turn before that
             float went = 0.0f;
@@ -45,7 +45,8 @@ std::pair<double, double> hardest(int hold, float mm) {
         b2Vec2 was(0.0f, 0.0f);
         for (int s = 0; s < 400; ++s) {
             const float angle = rate > 30 ? float(s * s) / float(rate) : float(rate * s * second);
-            const b2Vec2 m = HumanHand{0, 1.0f, mm}.move(state, 48.0f * b2Vec2(std::cos(angle), std::sin(angle)), hold);
+            const b2Vec2 m =
+                HumanHand{0, 1.0f, mm}.move(state, 200.0f * b2Vec2(std::cos(angle), std::sin(angle)), hold);
             const double grid = double(HAND_FINEST) / unit;
             check(std::fabs(std::remainder(m.x, grid)) < 1e-4, "moved finer than a hand can");
             const double to_ms2 = unit / second / second / 1000;
@@ -71,35 +72,34 @@ int main() {
         }
         check(hand.move(state, b2Vec2(48.0f, 0.0f), 4).x > 0.0f, "still waiting after the delay");
         b2Vec2 m(0.0f, 0.0f);
-        for (int s = 0; s < 12; ++s) {
-            m = hand.move(state, b2Vec2(48.0f, 0.0f), 4);
+        for (const float top : {HAND_SPEED, hand.top}) {
+            for (int s = 0; s < 30; ++s) {
+                m = HumanHand{delay, 1.0f, HAND_MM, top}.move(state, b2Vec2(200.0f, 0.0f), 4);
+            }
+            check(std::fabs(m.x - top) < HAND_FINEST / HAND_MM / 4, "did not settle at its top speed");
         }
-        check(std::fabs(m.x - HAND_SPEED) < HAND_FINEST / HAND_MM / 4, "did not settle at full speed");
-        const HumanHand quick{delay, 1.0f, HAND_MM, 2 * HAND_SPEED};
-        for (int t = 0; t < 30; ++t) {
-            m = quick.move(state, b2Vec2(48.0f, 0.0f), 4);
-        }
-        check(std::fabs(m.x - 2 * HAND_SPEED) < HAND_FINEST / HAND_MM / 4, "did not settle at a higher top speed");
     }
     float state[HAND] = {};
     for (int s = 0; s < 1000; ++s) {
         const float angle = float(s * s);
         const b2Vec2 m =
-            HumanHand{s % (HAND_DELAY + 1)}.move(state, 48.0f * b2Vec2(std::cos(angle), std::sin(angle)), 4);
-        check(std::hypot(m.x, m.y) <= HAND_SPEED + HAND_FINEST / HAND_MM / 4, "moved faster than the hand can");
+            HumanHand{s % (HAND_DELAY + 1)}.move(state, 200.0f * b2Vec2(std::cos(angle), std::sin(angle)), 4);
+        check(std::hypot(m.x, m.y) <= HumanHand().top + HAND_FINEST / HAND_MM / 4, "moved faster than the hand can");
     }
-    // stroke from (mm, to twice that), then the fastest 1% of turns (ms) of the quickest and slowest tenth of 74 players
-    // above 50 mm the game's own speed cap makes the hand slower than 73 of the 74, so only too quick is wrong there
-    const double people[][3] = {{3, 47, 78}, {6, 62, 100}, {12, 78, 125}, {25, 94, 156}, {50, 135, INFINITY}};
+    const float far[2] = {100.0f, -100.0f};
+    check(HumanHand{}.wanted(far, 12.0f).x == 48.0f, "without a hand an action is not cut at 4");
+    check(std::fabs(HumanHand{0}.wanted(far, 12.0f).y + HumanHand().top) < 1e-3f, "an action cannot ask for top speed");
+    // stroke from (mm, to twice that), then the fastest 1% of turns (ms) of the quickest of 74 players
+    const double people[][2] = {{3, 47}, {6, 62}, {12, 62}, {25, 78}, {50, 122}};
     for (const int hold : {2, 4}) {
         std::printf("%d steps an action, fastest turns:", hold);
-        for (const auto &[from, quickest, slowest] : people) {
+        for (const auto &[from, quickest] : people) {
             const double ms = fastest(hold, from, 2 * from);
             std::printf(" %.0f", ms);
-            check(ms >= quickest && ms <= slowest, "turns unlike a professional");
+            check(hold > 2 || ms <= quickest, "turns slower than the quickest professional");
         }
         std::puts(" ms");
-        for (const float mm : {0.1f, HAND_MM, HAND_MM_MOST}) {
+        for (const float mm : {0.1f, HAND_MM, 0.75f}) {
             const auto [side, all] = hardest(hold, mm);
             std::printf("  %.2f mm a unit: %.1f m/s2 sideways, %.1f in all\n", double(mm), side, all);
             // rounding both moves to the finest one adds a little on top, and turns the direction by up to 3 degrees

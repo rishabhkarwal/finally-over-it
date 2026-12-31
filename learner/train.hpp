@@ -27,7 +27,7 @@
 constexpr int HOLD = HOLD_FRAMES;     // game steps an action
 constexpr int EPISODE = 12000 / HOLD; // actions before a cut-off from the level start; the game's tables end there
 constexpr float
-    MOUSE = MOUSE_SCALE, // mouse units an action of 1 moves a frame; actions are cut at 4
+    MOUSE = MOUSE_SCALE, // mouse units an action of 1 moves a frame; see HumanHand::wanted for the cut
     ZONE_Y = 358.0f,
     BIN = 4.0f; // ZONE_Y: zero gravity starts here, where the wells may pull the player off the route and back
 constexpr int BINS_KEPT = 256, PER_BIN = 32;
@@ -363,8 +363,7 @@ template <class Learner> int train(int argc, char **argv) {
                 }
                 for (int t = from; t < to; ++t) {
                     const float *a = &r.action[(at + size_t(t)) * 2];
-                    const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
-                    env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, want, HOLD);
+                    env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, human.wanted(a, MOUSE), HOLD);
                 }
                 const Clock::time_point sim = Clock::now();
                 env.step(part, HOLD);

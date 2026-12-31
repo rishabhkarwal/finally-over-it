@@ -264,9 +264,8 @@ int main(int argc, char **argv) {
         }
         ppo.normalise(y.v, 1, x), ppo.act(x, 1, a, &logp, &value, std::getenv("GREEDY") != nullptr);
         thought += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
-        const b2Vec2 want(std::clamp(a[0], -4.0f, 4.0f) * MOUSE, std::clamp(a[1], -4.0f, 4.0f) * MOUSE);
-        const b2Vec2 mouse =
-            planned && size_t(s) < planPot.size() ? plan[size_t(s) * HOLD] : human.move(held, want, HOLD);
+        const b2Vec2 mouse = planned && size_t(s) < planPot.size() ? plan[size_t(s) * HOLD]
+                                                                   : human.move(held, human.wanted(a, MOUSE), HOLD);
         for (int k = 0; k < HOLD; ++k) {
             play(mouse), game.oracle(xs, ns), std::fwrite(&mouse, sizeof mouse, 1, moves),
                 std::fwrite(game.body.data(), sizeof(Body), game.body.size(), bodies);
