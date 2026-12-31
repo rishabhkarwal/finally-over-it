@@ -1,4 +1,4 @@
-"""the solid shapes of the level, from tools/extract's recs/scene.bin"""
+"""the fixed solid shapes of the level, from tools/extract's recs/scene.bin"""
 
 import pathlib
 import struct
@@ -9,7 +9,7 @@ RECS = pathlib.Path(__file__).resolve().parent.parent / "recs"
 
 
 def outlines() -> list[np.ndarray]:
-    """return the corners of every solid shape in the level"""
+    """return the corners of every solid shape that stays in its place"""
     data, at = (RECS / "scene.bin").read_bytes(), 0
 
     def take(fields: str) -> tuple:
@@ -18,11 +18,11 @@ def outlines() -> list[np.ndarray]:
         return struct.unpack_from("<" + fields, data, at - struct.calcsize("<" + fields))
 
     take("4f32Ii")
-    climber = take("7i")
+    take("7i")
     take("i")
     local = [(p, np.array(v[:3]), v[3:7], np.array(v[7:])) for p, *v in (take("i10f") for _ in range(*take("i")))]
-    for _ in range(*take("i")):
-        take("3i4f3i")
+    # the climber, and things it can knock away
+    loose = [body for body in range(*take("i")) if take("3i4f3i")[2] == 0]
 
     def world(points: np.ndarray, t: int) -> np.ndarray:
         while t >= 0:
@@ -35,7 +35,7 @@ def outlines() -> list[np.ndarray]:
     for _ in range(*take("i")):
         _, transform, body, _, _, _, _, x, y, trigger, kind, count = take("4i5f3i")
         points = np.array(take(f"{2 * count}f")).reshape(-1, 2)
-        if trigger or body in climber:
+        if trigger or body in loose:
             continue
         if kind == 1:
             points = points[0] / 2 * [(-1, -1), (1, -1), (1, 1), (-1, 1)]
