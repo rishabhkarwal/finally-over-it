@@ -51,6 +51,7 @@ REACH = np.arange(0.6, 3.21, 0.1)  # metres from the hammer's pivot to its head
 ALONG = np.arange(0.4, 3.35, 0.05)  # metres along the handle
 HANDLE = np.array([[-0.5, 0, 1], [-1, 0.5, 0.5]], np.float32).T  # redder or yellower: blue light hides red
 BARE = 0.22  # how much of a handle a point must look like to count for it
+MESH, HUB = (0.03, -0.25), (0.034, 0.353)  # metres from the pot's body to its mesh and to the hammer's pivot
 BELLY = (58, 42)  # pixels from the hammer's pivot down to the middle of the pot, and the pot's radius
 
 shot: dict = {}  # each worker's own: the folder of frames, their width and the parts of the picture that never change
@@ -542,8 +543,7 @@ def main() -> None:
 
             # the pot's mesh hangs below its body's origin, and the hammer turns above the mesh
             c, s = np.cos(np.radians(lean)), np.sin(np.radians(lean))
-            mesh = pot + np.c_[0.03 * c + 0.25 * s, 0.03 * s - 0.25 * c]
-            hub = mesh + [0.01, 0.62]
+            mesh, hub = (pot + np.c_[x * c - y * s, x * s + y * c] for x, y in (MESH, HUB))
             pivots = [on_screen(h, k) for h, k in zip(hub, camera)]
             scores = np.stack(list(pool.map(handle, zip(frames.tolist(), pivots), chunksize=16)))
         turn, reach, score = swing(scores, fps)
