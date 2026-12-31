@@ -91,7 +91,7 @@ int main() {
     check(std::fabs(HumanHand{0}.wanted(far, 12.0f).y + HumanHand().top) < 1e-3f, "an action cannot ask for top speed");
     // stroke from (mm, to twice that), then the fastest 1% of turns (ms) of the quickest of 74 players
     const double people[][2] = {{3, 47}, {6, 62}, {12, 62}, {25, 78}, {50, 122}};
-    for (const int hold : {2, 4}) {
+    for (const int hold : {1, 2, 4}) {
         std::printf("%d steps an action, fastest turns:", hold);
         for (const auto &[from, quickest] : people) {
             const double ms = fastest(hold, from, 2 * from);
