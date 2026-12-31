@@ -289,6 +289,25 @@ struct Starts {
             total += weights[i];
         }
     }
+    // how often practice succeeds in each stretch of route, for a table; nothing where there is none
+    std::string success() const {
+        std::string row;
+        for (int b = 0; b < BINS_KEPT; b += STRETCH) {
+            float sum = 0;
+            int open = 0;
+            for (int k = b; k < std::min(b + STRETCH, BINS_KEPT); ++k) {
+                if (weights[size_t(k)] > 0) {
+                    sum += rate[size_t(k)], ++open;
+                }
+            }
+            char text[16] = ",";
+            if (open) {
+                std::snprintf(text, sizeof text, ",%.3f", double(sum / float(open)));
+            }
+            row += text;
+        }
+        return row;
+    }
     // the bin and state for a draw from 0 to 1; no state means the level start
     std::pair<int, const Kept *> pick(float place, std::mt19937_64 &rng) const {
         std::pair<int, const Kept *> picked{-1, nullptr};

@@ -65,6 +65,7 @@ struct Settings {
     int test_every = 250;   // million actions between tests of the net, always on the same luck
     int test_worlds = 2048; // climbs in a test, a quarter of them with all the net's own noise
     float collapse = 1.25f; // times the best net's time that sends a run back to that net
+    int keep_every = 0;     // million actions between nets kept in nets/, a fifth of that early on; 0 keeps none
     int patience = 6;       // tests without a better net before the starts vary more, and in the end the run stops
 
     int human = -1;          // the hand's delay in actions; -1 lets the policy move the mouse itself
@@ -93,7 +94,7 @@ struct Settings {
         f("LOST", lost), f("FALL", fall), f("GAIN", gain), f("STALL", stall), f("PRACTICE", practice);
         f("AUTO", auto_run), f("CHECK_EVERY", check_every), f("FINISHED", finished), f("HELD", held), f("EASE", ease);
         f("PLATEAU", plateau), f("FAST_COST", fast_cost), f("RAMP", ramp), f("TEST_EVERY", test_every);
-        f("TEST_WORLDS", test_worlds), f("COLLAPSE", collapse), f("PATIENCE", patience);
+        f("TEST_WORLDS", test_worlds), f("COLLAPSE", collapse), f("PATIENCE", patience), f("KEEP_EVERY", keep_every);
         f("HUMAN", human), f("HUMAN_EASE", human_ease), f("HUMAN_MM", human_mm);
         f("HOLD_FRAMES", hold_frames), f("MOUSE_SCALE", mouse_scale), f("INPUTS", inputs);
     }
@@ -179,6 +180,7 @@ struct Settings {
                  test_worlds >= 4 && collapse > 1,
              "CHECK_EVERY, TEST_EVERY, RAMP, HELD, PLATEAU and PATIENCE are above 0, TEST_WORLDS at least 4, COLLAPSE "
              "above 1");
+        need(keep_every >= 0, "KEEP_EVERY is at least 0");
         need(ease > 0 && ease <= finished && finished <= 1, "EASE is above 0 and at most FINISHED, which is at most 1");
         need(teach.empty() == (pose_pay <= 0), "TEACH and POSE_PAY need each other");
     }

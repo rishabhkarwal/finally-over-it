@@ -38,6 +38,7 @@ constexpr int STRETCH = 5;          // bins, 20 m of route; with STARTS every st
 #include "reward.hpp"
 #include "stages.hpp"
 #include "starts.hpp"
+#include "table.hpp"
 #include "teach.hpp"
 
 // a learner that shares the env's memory reads the views there; the others get a packed copy
@@ -89,7 +90,7 @@ struct Part {
     std::vector<b2Vec2> moves, pots;          // of the fastest win
     Reward::Sums paid{};                      // by kind
     double sim = 0, covered = 0;
-    int wins = 0, broken = 0, lost = 0;
+    int wins = 0, broken = 0, lost = 0, ended = 0;
 };
 
 // a climb for tools/play to replay: its moves, one a frame, and the pot after every action
@@ -304,22 +305,40 @@ template <class Learner> int train(int argc, char **argv) {
         reward.fast_pay = stages.fast_pay();
     };
     price();
-    std::FILE *log = std::fopen((dir + "/log.csv").c_str(), "a");
-    if (!log) {
-        throw std::runtime_error("cannot write the log");
+    long long &actions = stages.actions;
+    const std::string columns =
+        "round,s,actions,start50,start90,start100,bins,top,wins,broken,reward,vloss,kl,std,lost,updates,sim_s,"
+        "rollout_s,round_s,finished,fastest_s,median_s,actions_per_s,pace,tries,ground,time,split,pose,fall,win,"
+        "learning_rate,time_cost";
+    Table log(dir + "/log.csv", columns, 2, actions);
+    std::string stretches = "actions";
+    for (int b = 0; b < BINS_KEPT; b += STRETCH) {
+        stretches += "," + std::to_string(b * int(BIN));
     }
+    Table success(dir + "/success.csv", stretches, 0, actions);
+    Table tested(dir + "/tests.csv", "actions,finished,fastest_s,median_s,reached,verdict", 0, actions);
+    const auto keep = [&] {
+        if (stages.keep_due()) {
+            std::filesystem::create_directories(dir + "/nets");
+            ppo.save(dir + "/nets/" + std::to_string(actions) + ".bin"), stages.kept = actions;
+        }
+    };
+    if (!actions) {
+        keep();
+    }
+    std::puts(columns.c_str());
     using Clock = std::chrono::steady_clock;
     const auto seconds = [](Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); };
     const Clock::time_point began = Clock::now();
-    long long &actions = stages.actions;
     const double before = stages.seconds; // of training when this start of the run began
-    int wins = 0, broken = 0, lost = 0;
     goi::Rollout r(steps, n, ppo.config);
     std::vector<Part> hauls(size_t(env.parts()));
     for (Part &p : hauls) {
         p.rng.seed(ppo.rng());
     }
-    for (int round = 0; seconds(began) < minutes * 60; ++round) {
+    // `touch <run dir>/STOP` ends a run cleanly, and a run that is done leaves one itself
+    const std::string stop = dir + "/STOP";
+    while (seconds(began) < minutes * 60 && !std::filesystem::exists(stop)) {
         const Clock::time_point turn = Clock::now();
         // each part plays its rollout at its own pace, so the others keep the GPU busy while one waits
         // the archive, the success rates and the record hold still until every part is done
@@ -407,7 +426,7 @@ template <class Learner> int train(int argc, char **argv) {
                         }
                     }
                     r.done[at + i] = over, haul.broken += bad, haul.wins += finished, won[i] = finished,
-                                haul.lost += gone,
+                                haul.lost += gone, haul.ended += over,
                                 ended[i] = bad                       ? 2
                                            : gone || fell || stalled ? 3
                                                                      : finished;
@@ -475,10 +494,11 @@ template <class Learner> int train(int argc, char **argv) {
             ppo.close();
         }
         double simTime = 0, covered = 0;
+        long tries = 0;
         Reward::Sums paid{};
         for (Part &p : hauls) {
             simTime += p.sim / env.parts(), covered += p.covered;
-            wins += p.wins, broken += p.broken, lost += p.lost;
+            stages.wins += p.wins, stages.broken += p.broken, stages.lost += p.lost, tries += p.ended;
             for (size_t k = 0; k < paid.size(); ++k) {
                 paid[k] += p.paid[k];
             }
@@ -542,21 +562,29 @@ template <class Learner> int train(int argc, char **argv) {
         const auto climb = [&](double q) {
             return times.empty() ? 0.0 : times[size_t(q * double(times.size() - 1))] * HOLD / 120.0;
         };
-        char line[400];
+        char line[600];
         std::snprintf(line, sizeof line,
                       "%d,%.0f,%lld,%.1f,%.1f,%.1f,%d,%.0f,%d,%d,%.4f,%.4f,%.4f,%.2f,%d,%d,%.1f,%.1f,%.1f,%.3f,%.2f,%."
-                      "2f,%.0f,%.4f",
-                      round, stages.seconds, actions, double(quantile(0.5)), double(quantile(0.9)), double(quantile(1)),
-                      starts.own.filled(), double(float(top) * BIN), wins, broken,
+                      "2f,%.0f,%.4f,%ld",
+                      stages.round, stages.seconds, actions, double(quantile(0.5)), double(quantile(0.9)),
+                      double(quantile(1)), starts.own.filled(), double(float(top) * BIN), stages.wins, stages.broken,
                       std::accumulate(paid.begin(), paid.end(), 0.0) / double(r.reward.size()), double(u.value_loss),
-                      double(u.kl), std::exp(double(u.log_std)), lost, u.updates, simTime, rollout, whole,
+                      double(u.kl), std::exp(double(u.log_std)), stages.lost, u.updates, simTime, rollout, whole,
                       climbs.empty() ? 0.0 : double(times.size()) / double(climbs.size()), climb(0), climb(0.5),
-                      double(n) * steps / whole, covered / double(r.reward.size()));
-        if (round == 0) {
-            std::puts("round,s,actions,start50,start90,start100,bins,top,wins,broken,reward,vloss,kl,std,lost,updates,"
-                      "sim_s,rollout_s,round_s,finished,fastest_s,median_s,actions_per_s,pace");
+                      double(n) * steps / whole, covered / double(r.reward.size()), tries);
+        std::string row = line;
+        char more[32];
+        // the parts of the reward add up to it
+        for (const double part : paid) {
+            std::snprintf(more, sizeof more, ",%.5f", part / double(r.reward.size())), row += more;
         }
-        std::puts(line), std::fflush(stdout), std::fprintf(log, "%s\n", line), std::fflush(log);
+        std::snprintf(more, sizeof more, ",%.2e", double(ppo.config.learning_rate)), row += more;
+        std::snprintf(more, sizeof more, ",%.3f", double(reward.cost / reward.second)), row += more;
+        std::puts(row.c_str()), std::fflush(stdout), log.add(row);
+        const bool tenth = ++stages.round % 10 == 0;
+        if (tenth) {
+            success.add(std::to_string(actions) + starts.success());
+        }
         if (stages.check_due() && climbs.size() >= 500) {
             const int stage = stages.stage;
             stages.check(float(times.size()) / float(climbs.size())), price();
@@ -574,10 +602,14 @@ template <class Learner> int train(int argc, char **argv) {
             const int verdict = stages.test(float(got.finished()), float(got.seconds(0.5)), far);
             const char *what[] = {"no better", "the best net so far", "far behind the best net: back to that one",
                                   "no better for long: more varied starts", "no better for long: done"};
+            const char *names[] = {"same", "best", "back", "vary", "stop"};
             std::printf("test after %lld actions: finished %.1f%%, fastest %.2f s, median %.2f s, the rest reached "
                         "%.0f m, took %.0f s; %s\n",
                         actions, 100 * got.finished(), got.seconds(0), got.seconds(0.5), double(far), seconds(start),
                         what[verdict]);
+            std::snprintf(line, sizeof line, "%lld,%.3f,%.2f,%.2f,%.0f,%s", actions, got.finished(), got.seconds(0),
+                          got.seconds(0.5), double(far), names[verdict]);
+            tested.add(line);
             if (verdict == Stages::BEST) {
                 ppo.save(best_net);
             } else if (verdict == Stages::BACK) {
@@ -585,19 +617,13 @@ template <class Learner> int train(int argc, char **argv) {
             } else if (verdict == Stages::VARY && set.run_up > 0) {
                 vary(), begin_all();
             } else if (verdict == Stages::STOP) {
-                break;
+                std::ofstream file(stop);
             }
             save(), std::fflush(stdout);
         }
-        if (round % 10 == 9) {
+        keep();
+        if (tenth) {
             save();
-            std::string row = "success by bin:";
-            for (int b = 0; b < BINS_KEPT; ++b) {
-                if (!starts.own.bin[size_t(b)].empty()) {
-                    row += " " + std::to_string(b * int(BIN)) + ":" + std::to_string(int(starts.rate[size_t(b)] * 100));
-                }
-            }
-            std::puts(row.c_str());
             if (const int shown = int(known.action.size() / 2)) {
                 std::vector<float> x(known.seen.size()), a(known.action.size()), logp(static_cast<size_t>(shown)),
                     value(static_cast<size_t>(shown));

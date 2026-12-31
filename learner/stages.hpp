@@ -19,6 +19,9 @@ struct Stages {
     const Settings &set;
     int stage = FINISH;
     long long actions = 0, checked = 0, tested = 0; // done, and at the last check and test
+    long long kept = 0;                             // actions when a net was last kept in nets/
+    int round = 0;                                  // the next one
+    int wins = 0, broken = 0, lost = 0;             // tries, over the whole run
     double seconds = 0;                             // of training, over every time the run was started
     float learning_rate = 0;                        // moves with KL_GOAL; 0 is the setting's
     int held = 0;                                   // checks in a row with enough climbs finished
@@ -35,6 +38,12 @@ struct Stages {
     static constexpr long long MILLION = 1'000'000;
     bool check_due() const { return set.auto_run && actions - checked >= set.check_every * MILLION; }
     bool test_due() const { return set.auto_run && actions - tested >= set.test_every * MILLION; }
+
+    // closer together early on, when a net changes fastest
+    bool keep_due() const {
+        const long long most = set.keep_every * MILLION;
+        return most && (!actions || actions - kept >= std::clamp(actions / 15, most / 5, most));
+    }
 
     float cost() const { return set.auto_run ? set.time_cost + rise * (set.fast_cost - set.time_cost) : set.time_cost; }
     float fast_pay() const { return set.auto_run ? rise * set.fast_pay : set.fast_pay; }
@@ -82,7 +91,8 @@ struct Stages {
     }
 
     template <class F> void each(const F &f) {
-        f("STAGE", stage), f("ACTIONS", actions), f("CHECKED", checked), f("TESTED", tested), f("SECONDS", seconds);
+        f("STAGE", stage), f("ACTIONS", actions), f("CHECKED", checked), f("TESTED", tested), f("KEPT", kept);
+        f("ROUND", round), f("WINS", wins), f("BROKEN", broken), f("LOST", lost), f("SECONDS", seconds);
         f("LEARNING_RATE", learning_rate), f("HELD", held), f("TOP", top), f("FLAT", flat), f("RISE", rise);
         f("BEST", best), f("BEST_SHARE", best_share), f("BEST_RISE", best_rise), f("MARK", mark);
         f("SINCE", since), f("WORSE", worse), f("VARIED", varied);

@@ -83,7 +83,7 @@ HIDDEN=512 MINIBATCH=131072 LEARNING_RATE=1e-4 tools/train run_logs/first 60 327
 
 With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 
-**To stop**, press Ctrl-C. The network is saved every 10 rounds and at the end.
+**To stop**, create a file called `STOP` in the run folder (`touch run_logs/first/STOP`), and the run saves and ends after the round. Ctrl-C loses the work since the last save, which is every 10 rounds. Delete `STOP` before you carry on.
 
 **To carry on**, run the same command again. The run folder can be moved to another machine first, even one with a different kind of GPU.
 
@@ -94,9 +94,14 @@ With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 | `ppo.bin` | The network. Every other tool takes this file |
 | `archive.bin` | Places to practise from. One from an older trainer is refused: delete it, and the network carries on without it |
 | `log.csv` | One line a round |
+| `success.csv` | Every 10 rounds: the share of practice that succeeds in each 20 m of route, from the metre at the top of the column. Empty where it doesn't practise |
+| `tests.csv` | With `AUTO`: one line a test |
+| `nets/<actions>.bin` | With `KEEP_EVERY`: the network as it was after that many actions. 0 is before any training |
+| `settings.txt` | Every setting of the run. `SETTINGS=<file>` starts another run with the same ones |
 | `best.moves`, `best.pot` | The fastest climb so far, once one has finished |
 | `taught.txt` | How far `TEACH` has faded, if used |
 | `state.txt` | How far the run is, so that it carries on from there |
+| `STOP` | Ends the run. With `AUTO`, a run that is done leaves one itself |
 | `best.bin` | With `AUTO`: the network that did best in a test |
 
 ### Reading `log.csv`
@@ -117,6 +122,9 @@ With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 | 20, 21, 22 | Share of full climbs that finish, then the fastest and the median time |
 | 23 | Actions a second |
 | 24 | With `STARTS`: seconds of the known climb covered for each second played. Above 1 is faster than that climb |
+| 25 | Tries that ended this round |
+| 26 to 31 | The parts of column 11: new ground, time, speed, poses, falls and wins |
+| 32, 33 | The learning rate, and what a second costs |
 
 Times are in simulator seconds. Add 5.47 for the official time, which also counts the opening.
 
@@ -196,6 +204,14 @@ With `AUTO=1` a run needs nobody to watch it. It first learns to finish, at the 
 | `TEST_EVERY`, `TEST_WORLDS` | 250, 2048 | Million actions between tests, and climbs in each. A quarter of them count: those with all the random variation |
 | `COLLAPSE` | 1.25 | Two tests in a row this many times slower than the best send the run back to `best.bin` |
 | `PATIENCE` | 6 | Tests without a better network before the starts get more varied, or the run ends |
+
+`KEEP_EVERY=60` keeps a copy of the network every 60 million actions, and every 12 million early on, to look back at how it learned. It works without `AUTO` too.
+
+`tools/run` keeps such a run going. It starts it again after a crash, and ends when the run is done or finds `STOP`. With `COPY=<folder>`, which can be on another machine, it copies the network, the logs and the state there every 5 minutes. If the run folder is lost, the same command carries on from that copy.
+
+```sh
+COPY=~/copies/first tools/run run_logs/first settings.txt 16384 recs/start.bin
+```
 
 **Copying**
 
