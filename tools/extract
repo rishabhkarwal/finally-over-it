@@ -6,20 +6,31 @@
 """read your own copy of the game and write the data the simulator and the trainer need
 
 usage: tools/extract [<game folder>] [<out folder>]
+with no game folder it looks in every Steam library on this machine
 the game does not run and its files are only read; the output is the game's own data, so keep it to yourself
 """
 
 import math
 import pathlib
-import plistlib
+import re
 import struct
 import sys
 
 import numpy as np
 import UnityPy
 
-GAME = pathlib.Path.home() / "Library/Application Support/Steam/steamapps/common/Getting Over It"
-VERSION = "1.5861"
+STEAM = {  # where Steam keeps its own files; the last two on Linux are its Flatpak and its Snap
+    "darwin": ("~/Library/Application Support/Steam",),
+    "linux": (
+        "~/.local/share/Steam",
+        "~/.steam/steam",
+        "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+        "~/snap/steam/common/.local/share/Steam",
+    ),
+    "win32": ("C:/Program Files (x86)/Steam",),
+}
+DATA = ("GettingOverIt.app/Contents/Resources/Data", "GettingOverIt_Data")  # macOS, then Windows and Linux
+VERSION = "1.5861"  # its level is the same, byte for byte, on macOS, Windows and Linux
 FILES = (
     "level1",
     "sharedassets0.assets",
@@ -57,6 +68,10 @@ class Assets:
         if key not in self.trees:
             self.trees[key] = self.objects[key].parse_as_dict()
         return self.trees[key]
+
+    def manager(self, kind: str) -> tuple[str, int]:
+        """return the key of the game's one settings object of class `kind`"""
+        return next(key for key, o in self.objects.items() if key[0] == FILES[-1] and o.type.name == kind)
 
     def script(self, name: str) -> bytes:
         """return the fields of the level's only script of class `name`, which Unity stores without a layout"""
@@ -290,9 +305,8 @@ def scene(assets: Assets) -> bytes:
     level = Level(assets)
     if any(kind.endswith("Effector2D") for _, kind in level.objects):
         raise SystemExit("the level holds an effector, which the simulator does not have")
-    managers = {o.type.name: key for key, o in assets.objects.items() if key[0] == "globalgamemanagers"}
-    physics, tags = assets.tree(managers["Physics2DSettings"]), assets.tree(managers["TagManager"])
-    step = assets.tree(managers["TimeManager"])["Fixed Timestep"]
+    physics, tags = assets.tree(assets.manager("Physics2DSettings")), assets.tree(assets.manager("TagManager"))
+    step = assets.tree(assets.manager("TimeManager"))["Fixed Timestep"]
 
     def surface(pointer: dict, file: str = "level1") -> list[float]:
         material = assets.tree(assets.link(file, pointer))
@@ -377,16 +391,54 @@ def scene(assets: Assets) -> bytes:
     return head + b"".join(counted) + b"".join(scripts)
 
 
+def steam() -> list[pathlib.Path]:
+    """return the folders where Steam may keep its own files on this machine"""
+    found = [pathlib.Path(root).expanduser() for root in STEAM.get(sys.platform, ())]
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                found.insert(0, pathlib.Path(winreg.QueryValueEx(key, "SteamPath")[0]))
+        except FileNotFoundError:
+            pass  # Steam was never started by this user, so only the usual folder is left
+    return found
+
+
+def libraries(listed: str) -> list[pathlib.Path]:
+    """return the folders named in the text of Steam's libraryfolders.vdf"""
+    return [pathlib.Path(path.replace("\\\\", "\\")) for path in re.findall(r'"path"\s+"([^"]+)"', listed)]
+
+
+def data_folder(game: pathlib.Path) -> pathlib.Path | None:
+    """return the folder with the game's assets, or None if `game` does not hold the game"""
+    return next((game / name for name in DATA if (game / name / FILES[0]).is_file()), None)
+
+
+def find() -> pathlib.Path:
+    """return the assets' folder of the first copy of the game in this machine's Steam libraries"""
+    folders = []
+    for root in steam():
+        listed = root / "steamapps/libraryfolders.vdf"
+        folders += [root, *(libraries(listed.read_text(encoding="utf-8")) if listed.is_file() else [])]
+    games = [folder / "steamapps/common/Getting Over It" for folder in folders]
+    data = next(filter(None, map(data_folder, games)), None)
+    if data is None:
+        raise SystemExit("the game is in none of Steam's libraries here; usage: tools/extract <game folder>")
+    return data
+
+
 def main() -> None:
-    game = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else GAME
     out = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else pathlib.Path(__file__).resolve().parent.parent / "recs"
-    contents = game / "GettingOverIt.app/Contents"
-    if not contents.is_dir():
-        raise SystemExit(f"no GettingOverIt.app in {game}; usage: tools/extract <game folder>")
-    version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+    data = data_folder(pathlib.Path(sys.argv[1])) if len(sys.argv) > 1 else find()
+    if data is None:
+        raise SystemExit(f"no {' or '.join(DATA)} in {sys.argv[1]}; usage: tools/extract <game folder>")
+    print(f"reading {data}")
+    assets = Assets(data)
+    # not read to the end, since UnityPy does not know every field of the newest versions
+    version = assets.objects[assets.manager("PlayerSettings")].parse_as_dict(check_read=False)["bundleVersion"]
     if version != VERSION:
-        raise SystemExit(f"this is version {version} of the game; the simulator copies {VERSION} for macOS")
-    assets = Assets(contents / "Resources/Data")
+        raise SystemExit(f"this is version {version} of the game; the simulator copies {VERSION}")
     pose = assets.script("PoseControl")
     points = spline(assets, pose)
     files = {

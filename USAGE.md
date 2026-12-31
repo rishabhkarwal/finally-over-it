@@ -45,7 +45,7 @@ tools/extract
 HAND=recs/hub/hub.bin build/frame_world_gate recs/scene.bin recs/curves.bin 0 recs/start.bin
 ```
 
-`tools/extract` looks in Steam's usual folder on a Mac. For another place, use `tools/extract <game folder>`. It only reads the game, and it writes to `recs/`:
+`tools/extract` looks in every Steam library on the machine. For another place, use `tools/extract <game folder>`. The macOS, Windows and Linux copies of 1.5861 all work, and give the same files. Steam installs a newer version by default: to get 1.5861, open the game's Properties in Steam and choose it under Betas. It only reads the game, and it writes to `recs/`:
 
 | File | Contents |
 |---|---|
@@ -658,7 +658,7 @@ The film ends when the human record would, so the ghost should be about that lon
 
 | What you see | What to do |
 |---|---|
-| `tools/extract` refuses the game | It isn't version 1.5861 for macOS |
+| `tools/extract` refuses the game | It isn't version 1.5861. Later versions have a different pot, rocks or hammer. Choose 1.5861 under Betas in the game's Properties in Steam |
 | `tools/extract` won't write a file | A different one is already in `recs/`. Move the old one away |
 | Out of memory while training | Halve the worlds, and `MINIBATCH` with them |
 | Column 16 of the log stays near 1 | Each update changes the policy too much. Lower `LEARNING_RATE`, or set `KL_GOAL=0.008` |
