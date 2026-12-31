@@ -12,7 +12,7 @@ struct Score {
     int games = 0, broken = 0;
     std::vector<int> won;   // actions each finished climb took, fastest first
     std::vector<float> far; // progress of the rest, lowest first
-    double finished() const { return games ? double(won.size()) / games : 0.0; }
+    double finished() const { return games > 0 ? double(won.size()) / games : 0.0; }
     double seconds(double q) const {
         return won.empty() ? 0.0 : won[size_t(q * double(won.size() - 1))] * HOLD / 120.0;
     }
@@ -31,6 +31,7 @@ Scores score(Learner &ppo, Env &env, const Start &first, const HumanHand &human,
     const int n = env.n, kinds = int(NOISE.size());
     const size_t many = size_t(n);
     std::vector<std::pair<int, const Start *>> all;
+    all.reserve(many);
     for (int t = 0; t < n; ++t) {
         all.push_back({t, &first});
     }
@@ -78,7 +79,7 @@ Scores score(Learner &ppo, Env &env, const Start &first, const HumanHand &human,
                 mine.won.push_back(s + 1), when[i] = s + 1;
                 out.world = out.win ? out.world : t, out.win = true;
             }
-            mine.broken += bad, over[i] = won ? 1 : bad ? 2 : 0, left -= over[i] != 0;
+            mine.broken += bad, over[i] = char(won ? 1 : bad ? 2 : 0), left -= over[i] != 0;
         }
     }
     std::swap(ppo.rng, luck);

@@ -81,7 +81,6 @@ template <class Learner> struct Eyes {
 
 // what one thread gathers in a rollout; adding these up in order afterwards makes a run repeat from its seed
 struct Part {
-    std::mt19937_64 rng;
     std::deque<std::pair<int, Kept>> kept;    // bin and state of new starts
     std::vector<std::pair<int, float>> tried; // bin a practice began in, and 1 if it succeeded
     std::vector<std::pair<int, float>> late;  // the same, and the actions it lost to the climb
@@ -102,8 +101,8 @@ inline void write_replay(const std::string &path, const std::vector<b2Vec2> &mov
     for (const auto &[name, all] :
          {std::pair{path + ".moves", &std::as_const(frames)}, std::pair{path + ".pot", &pot}}) {
         std::FILE *f = std::fopen((name + ".part").c_str(), "wb");
-        const bool ok = f && std::fwrite(all->data(), sizeof(b2Vec2), all->size(), f) == all->size();
-        if (!f || std::fclose(f) || !ok || std::rename((name + ".part").c_str(), name.c_str())) {
+        const bool ok = f != nullptr && std::fwrite(all->data(), sizeof(b2Vec2), all->size(), f) == all->size();
+        if (f == nullptr || std::fclose(f) != 0 || !ok || std::rename((name + ".part").c_str(), name.c_str()) != 0) {
             throw std::runtime_error("cannot write " + name);
         }
     }
@@ -180,6 +179,7 @@ template <class Learner> int train(int argc, char **argv) {
         throw std::runtime_error("the first capture is not the level start");
     }
     std::vector<std::pair<int, const Start *>> restart;
+    restart.reserve(size_t(n));
     for (int t = 0; t < n; ++t) {
         restart.push_back({t, &first});
     }
@@ -334,8 +334,10 @@ template <class Learner> int train(int argc, char **argv) {
     const double before = stages.seconds; // of training when this start of the run began
     goi::Rollout r(steps, n, ppo.config);
     std::vector<Part> hauls(size_t(env.parts()));
-    for (Part &p : hauls) {
-        p.rng.seed(ppo.rng());
+    std::vector<std::mt19937_64> rngs; // one a part
+    rngs.reserve(hauls.size());
+    while (rngs.size() < hauls.size()) {
+        rngs.emplace_back(ppo.rng());
     }
     // `touch <run dir>/STOP` ends a run cleanly, and a run that is done leaves one itself
     const std::string stop = dir + "/STOP";
@@ -348,6 +350,7 @@ template <class Learner> int train(int argc, char **argv) {
         const auto roll = [&](int part) {
             const int from = part * env.each, to = std::min(n, from + env.each);
             Part &haul = hauls[size_t(part)];
+            std::mt19937_64 &rng = rngs[size_t(part)];
             std::vector<int> added(BINS_KEPT, 0);
             std::vector<std::pair<int, const Start *>> restart;
             std::vector<std::pair<int, Start *>> keepers;
@@ -428,9 +431,10 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                     r.done[at + i] = over, haul.broken += bad, haul.wins += finished, won[i] = finished,
                                 haul.lost += gone, haul.ended += over,
-                                ended[i] = bad                       ? 2
-                                           : gone || fell || stalled ? 3
-                                                                     : finished;
+                                ended[i] = char(bad                       ? 2
+                                                : gone || fell || stalled ? 3
+                                                : finished                ? 1
+                                                                          : 0);
                     if (!ended[i] && (over || s + 1 == steps)) {
                         asked.push_back(t);
                     }
@@ -442,7 +446,7 @@ template <class Learner> int train(int argc, char **argv) {
                         const int left = PER_BIN - int(starts.own.bin[size_t(b)].size());
                         // each part fills its share of the room left
                         const bool room = added[size_t(b)] * env.parts() < left;
-                        if ((!room && haul.rng() % 256) || !starts.near_known(v, reward.map ? &trial.off : nullptr)) {
+                        if ((!room && rng() % 256) || !starts.near_known(v, reward.map ? &trial.off : nullptr)) {
                             continue;
                         }
                         added[size_t(b)]++,
@@ -474,7 +478,7 @@ template <class Learner> int train(int argc, char **argv) {
                     if (startBin[i] >= 0 && !staggered[i]) {
                         haul.tried.emplace_back(startBin[i], float(won[i] || best[i] > startAt[i] + set.gain));
                     }
-                    begin_at(t, 0, haul.rng, restart), staggered[i] = 0;
+                    begin_at(t, 0, rng, restart), staggered[i] = 0;
                 }
                 if (const std::scoped_lock only(copies); !restart.empty()) {
                     env.restore(restart);
@@ -497,7 +501,8 @@ template <class Learner> int train(int argc, char **argv) {
         double simTime = 0, covered = 0;
         long tries = 0;
         Reward::Sums paid{};
-        for (Part &p : hauls) {
+        for (size_t part = 0; part < hauls.size(); ++part) {
+            Part &p = hauls[part];
             simTime += p.sim / env.parts(), covered += p.covered;
             stages.wins += p.wins, stages.broken += p.broken, stages.lost += p.lost, tries += p.ended;
             for (size_t k = 0; k < paid.size(); ++k) {
@@ -511,7 +516,7 @@ template <class Learner> int train(int argc, char **argv) {
                 if (keep.size() < PER_BIN) {
                     keep.push_back(start);
                 } else {
-                    keep[p.rng() % PER_BIN] = start;
+                    keep[rngs[part]() % PER_BIN] = start;
                 }
             }
             for (const auto &[b, success] : p.tried) {
@@ -526,7 +531,7 @@ template <class Learner> int train(int argc, char **argv) {
             if (!p.moves.empty() && p.moves.size() < record) {
                 record = p.moves.size(), write_replay(fastest, p.moves, p.pots);
             }
-            p = Part{.rng = p.rng};
+            p = {};
         }
         reached.erase(reached.begin(), reached.end() - std::min<long>(500, long(reached.size())));
         climbs.erase(climbs.begin(), climbs.end() - std::min<long>(2000, long(climbs.size())));

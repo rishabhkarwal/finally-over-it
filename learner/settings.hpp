@@ -142,7 +142,8 @@ struct Settings {
                 }
             });
             if (!known) {
-                throw std::runtime_error(path + " sets " + name + ", which is no setting");
+                throw std::runtime_error(
+                    std::string(path).append(" sets ").append(name).append(", which is no setting"));
             }
         }
     }
@@ -191,8 +192,8 @@ struct Settings {
     }
     // refuse a file made by a trainer that was built another way, then note how this one was built
     void built(int hold, float mouse, int view) {
-        if ((hold_frames && hold_frames != hold) || (mouse_scale != 0 && mouse_scale != mouse) ||
-            (inputs && inputs != view)) {
+        if ((hold_frames != 0 && hold_frames != hold) || (mouse_scale != 0 && mouse_scale != mouse) ||
+            (inputs != 0 && inputs != view)) {
             throw std::runtime_error("the settings are for HOLD_FRAMES " + std::to_string(hold_frames) +
                                      ", MOUSE_SCALE " + std::to_string(mouse_scale) + " and " + std::to_string(inputs) +
                                      " inputs; this program has " + std::to_string(hold) + ", " +
@@ -216,7 +217,7 @@ struct Settings {
             }
         });
         file.close();
-        if (!file || std::rename((path + ".part").c_str(), path.c_str())) {
+        if (!file || std::rename((path + ".part").c_str(), path.c_str()) != 0) {
             throw std::runtime_error("cannot write " + path);
         }
     }
@@ -225,7 +226,7 @@ struct Settings {
 // of a training run
 inline Settings read_settings() {
     Settings s;
-    if (const char *path = std::getenv("SETTINGS"); path && *path) {
+    if (const char *path = std::getenv("SETTINGS"); path != nullptr && *path != 0) {
         s.load(path);
     }
     return s.environment(), s;

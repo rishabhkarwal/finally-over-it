@@ -29,13 +29,13 @@ struct Paths {
     explicit Paths(const std::string &path) {
         std::FILE *f = std::fopen(path.c_str(), "rb");
         const auto all = [&](auto &v) { return std::fread(v.data(), sizeof v[0], v.size(), f) == v.size(); };
-        bool ok = f && all(count) && all(box) && *std::min_element(count.begin(), count.end()) > 0;
+        bool ok = f != nullptr && all(count) && all(box) && *std::min_element(count.begin(), count.end()) > 0;
         if (ok) {
             segment.resize(size_t(count[0])), begins.resize(size_t(count[1]) * size_t(count[2]) + 1),
                 held.resize(size_t(count[3]));
             ok = all(segment) && all(begins) && all(held) && std::fgetc(f) == EOF;
         }
-        if (f) {
+        if (f != nullptr) {
             std::fclose(f);
         }
         if (!ok) {

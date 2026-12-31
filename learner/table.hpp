@@ -23,14 +23,14 @@ class Table {
                 for (int k = 0; k < column; ++k) {
                     at = line.find(',', at) + 1;
                 }
-                if (std::atoll(line.c_str() + at) <= actions) {
+                if (std::strtoll(line.c_str() + at, nullptr, 10) <= actions) {
                     kept += line + '\n';
                 }
             }
         }
         std::ofstream file(path + ".part");
         file << kept, file.close();
-        if (!file || std::rename((path + ".part").c_str(), path.c_str())) {
+        if (!file || std::rename((path + ".part").c_str(), path.c_str()) != 0) {
             throw std::runtime_error("cannot write " + path);
         }
         out.reset(std::fopen(path.c_str(), "a"));
@@ -39,7 +39,7 @@ class Table {
         }
     }
     void add(const std::string &row) {
-        if (std::fprintf(out.get(), "%s\n", row.c_str()) < 0 || std::fflush(out.get())) {
+        if (std::fprintf(out.get(), "%s\n", row.c_str()) < 0 || std::fflush(out.get()) != 0) {
             throw std::runtime_error("cannot write " + path);
         }
     }

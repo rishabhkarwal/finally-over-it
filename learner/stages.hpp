@@ -2,6 +2,7 @@
 // everything counts actions, never minutes, so a run does the same on any machine
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
@@ -9,8 +10,8 @@
 #include "settings.hpp"
 
 struct Stages {
-    enum Stage : int { FINISH, FAST };
-    enum Verdict : int { NOTHING, BEST, BACK, VARY, STOP };
+    enum Stage : std::uint8_t { FINISH, FAST };
+    enum Verdict : std::uint8_t { NOTHING, BEST, BACK, VARY, STOP };
     static constexpr float RISE = 0.02f, // of the share that finishes; less is no rise
         BETTER = 0.003f;                 // of the merit; less may be luck, over 512 climbs
     static constexpr int COLLAPSED = 2,  // tests in a row before going back
@@ -36,19 +37,21 @@ struct Stages {
     explicit Stages(const Settings &set) : set(set) {}
 
     static constexpr long long MILLION = 1'000'000;
-    bool check_due() const { return set.auto_run && actions - checked >= set.check_every * MILLION; }
-    bool test_due() const { return set.auto_run && actions - tested >= set.test_every * MILLION; }
+    bool check_due() const { return set.auto_run != 0 && actions - checked >= set.check_every * MILLION; }
+    bool test_due() const { return set.auto_run != 0 && actions - tested >= set.test_every * MILLION; }
 
     // closer together early on, when a net changes fastest
     bool keep_due() const {
         const long long most = set.keep_every * MILLION;
-        return most && (!actions || actions - kept >= std::clamp(actions / 15, most / 5, most));
+        return most > 0 && (actions == 0 || actions - kept >= std::clamp(actions / 15, most / 5, most));
     }
 
-    float cost() const { return set.auto_run ? set.time_cost + rise * (set.fast_cost - set.time_cost) : set.time_cost; }
+    float cost() const {
+        return set.auto_run != 0 ? set.time_cost + rise * (set.fast_cost - set.time_cost) : set.time_cost;
+    }
     // noise finds a way up; once there is one, it only costs climbs
-    float entropy() const { return set.auto_run && top >= set.ease ? set.late_entropy : set.ppo.entropy; }
-    float fast_pay() const { return set.auto_run ? rise * set.fast_pay : set.fast_pay; }
+    float entropy() const { return set.auto_run != 0 && top >= set.ease ? set.late_entropy : set.ppo.entropy; }
+    float fast_pay() const { return set.auto_run != 0 ? rise * set.fast_pay : set.fast_pay; }
 
     // the share of the last climbs from the level start that finished
     void check(float share) {
@@ -59,7 +62,7 @@ struct Stages {
             return;
         }
         held = share >= set.finished ? held + 1 : 0;
-        flat = share > top + RISE ? 0 : flat + 1, top = flat ? top : share;
+        flat = share > top + RISE ? 0 : flat + 1, top = flat > 0 ? top : share;
         // a share that stays between the two will not get there without more speed to aim for
         if (held >= set.held || (share >= set.ease && flat >= set.plateau)) {
             stage = FAST, since = 0;
@@ -74,7 +77,7 @@ struct Stages {
         tested = actions;
         const float now = merit(share, median, reached);
         const bool first = best <= 0;
-        since = first || now < mark * (1 - BETTER) ? 0 : since + 1, mark = since ? mark : now;
+        since = first || now < mark * (1 - BETTER) ? 0 : since + 1, mark = since > 0 ? mark : now;
         if (first || now < best) {
             best = now, best_share = share, best_rise = rise, worse = 0;
             return BEST;
@@ -104,7 +107,7 @@ struct Stages {
         file.precision(17);
         each([&](const char *name, auto &value) { file << name << ' ' << value << '\n'; });
         file.close();
-        if (!file || std::rename((path + ".part").c_str(), path.c_str())) {
+        if (!file || std::rename((path + ".part").c_str(), path.c_str()) != 0) {
             throw std::runtime_error("cannot write " + path);
         }
     }

@@ -28,23 +28,23 @@ struct Archive {
     }
     void save(const std::string &path) const {
         std::FILE *f = std::fopen((path + ".part").c_str(), "wb");
-        bool ok = f;
+        bool ok = f != nullptr;
         for (int k = 0; ok && k < BINS_KEPT; ++k) {
             for (const Kept &s : bin[size_t(k)]) {
                 ok = ok && std::fwrite(&k, 4, 1, f) == 1 && std::fwrite(&s, sizeof s, 1, f) == 1;
             }
         }
-        if (!f || std::fclose(f) || !ok || std::rename((path + ".part").c_str(), path.c_str())) {
+        if (f == nullptr || std::fclose(f) != 0 || !ok || std::rename((path + ".part").c_str(), path.c_str()) != 0) {
             throw std::runtime_error("cannot write " + path);
         }
     }
     // a start whose clock reads `latest` or more is left out
     void load(const std::string &path, int latest, float lost) {
-        if (std::filesystem::file_size(path) % (4 + sizeof(Kept))) {
+        if (std::filesystem::file_size(path) % (4 + sizeof(Kept)) != 0) {
             throw std::runtime_error(path + " is damaged or of an older trainer; the net can go on without it");
         }
         std::FILE *f = std::fopen(path.c_str(), "rb");
-        if (!f) {
+        if (f == nullptr) {
             throw std::runtime_error("cannot open " + path);
         }
         const auto s = std::make_unique<Kept>();
@@ -71,7 +71,7 @@ struct Climb {
 
 inline std::vector<b2Vec2> read_moves(const std::string &path) {
     std::FILE *f = std::fopen(path.c_str(), "rb");
-    if (!f) {
+    if (f == nullptr) {
         throw std::runtime_error("cannot open " + path);
     }
     std::vector<b2Vec2> moves;
@@ -94,7 +94,7 @@ inline std::vector<b2Vec2> read_moves(const std::string &path) {
 
 // a hand that has just made moves[s] and has the next ones on their way
 inline void hand_at(float *state, const HumanHand &hand, const std::vector<b2Vec2> &moves, size_t s) {
-    const auto put = [&](int at, b2Vec2 v) { state[2 * at] = v.x, state[2 * at + 1] = v.y; };
+    const auto put = [&](int at, b2Vec2 v) { state[size_t(at) * 2] = v.x, state[size_t(at) * 2 + 1] = v.y; };
     const auto kept = [&](size_t k) {
         return k < moves.size() ? (1.0f / HAND_SPEED) * at_most(moves[k], hand.ease * hand.top) : b2Vec2(0.0f, 0.0f);
     };
@@ -102,7 +102,7 @@ inline void hand_at(float *state, const HumanHand &hand, const std::vector<b2Vec
         put(k, kept(s + 1 + size_t(k)));
     }
     if (hand.delay >= 0) {
-        put(HAND_DELAY, kept(s)), put(HAND_DELAY + 1, s ? kept(s) - kept(s - 1) : kept(s));
+        put(HAND_DELAY, kept(s)), put(HAND_DELAY + 1, s > 0 ? kept(s) - kept(s - 1) : kept(s));
     }
 }
 
@@ -111,6 +111,7 @@ inline Climb follow(const Captures &c, const Start &first, const std::string &pa
                     const Paths *map, bool must_win = true) {
     Env env(c, 64);
     std::vector<std::pair<int, const Start *>> all;
+    all.reserve(size_t(env.n));
     for (int t = 0; t < env.n; ++t) {
         all.push_back({t, &first});
     }
@@ -118,7 +119,7 @@ inline Climb follow(const Captures &c, const Start &first, const std::string &pa
     Climb climb;
     climb.moves = read_moves(path);
     bool won = false;
-    float best = 0.0f, left = map ? map->whole : 0.0f;
+    float best = 0.0f, left = map != nullptr ? map->whole : 0.0f;
     for (size_t s = 0; !won && s < climb.moves.size(); ++s) {
         const View &v = env.views()[0];
         const b2Vec2 move = climb.moves[s];
@@ -131,7 +132,7 @@ inline Climb follow(const Captures &c, const Start &first, const std::string &pa
         while (float(climb.reached.size()) <= best) {
             climb.reached.push_back(float(s + 1));
         }
-        if (map) {
+        if (map != nullptr) {
             left = map->at(v.v[0], v.v[1], v.v[SPEED_AT], v.v[SPEED_AT + 1], left).left;
         }
         if (!won) {
@@ -166,7 +167,7 @@ struct Starts {
         for (auto &b : own.bin) {
             b.reserve(PER_BIN);
         }
-        if (!set.drill.empty() && std::sscanf(set.drill.c_str(), "%f %f", &drill[0], &drill[1]) != 2) {
+        if (std::istringstream times(set.drill); !set.drill.empty() && !(times >> drill[0] >> drill[1])) {
             throw std::runtime_error("DRILL needs two times");
         }
     }
@@ -241,7 +242,7 @@ struct Starts {
                 }
                 env.step(HOLD);
                 for (int t = 0; t < env.n; ++t) {
-                    if (s + 1 == asks[size_t(t)].back && !env.overflow()[t]) {
+                    if (s + 1 == asks[size_t(t)].back && env.overflow()[t] == 0) {
                         done.push_back({t, &ends[size_t(t)].start}), ends[size_t(t)].left = -1;
                     }
                 }
@@ -278,10 +279,10 @@ struct Starts {
             const size_t i = size_t(b);
             const float p = rate[i];
             if (along) {
-                const auto from = known.bin.begin() + b / STRETCH * STRETCH;
+                const auto from = known.bin.begin() + ptrdiff_t(b / STRETCH) * STRETCH;
                 const auto open = std::count_if(from, std::min(from + STRETCH, known.bin.end()),
                                                 [](const auto &starts) { return !starts.empty(); });
-                weights[i] = known.bin[i].empty() ? 0.0f : (set.seek ? p * (1 - p) + 0.05f : 1.0f) / float(open);
+                weights[i] = known.bin[i].empty() ? 0.0f : (set.seek != 0 ? p * (1 - p) + 0.05f : 1.0f) / float(open);
             } else {
                 const float at = pace.empty() ? 0.0f : pace_at(float(b) * BIN) * HOLD / 120.0f;
                 const bool open = at >= drill[0] && at <= drill[1] && !(own.bin[i].empty() && known.bin[i].empty());
@@ -302,7 +303,7 @@ struct Starts {
                 }
             }
             char text[16] = ",";
-            if (open) {
+            if (open > 0) {
                 std::snprintf(text, sizeof text, ",%.3f", double(sum / float(open)));
             }
             row += text;
@@ -320,10 +321,12 @@ struct Starts {
             if (weights[b] == 0) {
                 continue;
             }
-            const auto &have = own.bin[b].empty() || (!known.bin[b].empty() && rng() % 2) ? known.bin[b] : own.bin[b];
+            const auto &have =
+                own.bin[b].empty() || (!known.bin[b].empty() && rng() % 2 == 1) ? known.bin[b] : own.bin[b];
             // what is left of the draw picks the start in its bin, so neighbours share that too
             picked = {int(b), &have[std::min(size_t(draw / weights[b] * float(have.size())), have.size() - 1)]};
-            if ((draw -= weights[b]) < 0) {
+            draw -= weights[b];
+            if (draw < 0) {
                 break;
             }
         }
@@ -332,10 +335,10 @@ struct Starts {
     // whether a state the net reached is near enough to a known climb to practise from; `off` is from the map's paths
     bool near_known(const View &v, const float *off) const {
         const auto &path = known.bin[size_t(bin_of(v))];
-        return !along || (off ? *off < set.near_path
-                              : std::any_of(
-                                    path.begin(), path.end(),
-                                    [&](const Kept &s) { return apart(s.start.v, v) < set.near_path; }));
+        return !along || (off != nullptr ? *off < set.near_path
+                                         : std::any_of(
+                                               path.begin(), path.end(),
+                                               [&](const Kept &s) { return apart(s.start.v, v) < set.near_path; }));
     }
 
   private:
@@ -343,7 +346,8 @@ struct Starts {
     // still near where the climb was then, with a path in sight
     bool on_course(Kept &end, const Kept &meant, const Paths *map) const {
         const View &v = end.start.v;
-        const Place at = map ? map->at(v.v[0], v.v[1], v.v[SPEED_AT], v.v[SPEED_AT + 1], meant.left) : Place{};
+        const Place at =
+            map != nullptr ? map->at(v.v[0], v.v[1], v.v[SPEED_AT], v.v[SPEED_AT + 1], meant.left) : Place{};
         end.left = at.left;
         return v.offRoute >= 0.0f && apart(v, meant.start.v) < set.near_path && at.off < set.wide;
     }
