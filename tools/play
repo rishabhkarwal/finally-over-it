@@ -30,10 +30,10 @@ fi
 pgrep -f "${INSTANCE:+$I/}GettingOverIt.app" >/dev/null && { echo "a game is already running"; exit 1; }
 if [ -n "${SHOW:-}" ]; then
     cat recs/opening.bin "$1" >"$W/moves.bin"
-else
-    head -c $((416 * 8)) recs/frames/seg3/actions.bin | cat - "$1" >"$W/moves.bin"
+elif [ -z "${LIVE:-}" ]; then
+    { head -c $((416 * 8)) recs/frames/seg3/actions.bin && cat "$1"; } >"$W/moves.bin" || exit 1
+    frames=$(($(stat -f %z "$W/moves.bin") / 8))
 fi
-frames=$(($(stat -f %z "$W/moves.bin") / 8))
 defaults export $D "$W/prefs.plist" || exit 1
 mkdir -p "$HOME/goi_instances/prefs" && cp "$W/prefs.plist" "$HOME/goi_instances/prefs/$(date +%Y%m%d-%H%M%S).plist"
 client= film=
