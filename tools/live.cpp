@@ -306,8 +306,8 @@ int main(int argc, char **argv) {
             std::snprintf(file_name, sizeof file_name, "/%.2f_clock%ld", double(won) * HOLD / RATE, start);
             const std::string name = wins + file_name;
             std::filesystem::create_directories(wins);
-            for (const auto &[from, to] :
-                 {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"}, std::pair{"ghost.bin", ".ghost"}}) {
+            for (const auto &[from, to] : {std::pair{"moves.bin", ".moves"}, std::pair{"pot.bin", ".pot"},
+                                           std::pair{"ghost.bin", ".ghost"}, std::pair{"ghost.sounds", ".sounds"}}) {
                 std::filesystem::copy_file(show + "/live_" + from, name + to,
                                            std::filesystem::copy_options::overwrite_existing);
             }

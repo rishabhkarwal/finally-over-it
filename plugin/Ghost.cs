@@ -27,6 +27,7 @@ namespace Goi
         int pot;
         GhostCamera view;
         BinaryWriter record;
+        Sounds sounds;
         int frame;
         int drawn = -1;
 
@@ -69,6 +70,7 @@ namespace Goi
                 pot = parts.FindIndex(t => t.name == "Mesh");
                 view = gameObject.AddComponent<GhostCamera>();
             }
+            sounds = new Sounds(climber, show, Path.ChangeExtension(to, ".sounds"));
             record = new BinaryWriter(File.Create(to));
             record.Write(names);
             // after every script has moved the climber
@@ -211,8 +213,10 @@ namespace Goi
                 Vector2 you = parts[pot].position;
                 float lead = (a - Nearest(you)) / (float)SECOND;
                 view.Aim(you, copies[pot].position, Around(Mathf.Min(frame / (float)EVERY, poseCount - 1)), lead);
+                sounds.Mix(you, copies[pot].position);
             }
             frame++;
+            sounds.EndFrame();
         }
 
         // the ghost's path averaged over a second either side, fading out to the ends: smooth, and never behind the ghost
@@ -258,6 +262,7 @@ namespace Goi
             if (record != null)
             {
                 record.Close();
+                sounds.Close();
             }
         }
     }

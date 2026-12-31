@@ -9,6 +9,7 @@
 # with a ghost, keys 1 to 4 choose the view: you, the ghost, the leader, or both
 # with FULLSCREEN=1 the game fills the main display
 # with FILM=<out.mkv> it films a REPLAY at 60 frames a second on the best graphics, with the official splits only
+# the film has both climbers' sounds, each quieter the further it is from the middle of the view
 # WIDTH=1280 HEIGHT=720 QUALITY=0 makes a quick film, to check the camera
 # INSTANCE=<n> is for tools/eval: it plays in that instance beside others, behind the other windows, and leaves the PlayerPrefs to the caller
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
@@ -44,7 +45,10 @@ restore() {
     pkill -f "$I/GettingOverIt.app/Contents/MacOS/GettingOverIt"
     # a run cut short may leave ffmpeg waiting for a game that never connected
     [ -n "$film" ] && [ "$code" != 0 ] && kill "$film" 2>/dev/null
-    [ -n "$film" ] && wait "$film"
+    [ -n "$film" ] && wait "$film" && [ "$code" = 0 ] && {
+        # the limiter only touches peaks that would clip
+        ffmpeg -v error -y -i "$W/film.mkv" -i "$W/sound.wav" -c:v copy -af alimiter=limit=0.95:level=0 -c:a flac "$FILM" || code=1
+    }
     sleep 3
     [ -n "${INSTANCE:-}" ] && exit "$code"
     defaults import $D "$W/prefs.plist"
@@ -62,13 +66,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 if [ -n "${FILM:-}" ]; then
     python3 tools/film.py "${REPLAY%.moves}.ghost" run_logs/show/wr.ghost "$W/camera.bin" || exit 1
-    export GOI_FILM=$W/camera.bin GOI_FILM_PORT=9190 GOI_FILM_SIZE=${WIDTH:-3840}x${HEIGHT:-2160}
+    export GOI_FILM=$W/camera.bin GOI_FILM_PORT=9190 GOI_FILM_SIZE=${WIDTH:-3840}x${HEIGHT:-2160} GOI_FILM_SOUND=$W/sound.wav
     defaults write $D Quality -int "${QUALITY:-5}"
     defaults write $D MotionBlur -int 1
     defaults write $D SubtitlesOn -int 0
     defaults write $D CursorOn -int 0
     ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s $GOI_FILM_SIZE -framerate 60 -i "tcp://127.0.0.1:$GOI_FILM_PORT?listen&listen_timeout=200000" -vf vflip,tpad=stop_mode=clone:stop_duration=1.2 \
-        -c:v libx264 -preset fast -crf 12 -pix_fmt yuv420p "$FILM" &
+        -c:v libx264 -preset fast -crf 12 -pix_fmt yuv420p "$W/film.mkv" &
     film=$!
 fi
 rm -f "$I/BepInEx/LogOutput.log"
