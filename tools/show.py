@@ -1,6 +1,6 @@
 """play a mouse file in the game at real speed and compare the pot with the simulator's
 
-usage: show.py <moves.bin> <pot.bin> <port>; 656 opening moves come first; pot.bin has a point per 4 moves after it
+usage: show.py <moves.bin> <pot.bin> <port>; 656 opening moves come first; pot.bin has a point per action after it
 """
 
 import importlib.machinery
@@ -14,10 +14,12 @@ loader = importlib.machinery.SourceFileLoader("goi", str(pathlib.Path(__file__).
 goi = importlib.util.module_from_spec(importlib.util.spec_from_loader("goi", loader))
 loader.exec_module(goi)
 
-OPENING, HOLD, RATE, AFTER = 656, 4, 120, 10 * 120
+OPENING, RATE, AFTER = 656, 120, 10 * 120
 
 moves = list(struct.iter_unpack("<ff", pathlib.Path(sys.argv[1]).read_bytes()))
 pots = list(struct.iter_unpack("<2f", pathlib.Path(sys.argv[2]).read_bytes()))
+# moves an action: 4 for 30 actions a second, 2 for 60
+HOLD = (len(moves) - OPENING) // len(pots)
 game = goi.Game(int(sys.argv[3]))
 print(game.bodies)
 seen, begun = [], time.monotonic()
