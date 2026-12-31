@@ -555,12 +555,16 @@ GHOST=<run>.rec LIVE=1 bash tools/play <net>
 - The video has to show the whole climb in one take, from before the first move, with the game's own camera. Text and timers over the picture are fine
 - It uses 6 cores. A one-minute run took 5 minutes at 30 frames a second and 9 minutes at 60
 - Open the check picture before you race the ghost: the outlines should lie on the rocks, the ring on the pot and the red line on the hammer
-- It is an estimate, unlike a recorded `.rec`. How far off it is, against the game's own positions through one filmed climb (720p, 60 frames a second):
+- It is an estimate, unlike a recorded `.rec`. This is its error over a whole climb whose positions are known exactly (720p, 60 frames a second):
 
-  | | Half the time within | 90% within | 99% within | Worst |
-  |---|---|---|---|---|
-  | Pot | 0.05 m | 0.14 m | 0.22 m | 0.83 m |
-  | Hammer's head | 0.05 m | 0.17 m | 0.97 m | 4.1 m |
+  | | Error |
+  |---|---|
+  | Pot, typical | 0.05 m |
+  | Pot, worst tenth starts at | 0.14 m |
+  | Pot, worst frame | 0.83 m |
+  | Hammer's head, typical | 0.05 m |
+  | Hammer's head, worst tenth starts at | 0.17 m |
+  | Hammer's head, worst frame | 4.1 m |
 
 - The hammer's head was over 0.4 m off in 4% of the climb, in stretches of up to 0.7 s. The worst one is where it is hidden from view. The tool learnt what the pot and hammer look like from that same climb, so expect a little more error on other videos
 - A very compressed video can lose the climber in the dark of space. In a copy of the film squeezed to 0.35 Mbit/s, the trace stopped at 44 s

@@ -11,6 +11,16 @@ the camera comes from the level's outlines and the game's own camera law, the po
 the last pass fits the average edges of the pot and of the hammer's head, kept in tools/moulds.npz
 a .rec of the same climb goes beside <out.npz>, in the speedrun plugin's format; tools/ghost makes it a ghost to race
 the check picture shows the outlines, the pot and the hammer drawn over the video
+
+error over a whole climb known exactly, filmed at 720p60:
+  pot, typical                    0.05 m
+  pot, worst tenth from           0.14 m
+  pot, worst frame                0.83 m
+  hammer head, typical            0.05 m
+  hammer head, worst tenth from   0.17 m
+  hammer head, worst frame        4.1 m
+the head is over 0.4 m off in 4% of the climb, for up to 0.7 s at a time; the worst is where it is hidden from view
+the moulds were learnt from that same climb, so expect a little more on other videos
 """
 
 import json
