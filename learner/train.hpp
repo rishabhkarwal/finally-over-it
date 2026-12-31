@@ -303,6 +303,7 @@ template <class Learner> int train(int argc, char **argv) {
             reward.cost = stages.cost() * reward.second;
         }
         reward.fast_pay = stages.fast_pay();
+        ppo.config.entropy = stages.entropy();
     };
     price();
     long long &actions = stages.actions;

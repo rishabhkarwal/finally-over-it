@@ -46,6 +46,8 @@ struct Stages {
     }
 
     float cost() const { return set.auto_run ? set.time_cost + rise * (set.fast_cost - set.time_cost) : set.time_cost; }
+    // noise finds a way up; once there is one, it only costs climbs
+    float entropy() const { return set.auto_run && top >= set.ease ? set.late_entropy : set.ppo.entropy; }
     float fast_pay() const { return set.auto_run ? rise * set.fast_pay : set.fast_pay; }
 
     // the share of the last climbs from the level start that finished
