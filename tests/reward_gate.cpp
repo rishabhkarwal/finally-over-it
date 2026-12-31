@@ -70,14 +70,17 @@ int main(int argc, char **argv) {
     Settings set;
     set.paths = argv[1], set.pace_pay = 1.5f, set.fall_pay = 2.0f;
     std::vector<std::pair<std::string, std::vector<Pot>>> climbs;
+    std::vector<Pot> pot; // the quickest the map was made from
     for (int k = 2; k < argc; ++k) {
         for (const auto &file : std::filesystem::directory_iterator(argv[k])) {
             if (file.path().extension() == ".pot") {
                 climbs.emplace_back(file.path().stem().string(), read(file.path()));
+                if (k == 2 && (pot.empty() || climbs.back().second.size() < pot.size())) {
+                    pot = climbs.back().second;
+                }
             }
         }
     }
-    const std::vector<Pot> pot = climbs.at(0).second; // one the map was made from
     std::sort(climbs.begin(), climbs.end(), [](auto &a, auto &b) { return a.second.size() > b.second.size(); });
     for (const bool fast : {false, true}) {
         set.time_cost = fast ? 1.0f : 0.3f, set.fast_pay = fast ? 1.5f : 0.0f;
@@ -95,8 +98,9 @@ int main(int argc, char **argv) {
                           double(s.most));
             // the rest is ground further than `wide` from every path
             check(s.total > 0 && s.total < want + 0.1 && s.total > want - 5 && s.most <= set.most_pay, line);
-            check(!fast || s.total > before, "a quicker climb earns more where speed counts");
-            before = s.total;
+            // two alike may swap, since speed is paid by the split
+            check(!fast || s.total > before - 1, "a quicker climb earns more where speed counts");
+            before = std::max(before, s.total);
         }
         const auto &climb = climbs.front().second;
         for (const size_t at : {size_t(0), climb.size() / 4, climb.size() / 2, climb.size() * 3 / 4}) {

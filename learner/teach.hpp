@@ -6,13 +6,14 @@
 #include "paths.hpp"
 
 struct Teach {
-    static constexpr float ROWS = 60,  // poses a human second
+    static constexpr float ROWS = 60,  // a human second
         SHARE = 0.25f,                 // of the pull that the slowest teacher of a split keeps, so every line is taught
         LEARN = 0.001f;                // how far one try moves what is known of the net
     using Pose = std::array<float, 4>; // pot x, y, then the head from the pot
     struct Run {
-        std::vector<Pose> pose;
+        std::vector<Pose> pose;          // `second` apart
         std::vector<float> when, weight; // seconds into the climb at each row, and the pull in each split
+        float second;
     };
     std::vector<Run> runs;
     std::vector<float> met; // for each split, how often the net is as quick as the quickest human
@@ -24,18 +25,18 @@ struct Teach {
     void add(const std::vector<Pose> &climb, float second, const Paths &map) {
         const size_t rows = size_t(map.whole * ROWS) + 2;
         met.resize(size_t(map.whole / split) + 1, 0.0f);
-        Run run{std::vector<Pose>(rows), std::vector<float>(rows, 0.0f), {}};
+        Run run{climb, std::vector<float>(rows, 0.0f), {}, second};
         float last = map.whole;
         size_t row = rows; // the last one filled; rows count down to the top
         for (size_t k = 1; k < climb.size(); ++k) {
             const auto [x, y, hx, hy] = climb[k];
             last = map.at(x, y, (x - climb[k - 1][0]) / second, (y - climb[k - 1][1]) / second, last).left;
             for (const size_t to = size_t(last * ROWS); row > to;) {
-                run.pose[--row] = climb[k], run.when[row] = float(k) * second;
+                run.when[--row] = float(k) * second;
             }
         }
         while (row > 0) {
-            run.pose[--row] = climb.back(), run.when[row] = float(climb.size()) * second;
+            run.when[--row] = float(climb.size()) * second;
         }
         runs.push_back(std::move(run)), weigh();
     }
@@ -72,14 +73,25 @@ struct Teach {
         if (runs.empty()) {
             return 0.0f;
         }
-        const size_t b = std::min(size_t(left / split), met.size() - 1),
-                     row = std::min(size_t(left * ROWS), runs[0].pose.size() - 1);
+        const size_t b = std::min(size_t(left / split), met.size() - 1), rows = runs[0].when.size(),
+                     early = std::min(size_t((left + Paths::ONWARD) * ROWS), rows - 1),
+                     late = size_t(std::max(left - Paths::ONWARD, 0.0f) * ROWS);
         const float open = std::max(0.0f, 1 - 2 * met[b]);
         float best = 0.0f;
         for (const Run &r : runs) {
+            // the seconds left jump a little between paths side by side, so the place picks the pose
+            const size_t end = std::min(size_t(r.when[late] / r.second) + 1, r.pose.size());
+            float pot = INFINITY;
+            size_t row = 0;
+            for (size_t k = size_t(r.when[early] / r.second); k < end; k += 2) {
+                const float dx = p[0] - r.pose[k][0], dy = p[1] - r.pose[k][1], far = dx * dx + dy * dy;
+                if (far < pot) {
+                    pot = far, row = k;
+                }
+            }
             const Pose &q = r.pose[row];
-            const float pot = std::hypot(p[0] - q[0], p[1] - q[1]), head = std::hypot(p[2] - q[2], p[3] - q[3]);
-            best = std::max(best, r.weight[b] * std::exp(-0.5f * pot * pot - head * head));
+            const float hx = p[2] - q[2], hy = p[3] - q[3];
+            best = std::max(best, r.weight[b] * std::exp(-0.5f * pot - hx * hx - hy * hy));
         }
         return open * best;
     }
