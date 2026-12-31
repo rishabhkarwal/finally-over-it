@@ -51,22 +51,27 @@ You can also train it with [human limits](#human-limits) on the hand that moves 
 
 ## Human limits
 
-All the climbs and results on this page were made without these limits for now. A network is now being trained with them on. Most of the limits come from match recordings of 74 Counter-Strike 2 professionals, using the median player of the 74:
+The climbs on this page were made without these limits. A network is now being trained with them on.
+
+Most of the limits come from two sources:
+
+- The hammer's movement in top 10 speedruns, traced from their videos
+- The mouse movement of 74 Counter-Strike 2 professionals in match recordings, using the quickest of the 74 for each limit
 
 | Limit | Value | Based on |
 |---|---|---|
-| Hand speed | 0.25 m/s | The game: the hammer swings no faster above this. The median professional reaches 1.12 m/s in their fastest 1% of moments |
-| Acceleration | 15.2 m/s² | The median professional's hardest 1% of moments |
-| Sideways acceleration | 5.5 m/s² | The median professional's hardest 0.1% of moments. It limits tight circles and corners |
-| Change of acceleration | 200 m/s³ | Fitted to the professionals' fastest 1% of turns. Turning the hand round takes 67 ms for a 3 mm stroke and 133 ms for a 25 to 50 mm one |
-| Finest move | 0.036 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
+| Hand speed | 0.7 m/s | The game and the speedruns: the hammer's head reaches 38 to 43 m/s in the traced runs' fastest 1% of moments, close to the most the game allows, and a faster hand swings it no more often. The quickest professional's hand reaches 1.80 m/s |
+| Acceleration | 27 m/s² | The highest professional's hardest 1% of moments |
+| Sideways acceleration | 11.5 m/s² | The highest professional's hardest 0.1% of moments. It limits tight circles and corners |
+| Change of acceleration | 700 m/s³ | Set so that no turn is slower than the quickest professional's. Turning the hand round takes 33 ms for a 3 mm stroke and 75 ms for a 25 mm one, where the quickest professional takes 47 and 78 |
+| Finest move | 0.018 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
 | Reaction delay | Up to 133 ms | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275) |
 
-Distances are for an 800 DPI mouse with the game's sensitivity at its highest. Without the delay, a hand inside these limits can follow the human record's path for the whole climb in the simulator.
+Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: without the delay, a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
 
 Hand error, tiredness, pad size and lifting the mouse are not limited. The network also reads the game's internal state, where a person only sees the screen.
 
-The recordings are from [CS2 Pro Match Demos](https://www.kaggle.com/datasets/zhangx1ang/cs2-s-tier-demos-member-a), and the players' mouse settings from [ProSettings](https://prosettings.net/lists/cs2/).
+The match recordings are from [CS2 Pro Match Demos](https://www.kaggle.com/datasets/zhangx1ang/cs2-s-tier-demos-member-a).
 
 ## Training
 
