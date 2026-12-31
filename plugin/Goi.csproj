@@ -7,8 +7,9 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/Library/Application Support/Steam/steamapps/common/Getting Over It</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/goi_instances/instance_2</GameDir>
     <Managed>$(GameDir)/GettingOverIt.app/Contents/Resources/Data/Managed</Managed>
+    <Managed Condition="Exists('$(GameDir)/GettingOverIt_Data')">$(GameDir)/GettingOverIt_Data/Managed</Managed>
     <DefineConstants Condition="Exists('../recs/Offsets.cs')">$(DefineConstants);OFFSETS</DefineConstants>
   </PropertyGroup>
 

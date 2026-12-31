@@ -99,6 +99,11 @@ namespace Goi
                 System.Threading.Thread.Sleep(50);
                 return;
             }
+            if (loader != null)
+            {
+                // a copy never played before asks which pointer you use and waits for a click
+                loader.mouseQuery.SetActive(false);
+            }
             if (Time.frameCount < CONTINUE_AT || loader == null || !Traverse.Create(loader).Field<bool>("safeToClick").Value ||
                 !Traverse.Create(loader).Field<bool>("loadFinished").Value)
             {
@@ -293,6 +298,7 @@ namespace Goi
             wr.Flush();
         }
 
+        // for tools/dump, which reads the macOS engine; nothing else calls it, so the plugin loads on every system
         [DllImport("/usr/lib/libSystem.dylib")]
         static extern IntPtr _dyld_get_image_header(uint index);
 

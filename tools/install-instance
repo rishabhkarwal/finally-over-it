@@ -6,7 +6,7 @@ if [[ $# -lt 2 || $# -gt 3 ]]; then
     echo "usage: tools/install-instance <instance dir under ~/goi_instances> <port> [max fps, -1 uncapped]" >&2
     exit 2
 fi
-instance=$1
+instance=$(cd "$1" && pwd)
 port=$2
 max_fps=${3:--1}
 case "$(cd "$instance" && pwd -P)" in
@@ -15,8 +15,11 @@ case "$(cd "$instance" && pwd -P)" in
 esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-dotnet build "$root/plugin/Goi.csproj" -c Release -nologo -v quiet
+GameDir=$instance dotnet build "$root/plugin/Goi.csproj" -c Release -nologo -v quiet
+mkdir -p "$instance/BepInEx/plugins" "$instance/BepInEx/config"
 rm -f "$instance/BepInEx/plugins/GOIRLPlugin.dll"
+# Linux: the start-up dialog's GTK crashes once BepInEx is loaded
+rm -f "$instance/GettingOverIt_Data/Plugins/x86_64/ScreenSelector.so"
 cp "$root/plugin/bin/Release/net35/Goi.dll" "$instance/BepInEx/plugins/"
 printf '[lockstep]\nport = %s\ntrackpad = false\nmax_fps = %s\n' "$port" "$max_fps" > "$instance/BepInEx/config/goi.lockstep.cfg"
 echo "installed Goi.dll in $instance on port $port"
