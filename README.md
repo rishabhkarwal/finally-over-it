@@ -2,7 +2,7 @@
 
 A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **57.65 seconds**, 0.68 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO found the climb in a C++ reconstruction of the game's physics.
 
-This project is still in its early stages. I'm training on one modest GPU, so for now it only just beats the record. It's a step in the right direction, and it's still getting faster.
+This project is still in its early stages. I'm training on one modest GPU, so only its best climbs beat the world record. Most are still a little behind, but it's certainly catching up.
 
 https://github.com/user-attachments/assets/3dd18f8c-acfd-487d-b25d-e2b06ff5b03f
 
