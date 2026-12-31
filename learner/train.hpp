@@ -396,11 +396,12 @@ template <class Learner> int train(int argc, char **argv) {
                                       (!reward.map || trial.off >= std::min(set.lost, reward.map->box[3]));
                     const bool fell = !bad && !finished && !floating && v.progress < best[i] - set.fall;
                     const bool higher = !bad && !gone && v.progress > best[i];
-                    const float ground = reward.map ? reward.pace_pay * human_s
-                                         : !higher  ? 0.0f
-                                         : pace.empty()
-                                             ? 0.1f * (v.progress - best[i])
-                                             : 0.05f * (starts.pace_at(v.progress) - starts.pace_at(best[i]));
+                    const float ground =
+                        reward.map
+                            ? reward.pace_pay * human_s + (higher ? set.metre_pay * (v.progress - best[i]) : 0.0f)
+                        : !higher      ? 0.0f
+                        : pace.empty() ? 0.1f * (v.progress - best[i])
+                                       : 0.05f * (starts.pace_at(v.progress) - starts.pace_at(best[i]));
                     haul.covered += double(human_s / reward.second);
                     const bool fresh = reward.map ? !bad && !gone && trial.best < left : higher;
                     still[i] = fresh ? 0 : still[i] + 1;

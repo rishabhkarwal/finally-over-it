@@ -42,6 +42,7 @@ struct Settings {
     std::string paths;       // map of human climbs from tools/paths.py, which the settings down to POSE_PAY need
     float pace_pay = 0.0f;   // reward for each second the quickest human took over new ground, instead of 0.1 a metre
     float wide = 4.0f;       // m from the nearest path with full pay for ground; it falls to 0 at twice that
+    float metre_pay = 0.0f;  // reward for each metre of new route on top of that, since a launch is over in little time
     float most_pay = 1.5f;   // the most one action pays for ground and speed; the next ones pay the rest
     float fast_pay = 0.0f;   // reward for each second saved on the quickest human over a split
     int split = 240;         // game steps of that human in a split
@@ -90,7 +91,7 @@ struct Settings {
         f("EXACT", exact), f("LARGE_SHARE", large_share), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path),
             f("KEPT_SPEED", kept_speed);
         f("TIME_COST", time_cost), f("WIN_PAY", win_pay), f("FALL_PAY", fall_pay);
-        f("PATHS", paths), f("PACE_PAY", pace_pay), f("WIDE", wide), f("MOST_PAY", most_pay);
+        f("PATHS", paths), f("PACE_PAY", pace_pay), f("METRE_PAY", metre_pay), f("WIDE", wide), f("MOST_PAY", most_pay);
         f("FAST_PAY", fast_pay), f("SPLIT", split), f("TEACH", teach), f("POSE_PAY", pose_pay);
         f("LOST", lost), f("FALL", fall), f("GAIN", gain), f("STALL", stall), f("PRACTICE", practice);
         f("AUTO", auto_run), f("CHECK_EVERY", check_every), f("FINISHED", finished), f("HELD", held), f("EASE", ease);
@@ -175,6 +176,7 @@ struct Settings {
         need(paths.empty() == (pace_pay <= 0) && (!paths.empty() || (fast_pay <= 0 && teach.empty())),
              "PATHS needs a PACE_PAY, and PACE_PAY, FAST_PAY and TEACH need PATHS");
         need(paths.empty() || climb.empty(), "CLIMB pays by its own pace; leave out PATHS");
+        need(metre_pay >= 0 && (metre_pay <= 0 || !paths.empty()), "METRE_PAY is at least 0 and needs PATHS");
         need(wide > 0 && most_pay > 0 && fall_pay >= 0, "WIDE and MOST_PAY are above 0, FALL_PAY at least 0");
         need(auto_run == 0 || climb.empty(), "AUTO raises TIME_COST, which CLIMB does not use");
         need(check_every > 0 && test_every > 0 && ramp > 0 && held > 0 && plateau > 0 && patience > 0 &&

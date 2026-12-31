@@ -31,8 +31,8 @@ constexpr const char *DEFAULTS =
     "MAX_GRAD_NORM 0.5\nTARGET_KL 0.0299999993\nBOUND 0\nHALVES -1\nSTEPS 32\nKL_GOAL 0\n"
     "CLOCK -1\nBREATH_AT -1\nIMITATE 0\nRUN_UP 0\nSMALL_ERROR 0.5\nLARGE_ERROR 2\n"
     "EXACT 0.200000003\nLARGE_SHARE 0.200000003\nWHOLE -1\nSEEK 0\nNEAR_PATH 5\nKEPT_SPEED 6\n"
-    "TIME_COST 0.0599999987\nWIN_PAY 5\nFALL_PAY 0\nPACE_PAY 0\nWIDE 4\nMOST_PAY 1.5\nFAST_PAY 0\nSPLIT 240\n"
-    "POSE_PAY 0\n"
+    "TIME_COST 0.0599999987\nWIN_PAY 5\nFALL_PAY 0\nPACE_PAY 0\nMETRE_PAY 0\nWIDE 4\nMOST_PAY 1.5\nFAST_PAY 0\n"
+    "SPLIT 240\nPOSE_PAY 0\n"
     "LOST 10\nFALL 20\nGAIN 12\nSTALL 1200\nPRACTICE 800\nAUTO 0\nCHECK_EVERY 20\nFINISHED 0.800000012\nHELD 3\n"
     "EASE 0.600000024\nPLATEAU 15\nFAST_COST 1\nRAMP 500\nTEST_EVERY 250\nTEST_WORLDS 2048\nCOLLAPSE 1.25\n"
     "PATIENCE 6\nKEEP_EVERY 0\nHUMAN -1\nHUMAN_EASE 1\n"
@@ -83,7 +83,8 @@ int main() {
                              "SEED -2",      "PATHS paths.bin",
                              "POSE_PAY 0.5", "WIDE 0",
                              "RUN_UP 1",     "EXACT 0.9",
-                             "EASE 0.9",     "RAMP 0"}) {
+                             "EASE 0.9",     "RAMP 0",
+                             "METRE_PAY 0.1"}) {
         refuses(line);
     }
     check(refused([&] { Settings().load((dir / "none").string()); }), "accepts a file that is not there");
