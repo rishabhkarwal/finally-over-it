@@ -96,6 +96,8 @@ With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 | `log.csv` | One line a round |
 | `best.moves`, `best.pot` | The fastest climb so far, once one has finished |
 | `taught.txt` | How far `TEACH` has faded, if used |
+| `state.txt` | How far the run is, so that it carries on from there |
+| `best.bin` | With `AUTO`: the network that did best in a test |
 
 ### Reading `log.csv`
 
@@ -179,6 +181,21 @@ By default it gets 0.1 for each new metre of the route, and loses a little for e
 | `FAST_PAY` | 0 | Pays for each second saved on the quickest human, every 2 seconds of the way |
 | `TEACH="<climb.moves> ..."` | None | Human climbs whose poses draw the network. The pull adds up to nothing over a try, and goes from each part of the climb once the network is as quick there in half its tries. It also needs `CLOCK` and `BREATH_AT` |
 | `POSE_PAY` | 0 | How strong that pull is. Set it whenever you set `TEACH` |
+
+**A run that looks after itself**
+
+With `AUTO=1` a run needs nobody to watch it. It first learns to finish, at the price of time in `TIME_COST`. Once enough climbs finish, time slowly gets dearer and speed is paid too. It tests the network now and then, keeps the best one as `best.bin`, and goes back to it if the network gets much worse. When the network stops getting better, it makes the starts more varied, twice, and then the run ends. Everything counts actions, so it does the same on any machine.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AUTO` | 0 | 1 turns all of this on. It can't be used with `CLIMB` |
+| `CHECK_EVERY` | 20 | Million actions between looks at the share of climbs from the bottom that finish |
+| `FINISHED`, `HELD` | 0.8, 3 | Speed starts to count once this share finishes, this many looks in a row |
+| `EASE`, `PLATEAU` | 0.6, 15 | A share above `EASE` is also enough if it hasn't risen for `PLATEAU` looks. Below `EASE`, time gets cheaper again |
+| `FAST_COST`, `RAMP` | 1, 500 | What `TIME_COST` rises to, and the million actions that takes. `FAST_PAY` rises from 0 beside it |
+| `TEST_EVERY`, `TEST_WORLDS` | 250, 2048 | Million actions between tests, and climbs in each. A quarter of them count: those with all the random variation |
+| `COLLAPSE` | 1.25 | Two tests in a row this many times slower than the best send the run back to `best.bin` |
+| `PATIENCE` | 6 | Tests without a better network before the starts get more varied, or the run ends |
 
 **Copying**
 

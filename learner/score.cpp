@@ -4,7 +4,6 @@
 #include "cpu_env.hpp"
 #include "ppo.hpp"
 #include "train.hpp"
-#include "score.hpp"
 int main(int argc, char **argv) {
     return score_main<goi::Ppo>(argc, argv);
 }

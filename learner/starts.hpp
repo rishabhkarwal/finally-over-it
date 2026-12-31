@@ -184,8 +184,8 @@ struct Starts {
 
     // put varied states in place of the exact ones: each plays up to RUN_UP seconds of its climb with an error in the
     // moves, and is dropped if it then lost the path or fell; returns the share kept
-    // every world of `env` is overwritten
-    float vary(Env &env, const Paths *map, std::mt19937_64 &rng) {
+    // every world of `env` is overwritten; `more` times the errors of the settings
+    float vary(Env &env, const Paths *map, std::mt19937_64 &rng, float more = 1) {
         struct Ask {
             const Climb *climb;
             size_t to;                 // the state it would reach without an error
@@ -213,9 +213,9 @@ struct Starts {
                 const auto &bin = places[(round * size_t(env.n) + size_t(t)) % places.size()];
                 const auto [climb, to] = bin[rng() % bin.size()];
                 const int back = std::min(int(to), shortest + int(rng() % size_t(longest - shortest + 1)));
-                const float kind = uniform(rng), size = kind < set.exact                     ? 0.0f
-                                                        : kind < set.exact + set.large_share ? set.large_error
-                                                                                             : set.small_error;
+                const float kind = uniform(rng), size = more * (kind < set.exact                     ? 0.0f
+                                                                : kind < set.exact + set.large_share ? set.large_error
+                                                                                                     : set.small_error);
                 Ask ask{climb, to, {climb->moves[to - size_t(back)]}, back};
                 b2Vec2 error(size * normal(rng), size * normal(rng));
                 // the moves after the run-up are on their way too, if the hand is late

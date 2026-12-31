@@ -3,7 +3,6 @@
 #include "metal_env.hpp"
 #include "ppo_metal.hpp"
 #include "train.hpp"
-#include "score.hpp"
 int main(int argc, char **argv) {
     return score_main<PpoMetal>(argc, argv);
 }

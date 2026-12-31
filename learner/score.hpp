@@ -1,4 +1,4 @@
-// play a net from the level start in many worlds to see how often and how fast it finishes; include after train.hpp
+// play a net from the level start in many worlds to see how often and how fast it finishes; train.hpp includes it
 #pragma once
 #include <algorithm>
 #include <array>

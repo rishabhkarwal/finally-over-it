@@ -175,6 +175,10 @@ add_executable(settings_gate tests/settings_gate.cpp)
 target_link_libraries(settings_gate PRIVATE goi_compact goi_learner)
 add_test(NAME settings_gate COMMAND settings_gate)
 
+add_executable(stages_gate tests/stages_gate.cpp)
+target_link_libraries(stages_gate PRIVATE goi_learner)
+add_test(NAME stages_gate COMMAND stages_gate)
+
 add_executable(paths_gate tests/paths_gate.cpp)
 target_link_libraries(paths_gate PRIVATE goi_learner)
 add_test(NAME paths_gate COMMAND paths_gate ${CMAKE_SOURCE_DIR}/recs/paths.bin ${CMAKE_SOURCE_DIR}/recs/paths)

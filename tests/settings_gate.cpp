@@ -33,7 +33,9 @@ constexpr const char *DEFAULTS =
     "EXACT 0.200000003\nLARGE_SHARE 0.200000003\nWHOLE -1\nSEEK 0\nNEAR_PATH 5\nKEPT_SPEED 6\n"
     "TIME_COST 0.0599999987\nWIN_PAY 5\nFALL_PAY 0\nPACE_PAY 0\nWIDE 4\nMOST_PAY 1.5\nFAST_PAY 0\nSPLIT 240\n"
     "POSE_PAY 0\n"
-    "LOST 10\nFALL 20\nGAIN 12\nSTALL 1200\nPRACTICE 800\nHUMAN -1\nHUMAN_EASE 1\n"
+    "LOST 10\nFALL 20\nGAIN 12\nSTALL 1200\nPRACTICE 800\nAUTO 0\nCHECK_EVERY 20\nFINISHED 0.800000012\nHELD 3\n"
+    "EASE 0.600000024\nPLATEAU 15\nFAST_COST 1\nRAMP 500\nTEST_EVERY 250\nTEST_WORLDS 2048\nCOLLAPSE 1.25\n"
+    "PATIENCE 6\nHUMAN -1\nHUMAN_EASE 1\n"
     "HUMAN_MM 0.175999999\nHOLD_FRAMES 0\nMOUSE_SCALE 0\nINPUTS 0\n";
 } // namespace
 
@@ -80,7 +82,8 @@ int main() {
                              "HUMAN_EASE 2", "STARTS some.moves",
                              "SEED -2",      "PATHS paths.bin",
                              "POSE_PAY 0.5", "WIDE 0",
-                             "RUN_UP 1",     "EXACT 0.9"}) {
+                             "RUN_UP 1",     "EXACT 0.9",
+                             "EASE 0.9",     "RAMP 0"}) {
         refuses(line);
     }
     check(refused([&] { Settings().load((dir / "none").string()); }), "accepts a file that is not there");
