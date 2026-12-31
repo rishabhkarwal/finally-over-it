@@ -59,7 +59,7 @@ The climbs on this page were made without these limits. A network is now being t
 Most of the limits come from two sources:
 
 - The hammer's movement in top 10 speedruns, traced from their videos
-- The mouse movement of 74 Counter-Strike 2 professionals in match recordings, using the quickest of the 74 for each limit
+- The mouse movement of 74 Counter-Strike 2 professionals in [match recordings](https://www.kaggle.com/datasets/zhangx1ang/cs2-s-tier-demos-member-a), using the quickest of the 74 for each limit
 
 | Limit | Value | Based on |
 |---|---|---|
@@ -73,8 +73,6 @@ Most of the limits come from two sources:
 Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: without the delay, a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
 
 Hand error, tiredness, pad size and lifting the mouse are not limited. The network also reads the game's internal state, where a person only sees the screen.
-
-The match recordings are from [CS2 Pro Match Demos](https://www.kaggle.com/datasets/zhangx1ang/cs2-s-tier-demos-member-a).
 
 ## Training
 
