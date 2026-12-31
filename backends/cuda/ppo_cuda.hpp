@@ -70,12 +70,13 @@ template <class R> class PpoCudaOf : public goi::Ppo {
     PpoCudaOf(const PpoCudaOf &) = delete;
     PpoCudaOf &operator=(const PpoCudaOf &) = delete;
 
-    void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
+    void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false,
+             float *noise = nullptr) {
         lay(x, n, x_);
         forward(main_, policy, q_.p, x_.p, n, pw_), forward(main_, critic, q_.p + policy.size(), x_.p, n, cw_);
         out_.resize(size_t(n) * policy.out);
         pw_.y.get(out_.data(), out_.size()), cw_.y.get(value, size_t(n));
-        sample(out_.data(), n, action, logp, greedy, rng);
+        sample(out_.data(), n, action, logp, greedy, rng, noise);
     }
     void values(const float *x, int n, float *value) {
         lay(x, n, x_);
@@ -101,7 +102,8 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         }
     }
     // one step of worlds [from, from + n) from raw device inputs, `stride` floats a world; the scaled inputs stay there
-    void act_on(int part, const float *raw, int stride, int step, int from, int n, goi::Rollout &r) {
+    void act_on(int part, const float *raw, int stride, int step, int from, int n, goi::Rollout &r,
+                float *noise = nullptr) {
         Actor &actor = actors_[size_t(part)];
         const int inputs = config.inputs;
         raw += size_t(from) * stride;
@@ -135,7 +137,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
                 actor.squares[size_t(i % inputs)] += actor.parts[size_t(tasks + i)];
         }
         actor.seen += n;
-        sample(actor.out.data(), n, &r.action[at * config.actions], &r.logp[at], false, actor.rng);
+        sample(actor.out.data(), n, &r.action[at * config.actions], &r.logp[at], false, actor.rng, noise);
     }
     // the critic on the raw inputs of worlds [from, from + n)
     void values_on(int part, const float *raw, int stride, int from, int n, float *value) {

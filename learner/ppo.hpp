@@ -41,6 +41,7 @@ struct PpoConfig {
     float lambda = 0.95F;
     float clip = 0.2F;
     float entropy = 1e-3F;
+    float smooth = 0.0F; // how much of an action's noise carries over to the next, below 1
     float value_weight = 0.5F;
     float max_grad_norm = 0.5F;
     float target_kl = 0.03F;
@@ -322,20 +323,28 @@ class Ppo {
     }
 
     // samples actions for n normalised inputs, or takes the mean when `greedy`
-    void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false) {
+    void act(const float *x, int n, float *action, float *logp, float *value, bool greedy = false,
+             float *noise = nullptr) {
         outputs_.resize(static_cast<std::size_t>(n) * policy.out);
         answer(policy, params.data(), x, n, outputs_.data());
-        sample(outputs_.data(), n, action, logp, greedy, rng);
+        sample(outputs_.data(), n, action, logp, greedy, rng, noise);
         values(x, n, value);
     }
-    // draws actions from n rows of policy outputs
-    void sample(const float *outputs, int n, float *action, float *logp, bool greedy, std::mt19937_64 &random) const {
+    // draws actions from n rows of policy outputs; with `noise`, the last draw of each, part of it carries over
+    // `logp` leaves that out: each draw alone is still a plain normal one, and mild smoothing trains well this way
+    void sample(const float *outputs, int n, float *action, float *logp, bool greedy, std::mt19937_64 &random,
+                float *noise = nullptr) const {
         std::normal_distribution<float> normal;
+        const float fresh = std::sqrt(1 - config.smooth * config.smooth);
         for (int i = 0; i < n; i++) {
             const float *y = outputs + static_cast<std::size_t>(i) * policy.out;
             float lp = 0;
             for (int a = 0; a < config.actions; a++) {
-                const float z = greedy ? 0.0F : normal(random);
+                float z = greedy ? 0.0F : normal(random);
+                if (noise != nullptr) {
+                    float &last = noise[i * config.actions + a];
+                    z = last = config.smooth * last + fresh * z;
+                }
                 const float spread = log_std(y[config.actions + a]);
                 action[i * config.actions + a] = y[a] + z * std::exp(spread);
                 lp -= 0.5F * z * z + spread + HALF_LOG_TWO_PI;

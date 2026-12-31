@@ -18,6 +18,7 @@ struct Settings {
     goi::PpoConfig ppo{.inputs = 0, .actions = 2, .hidden = 0, .entropy = 3e-3f};
     int halves = -1;      // half-precision products: 1 on, 0 off, -1 whichever is faster on this machine
     int steps = 32;       // actions of each world in a round
+    float smooth = 0.0f;  // s over which the noise in the moves fades, so it bends whole swings; 0 draws each afresh
     float kl_goal = 0.0f; // above 0, the learning rate moves by itself to keep a round's KL near it
     std::string teacher;  // another net to copy instead of learning from the reward
 
@@ -86,7 +87,7 @@ struct Settings {
         f("LEARNING_RATE", ppo.learning_rate), f("GAMMA", ppo.gamma), f("LAMBDA", ppo.lambda), f("CLIP", ppo.clip);
         f("ENTROPY", ppo.entropy), f("VALUE_WEIGHT", ppo.value_weight), f("MAX_GRAD_NORM", ppo.max_grad_norm);
         f("TARGET_KL", ppo.target_kl), f("BOUND", ppo.bound), f("HALVES", halves), f("STEPS", steps);
-        f("KL_GOAL", kl_goal), f("TEACHER", teacher);
+        f("SMOOTH", smooth), f("KL_GOAL", kl_goal), f("TEACHER", teacher);
         f("CLOCK", clock), f("BREATH_AT", breath_at), f("CLIMB", climb), f("IMITATE", imitate), f("DRILL", drill);
         f("STARTS", starts), f("RUN_UP", run_up), f("SMALL_ERROR", small_error), f("LARGE_ERROR", large_error);
         f("EXACT", exact), f("LARGE_SHARE", large_share), f("WHOLE", whole), f("SEEK", seek), f("NEAR_PATH", near_path),
@@ -167,6 +168,7 @@ struct Settings {
              "EPOCHS, MINIBATCH, STEPS, SPLIT, STALL and PRACTICE are above 0, HIDDEN at least 0");
         need(ppo.gamma > 0 && ppo.gamma < 1 && ppo.lambda >= 0 && ppo.lambda <= 1,
              "GAMMA is above 0 and below 1, LAMBDA 0 to 1");
+        need(smooth >= 0, "SMOOTH is at least 0");
         need(seed >= -1, "SEED is 0 or above, or -1 for any");
         need(whole <= 1, "WHOLE is a share, at most 1");
         need(climb.empty() || starts.empty(), "CLIMB already practises from its states; leave out STARTS");

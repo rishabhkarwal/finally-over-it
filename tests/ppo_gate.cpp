@@ -251,9 +251,31 @@ void learns() {
     std::filesystem::remove(path);
 }
 
+// smoothed draws are still plain normal ones, and carry over as much as asked
+void smooths() {
+    constexpr int N = 20000;
+    goi::Ppo ppo({.inputs = 1, .actions = 1, .hidden = 8, .smooth = 0.7F}, 5);
+    const std::vector<float> outputs(std::size_t{N} * 2, 0.0F);
+    std::vector<float> noise(N), action(N), logp(N);
+    for (int s = 0; s < 30; s++) {
+        ppo.sample(outputs.data(), N, action.data(), logp.data(), false, ppo.rng, noise.data());
+    }
+    const std::vector<float> before = noise;
+    ppo.sample(outputs.data(), N, action.data(), logp.data(), false, ppo.rng, noise.data());
+    double square = 0;
+    double shared = 0;
+    for (int i = 0; i < N; i++) {
+        square += noise[i] * noise[i] / N;
+        shared += noise[i] * before[i] / N;
+    }
+    expect(std::abs(square - 1) < 0.04, "smoothed noise keeps its size", square);
+    expect(std::abs(shared - 0.7) < 0.04, "and carries over", shared);
+}
+
 } // namespace
 
 int main() {
+    smooths();
     gradient(false);
     gradient(true);
     skips_zeros();

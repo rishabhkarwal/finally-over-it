@@ -145,6 +145,7 @@ All settings are environment variables in front of the command, as above.
 | `GAMMA` | 0.995 | Discount over 4 physics steps. It adapts to `HOLD_FRAMES` |
 | `LAMBDA` | 0.95 | Use 0.975 at 60 actions a second. It does not adapt |
 | `ENTROPY` | 3e-3 | Reward for random variation. Higher explores more |
+| `SMOOTH` | 0 | Seconds over which the random variation in the moves fades, so it bends whole swings instead of shaking the hand. 0 draws every action afresh |
 | `SEED` | Random | Fixes every random number, to repeat a run or compare two. The run's `settings.txt` keeps the one it used |
 | `BOUND` | 0 | Cost of aiming outside the limits of the mouse. Try 0.01 |
 | `HALVES` | On, except on Apple | Half-precision arithmetic, 0 or 1 |

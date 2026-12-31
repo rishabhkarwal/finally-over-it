@@ -45,6 +45,7 @@ constexpr int STRETCH = 5;          // bins, 20 m of route; with STARTS every st
 template <class Learner> struct Eyes {
     static constexpr bool SHARED_VIEWS = requires(Learner l, goi::Rollout r) { l.act_on(0, nullptr, 0, 0, 0, 0, r); };
     std::vector<float> raw, x, some;
+    std::vector<float> noise; // each world's last draw, empty when draws have nothing to do with each other
     const float *pack(const Env &env, int n) {
         raw.resize(size_t(n) * VIEW);
         goi::in_blocks(n, [&](int from, int to, int) {
@@ -56,13 +57,14 @@ template <class Learner> struct Eyes {
     }
     // worlds [from, from + n) of one part; a learner without act_on has one part, which is every world
     void act(Learner &ppo, const Env &env, int part, int step, int from, int n, goi::Rollout &r) {
+        float *last = noise.empty() ? nullptr : &noise[size_t(from) * 2];
         if constexpr (SHARED_VIEWS) {
-            ppo.act_on(part, env.raw(), VIEW_STRIDE, step, from, n, r);
+            ppo.act_on(part, env.raw(), VIEW_STRIDE, step, from, n, r, last);
         } else {
             const size_t at = size_t(step) * size_t(r.envs);
             const float *seen = pack(env, r.envs);
             ppo.observe(seen, r.envs), ppo.normalise(seen, r.envs, &r.x[at * VIEW]);
-            ppo.act(&r.x[at * VIEW], r.envs, &r.action[at * 2], &r.logp[at], &r.value[at]);
+            ppo.act(&r.x[at * VIEW], r.envs, &r.action[at * 2], &r.logp[at], &r.value[at], false, last);
         }
     }
     // the values of the worlds in `who`, each written to its place in `value`
@@ -145,6 +147,7 @@ template <class Learner> int train(int argc, char **argv) {
     // a rollout of few worlds holds less than the default, and a part-filled minibatch is dropped
     config.minibatch = std::min(n * steps, config.minibatch);
     config.gamma = std::pow(config.gamma, float(HOLD) / 4);
+    config.smooth = set.smooth > 0 ? std::exp(-float(HOLD) / 120 / set.smooth) : 0.0f;
     config.halves = set.halves < 0 ? config.halves : set.halves != 0;
     Stages stages(set);
     const std::string state = dir + "/state.txt", best_net = dir + "/best.bin";
@@ -186,6 +189,9 @@ template <class Learner> int train(int argc, char **argv) {
     }
     env.restore(restart), env.step(0), first.v = env.views()[0];
     Eyes<Learner> eyes;
+    if (set.smooth > 0) {
+        eyes.noise.resize(size_t(n) * 2);
+    }
     std::printf("seed %d\n", set.seed);
     std::printf("start: progress %.1f, %d inputs, %zu parameters\n", double(first.v.progress), VIEW, ppo.params.size());
 
