@@ -75,11 +75,13 @@ It builds what it needs, and uses an NVIDIA GPU if there is one, then an Apple s
 | NVIDIA with 4 GB, or Apple M1 Max | 16384 |
 | Processor only | 4096 |
 
-A good first run, with the network size I use:
+A good first run, with the network size and the human limits I use:
 
 ```sh
-HIDDEN=512 MINIBATCH=131072 LEARNING_RATE=1e-4 tools/train run_logs/first 60 32768 recs/start.bin
+HUMAN=0 HUMAN_SPEED=33 HIDDEN=512 MINIBATCH=131072 LEARNING_RATE=1e-4 tools/train run_logs/first 60 32768 recs/start.bin
 ```
+
+Without `HUMAN` the mouse has no human limits. For the full method, see [The settings I used](#the-settings-i-used).
 
 With 16384 worlds or fewer, halve `MINIBATCH` each time you halve the worlds.
 
@@ -149,6 +151,11 @@ All settings are environment variables in front of the command, as above.
 | `SEED` | Random | Fixes every random number, to repeat a run or compare two. The run's `settings.txt` keeps the one it used |
 | `BOUND` | 0 | Cost of aiming outside the limits of the mouse. Try 0.01 |
 | `HALVES` | On, except on Apple | Half-precision arithmetic, 0 or 1 |
+| `STEPS` | 32 | Actions each world plays in a round |
+| `EPOCHS` | 4 | Times each round's samples are used |
+| `CLIP` | 0.2 | PPO's limit on how far one round moves an action's probability |
+| `TARGET_KL` | 0.03 | Updates stop for the round once the policy has changed this much |
+| `VALUE_WEIGHT`, `MAX_GRAD_NORM` | 0.5, 0.5 | Weight of the critic's error, and the largest gradient |
 
 **Where it practises**
 
@@ -166,16 +173,16 @@ All settings are environment variables in front of the command, as above.
 
 `STARTS` and `CLIMB` also need `CLOCK=2177 BREATH_AT=4.83817768`, the state of the game's clock and animation when the player can first move. The climbs in the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) use the same numbers.
 
-The climb must hold each move for at least as many physics steps as your trainer does. The 47.33 s climb holds them for 2, so it needs a trainer built for 60 actions a second (see [Actions a second](#actions-a-second)):
+The climb must hold each move for at least as many physics steps as your trainer does. The 57.65 s climb changes its move on every step, so it needs a trainer built for 120 actions a second (see [Actions a second](#actions-a-second)):
 
 ```sh
-CLOCK=2177 BREATH_AT=4.83817768 STARTS=47_33.moves LAMBDA=0.975 build/train_gpu run_logs/first 60 32768 recs/start.bin
+CLOCK=2177 BREATH_AT=4.83817768 STARTS=57_65.moves LAMBDA=0.9875 build/train_gpu run_logs/first 60 32768 recs/start.bin
 ```
 
-`CLIMB` also needs a few moves after the win, and saved climbs stop at the win. This repeats the last move 60 times:
+`CLIMB` also needs a few moves after the win. Wins saved by `tools/play` go on for 2 seconds after it, but a training run's `best.moves` stops at the win. This repeats its last move 60 times:
 
 ```sh
-{ cat 47_33.moves; for i in $(seq 60); do tail -c 8 47_33.moves; done; } > longer.moves
+{ cat best.moves; for i in $(seq 60); do tail -c 8 best.moves; done; } > longer.moves
 ```
 
 **Reward**
@@ -244,6 +251,8 @@ When the network stops getting better, a copy of the run trains on the faster on
 | `HUMAN_MM` | 0.176 | Millimetres of hand for one unit of mouse movement |
 | `HUMAN_SPEED` | 85.2 | The hand's top speed in mouse units a step, before `HUMAN_EASE`. 85.2 is 1.8 m/s |
 
+The 57.65 s climb and its network used `HUMAN=0 HUMAN_EASE=1 HUMAN_SPEED=33`: no delay, and at most 0.7 m/s.
+
 **Speed.** These change nothing about what is learned:
 
 | Setting | Default | What it does |
@@ -252,6 +261,57 @@ When the network stops getting better, a copy of the run trains on the faster on
 | `EVENTS` | 1 | NVIDIA: how the processor waits for the GPU |
 | `SHARE=<0 to 1>` | Found by itself | Apple: the part of the physics on the GPU. The rest runs on the processor |
 | `STAGES` | Off | Times each stage on the GPU, which slows the run. NVIDIA: the step to start from, with `PARTS=1` |
+
+### The settings I used
+
+These trained the network behind the 57.65 s climb. Save them as `settings.txt` and give the file to `tools/run`, or to `tools/train` as `SETTINGS=settings.txt`:
+
+```
+HIDDEN 512
+MINIBATCH 65536
+LEARNING_RATE 2e-4
+KL_GOAL 0.005
+LAMBDA 0.9875
+ENTROPY 0.01
+LATE_ENTROPY 0.001
+CLOCK 2177
+BREATH_AT 4.83817768
+STARTS <climb.moves> ...
+RUN_UP 1
+SEEK 1
+KEPT_SPEED 100
+TIME_COST 0.3
+FALL_PAY 2
+PATHS recs/paths.bin
+PACE_PAY 1.5
+METRE_PAY 0.1
+FAST_PAY 1.5
+TEACH <climb.moves> ...
+POSE_PAY 1.5
+AUTO 1
+KEEP_EVERY 60
+HUMAN 0
+HUMAN_EASE 1
+HUMAN_SPEED 33
+```
+
+The trainer was built with `DEFS="-DHOLD_FRAMES=1 -DFAR_SIGHT"`. `FAR_SIGHT` adds the longer rays, for 496 inputs instead of 256. It played 16,384 worlds on an RTX 3050. These changed on the way:
+
+| Actions played | Setting | From | To |
+|---|---|---|---|
+| 3.25 billion | `HUMAN_EASE`, `HUMAN_SPEED` | 2, 24 (up to 1.0 m/s) | 1, 33 (0.7 m/s) |
+| 4.3 billion | `HOLD_FRAMES`, `LAMBDA` | 2, 0.975 | 1, 0.9875 |
+
+**The human climbs.** `STARTS`, `TEACH` and `PATHS` were made from five of the top 10 speedruns. They aren't included, but you can make your own from videos:
+
+```sh
+tools/trace <video> <run>.npz <check>.jpg
+backends/cuda/build.sh follow
+CLOCK=2177 BREATH_AT=4.83817768 HUMAN=0 tools/follow <run>.npz <run>.moves recs/start.bin
+tools/paths.py <run>.moves ...
+```
+
+`tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way, and needs an NVIDIA GPU. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_65.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
 
 ### Actions a second
 
@@ -262,7 +322,7 @@ ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh train
 HIDDEN=512 LAMBDA=0.975 build/train_gpu run_logs/sixty 60 32768 recs/start.bin
 ```
 
-120 (`HOLD_FRAMES=1`, `LAMBDA=0.9875`) was better still for a network already trained at 60: after 250 million more actions its middle climb was 1.4 s quicker than one left at 60. A network at 120 has not been trained from nothing.
+120 (`HOLD_FRAMES=1`, `LAMBDA=0.9875`) was better still for a network already trained at 60: after 250 million more actions its middle climb was 1.4 s quicker than one left at 60. The released network plays at 120. I haven't trained one at 120 from nothing.
 
 `-DMOUSE_SCALE=24.0f` in `DEFS` doubles the largest mouse move, but `tools/play` can't play such a network yet.
 
@@ -271,22 +331,24 @@ HIDDEN=512 LAMBDA=0.975 build/train_gpu run_logs/sixty 60 32768 recs/start.bin
 - `CUDA_HOME` is CUDA's folder, `/usr/local/cuda` by default. `BLAS` is the linker flag, `-lcblas` by default
 - Start the program itself, as above. `tools/train` would build it again without `DEFS` after a source file changes
 - Build `policy`, `search` and `explore` with the same `DEFS` as the network
-- Use `HOLD=2` when playing it in the game
+- Use `HOLD=2` when playing a network with 60 in the game, and `HOLD=1` for 120
 
 ## 3. Score a network
 
 With an NVIDIA GPU:
 
 ```sh
-ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh policy
+ARCH=sm_86 DEFS="-DHOLD_FRAMES=1 -DFAR_SIGHT" backends/cuda/build.sh policy
 CLOCK=2177 BREATH_AT=4.83817768 build/policy_gpu <ppo.bin> 2048 out recs/start.bin
 ```
+
+`DEFS` must match the network. These are for the released one: 120 actions a second and 496 inputs.
 
 It plays 2,048 climbs, a quarter of them at each of four amounts of random variation: 0, 0.25, 0.5 and 1 times the network's own. It prints how many finish and how fast. It writes the fastest climb to `out.moves` and `out.pot`, or the one that got furthest if none finished. Compare networks by their median and the share that finishes, as the fastest climb is mostly luck.
 
 The random variation is the same every time, so a second run gives the same scores. The hand and the clock come from `settings.txt` beside the network; `HUMAN`, `CLOCK` and `BREATH_AT` change them.
 
-On an Apple GPU, or on the processor for networks with 30 actions a second:
+On an Apple GPU, or on the processor for networks with 30 actions a second. The Apple one plays without the human limits:
 
 ```sh
 DEFS="-DHOLD_FRAMES=2" backends/metal/build.sh policy
@@ -303,6 +365,9 @@ build/clip_check 2177 recs/start.bin <climb.moves>
 The file needs a few moves after the win; [Settings](#settings) shows how to add them. `SINK=0.3` lowers the climber 0.3 m into the ground, and must fail.
 
 ## 4. Search
+
+> [!NOTE]
+> The searches don't know about the human limits, so their climbs may need a hand no person has. I didn't use them for the 57.65 s climb.
 
 Search finds faster climbs than the network plays by itself. Both searches need an NVIDIA GPU and a trained network to suggest moves. Build them first:
 
@@ -333,7 +398,7 @@ It writes `win.moves` and `win.pot` for the fastest whole climb, `way0` to `way1
 | `LEG=<actions>` | Explorer: length of each try, 12 by default |
 | `AVOID="<x from> <y from> <x to> <y to>"` | Keeps the pot out of a box, to rule out a route |
 
-What worked for me was a loop: explore each section, explore the whole climb with `WAYS`, then train the network with `CLIMB` on the result, and search again.
+To go as fast as possible, repeat a loop: explore each section, explore the whole climb with `WAYS`, then train the network with `CLIMB` on the result, and search again.
 
 ## 5. Connect the real game
 
@@ -390,26 +455,28 @@ curl -o recs/autosplitter.asl https://raw.githubusercontent.com/Tairoon92/LiveSp
 **A network, live:**
 
 ```sh
-HOLD=2 GHOST= LIVE=1 tools/play <ppo.bin>
+HOLD=1 GHOST= LIVE=1 tools/play <ppo.bin>
 ```
 
 **A saved climb:**
 
 ```sh
-HOLD=2 GHOST= REPLAY=<climb.moves> tools/play <ppo.bin>
+HOLD=1 GHOST= REPLAY=<climb.moves> tools/play <ppo.bin>
 ```
 
 The climb's `.pot` file must be beside it. The network takes over if the climb goes off course, or if the game starts at a different clock than 2177.
 
-To try it without training, download `47_33.moves`, `47_33.pot` and `54_23.bin` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases):
+To try it without training, download `57_65.moves`, `57_65.pot`, `57_65.bin` and `settings.txt` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) into one folder. The tools read the hand's limits and the actions a second from `settings.txt`:
 
 ```sh
-HOLD=2 GHOST= REPLAY=47_33.moves tools/play 54_23.bin
+GHOST= REPLAY=<folder>/57_65.moves tools/play <folder>/57_65.bin
 ```
+
+To watch the network play by itself, use `LIVE=1` instead of `REPLAY=...`. Its climbs differ each time, most are slower than 57.65 s, and about 1 in 70 doesn't reach the top.
 
 | Setting | What it does |
 |---|---|
-| `HOLD` | Physics steps each action is held: 4 by default, 2 for a network or climb with 60 actions a second, 1 for 120. It must match |
+| `HOLD` | Physics steps each action is held, if there is no `settings.txt` beside the network: 4 by default, 2 for a network or climb with 60 actions a second, 1 for 120. It must match |
 | `GREEDY=1` | Plays without random variation |
 | `HUMAN`, `HUMAN_EASE`, `HUMAN_MM`, `HUMAN_SPEED` | As in training. Use the same values |
 | `FULLSCREEN=1` | Fills the display |
@@ -417,12 +484,12 @@ HOLD=2 GHOST= REPLAY=47_33.moves tools/play 54_23.bin
 
 Close the game first, as only one copy may run. `tools/play` puts the game's own settings back afterwards, and keeps a copy of them in `~/goi_instances/prefs`.
 
-Every win is saved in `run_logs/show/wins/` as `<seconds>_clock<frame>`, with `.moves`, `.pot` and `.ghost`.
+Every win is saved in `run_logs/show/wins/` as `<seconds>_clock<frame>`, with `.moves`, `.pot`, `.ghost` and `.sounds`.
 
 **How often does it win?** `tools/eval` lets a network climb many times and logs each climb:
 
 ```sh
-HOLD=2 tools/eval <ppo.bin> <climbs> <out dir> 1,2
+HOLD=1 tools/eval <ppo.bin> <climbs> <out dir> 1,2
 ```
 
 The last argument lists the instances to use, one climb at a time in each. Set up each one as in [section 5](#5-connect-the-real-game). `climbs.tsv` in the output folder has a line for each climb:
@@ -498,6 +565,8 @@ GHOST=<run>.rec LIVE=1 bash tools/play <net>
 - The hammer's head was over 0.4 m off in 4% of the climb, in stretches of up to 0.7 s. The worst one is where it is hidden from view. The tool learnt what the pot and hammer look like from that same climb, so expect a little more error on other videos
 - A very compressed video can lose the climber in the dark of space. In a copy of the film squeezed to 0.35 Mbit/s, the trace stopped at 44 s
 
+**Sound.** A ghost makes its own sounds in films if a `.sounds` file with the same name is beside it. Wins have one. A ghost from a `.rec` or a video is silent.
+
 With a ghost on screen, keys 1 to 4 choose the camera:
 
 | Key | View |
@@ -524,19 +593,21 @@ This needs [ffmpeg](https://ffmpeg.org), a climb that has won in the real game (
 Try the camera first, small and quick:
 
 ```sh
-WIDTH=1280 HEIGHT=720 QUALITY=0 FILM=test.mkv HOLD=2 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
+WIDTH=1280 HEIGHT=720 QUALITY=0 FILM=test.mkv HOLD=1 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
 ```
 
 Then the real one, at 4K and the best graphics:
 
 ```sh
-FILM=climb.mkv HOLD=2 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
+FILM=climb.mkv HOLD=1 REPLAY=run_logs/show/wins/<name>.moves tools/play <ppo.bin>
 ```
 
-It films at 60 frames a second, slower than real time, and the file is large. For a smaller one to upload:
+It films at 60 frames a second, slower than real time, and the file is large. It has the game's sound without the music or the narrator, and each climber gets quieter the further it is from the middle of the view.
+
+For a smaller one to upload:
 
 ```sh
-ffmpeg -i climb.mkv -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart climb.mp4
+ffmpeg -i climb.mkv -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -c:a aac -b:a 320k -movflags +faststart climb.mp4
 ```
 
 The film ends when the human record would, so the ghost should be about that long.
@@ -553,7 +624,7 @@ The film ends when the human record would, so the ghost should be about that lon
 | `recs/native.json still has blank values` | Fill in every offset |
 | `a game is already running` | Close the game |
 | `the game never waited for a client` | The plugin didn't load, has no port, or the Mac was too busy to start the game in 3 minutes. Read `BepInEx/LogOutput.log` in the instance, then try again |
-| `the plan's moves and pot do not match` | Wrong `HOLD`. Try 2, or 4 |
+| `the plan's moves and pot do not match` | Wrong `HOLD`. Try 1, 2 or 4 |
 | `the net would not see what it was trained on` | The game started differently from `recs/start.bin`. Check `recs/opening.bin` is 5,248 bytes, and the version |
 | `clocks ... do not fit the saved climb` | The game's clock differs a little between starts. Run it again |
 | `... is missing or does not win` | The climb has no moves after the win. Add some, as shown under `CLIMB` |

@@ -1,23 +1,24 @@
 # Finally Over It: an AI that beats Getting Over It
 
-A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **47.33 seconds**, 11 seconds faster than the human world record. A neural network trained with PPO and a search found the climb in a C++ reconstruction of the game's physics.
+A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **57.65 seconds**, 0.68 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO found the climb in a C++ reconstruction of the game's physics.
 
 https://github.com/user-attachments/assets/ae010dea-b473-4577-b9e0-bea82f3ec007
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
-  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 47.33 s, the human world record at 58.33 s">
+  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 57.65 s, the human world record at 58.33 s">
 </picture>
 
 | Climb | Time |
 |---|---|
-| Network and search | **47.328 s** |
-| Network alone | 54.229 s |
+| Network, with human limits | **57.647 s** |
 | Human world record, Oyama Takeshi | 58.326 s |
 
-All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.850 s.
+Both are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs.
 
-It also found a faster route, but I'm not counting it because I don't think it's humanly possible.
+57.647 s is the network's fastest climb from training, found in the simulator and then replayed in the real game, where every physics step matched. Most of its climbs are slower than the record. In a test of 512 simulated climbs it reached the top in 98.6% of them, with a median of about 59.9 s.
+
+Every climb here is made inside the [human limits](#human-limits). They cover how the hand moves, but don't include a reaction delay yet.
 
 ## Why I made this
 
@@ -30,21 +31,17 @@ My first attempt, last year, learned by watching the screen while the game ran i
 ## How the AI works
 
 1. First I rebuilt the game's physics (Box2D) and scripts in C++, and checked them bit for bit against the real game
-2. PPO then plays thousands of climbs at once and spends the most time on the parts where it's slow
-3. A search tries variations on the best climb, suggested by the network, and keeps the faster ones that still reach the top
+2. PPO then plays thousands of climbs at once, moving the mouse through a hand with [human limits](#human-limits)
+3. It practises from places all along the route, taken from five of the top 10 speedruns, and is paid for getting up faster than they did
 4. A plugin sends the mouse moves to the real game
 
-You can also train it with [human limits](#human-limits) on the hand that moves the mouse.
-
 ## The neural network
-
-This is the network in training now. The climbs on this page came from earlier ones with 256 inputs and 40 rays, which saw 12 m from the pot and 4 m from the hammer tip.
 
 | Part | Details |
 |---|---|
 | Network | Two hidden layers of 512 ReLU units, about 519,000 weights. A second one of the same shape scores positions during training |
-| Learning | PPO, discount 0.9975, lambda 0.975, minibatches of 65,536. The learning rate starts at 0.0002 and adjusts itself |
-| Action | A mouse move (dx, dy), up to 33 units per physics step (0.7 m/s of hand), held for 2 steps: 60 actions a second |
+| Learning | PPO, discount 0.99875 an action, lambda 0.9875, minibatches of 65,536. The learning rate starts at 0.0002 and adjusts itself |
+| Action | A mouse move (dx, dy), up to 33 units (0.7 m/s of hand), on every physics step: 120 actions a second |
 | View | 496 numbers read from the physics, no pixels |
 | Body | Position, angle and speed of the pot, the hammer and the parts that join them, and what each is gripping |
 | Terrain | 120 rays, each with distance and surface direction. From the pot, 48 reach 40 m and 24 reach 12 m; from the hammer tip, 32 reach 12 m and 16 reach 4 m |
@@ -54,7 +51,7 @@ This is the network in training now. The climbs on this page came from earlier o
 
 ## Human limits
 
-The climbs on this page were made without these limits. A network is now being trained with them on.
+The network doesn't move the mouse directly. It says where it wants the hand to go, and a model of a hand follows as fast as these limits allow.
 
 Most of the limits come from two sources:
 
@@ -66,29 +63,43 @@ Most of the limits come from two sources:
 | Hand speed | 0.7 m/s | The game and the speedruns: the hammer's head reaches 38 to 43 m/s in the traced runs' fastest 1% of moments, close to the most the game allows, and a faster hand swings it no more often. The quickest professional's hand reaches 1.80 m/s |
 | Acceleration | 27 m/s² | The highest professional's hardest 1% of moments |
 | Sideways acceleration | 11.5 m/s² | The highest professional's hardest 0.1% of moments. It limits tight circles and corners |
-| Change of acceleration | 700 m/s³ | Set so that no turn is slower than the quickest professional's. Turning the hand round takes 33 ms for a 3 mm stroke and 75 ms for a 25 mm one, where the quickest professional takes 47 and 78 |
+| Change of acceleration | 700 m/s³ | Set so that no turn is slower than the quickest professional's. Turning the hand round takes 38 ms for a 3 mm stroke and 75 ms for a 25 mm one, where the quickest professional takes 47 and 78 |
 | Finest move | 0.018 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
-| Reaction delay | Up to 133 ms | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275) |
+| Reaction delay | None | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275). The trainer can add a delay, but this network was trained without one |
 
-Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: without the delay, a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
+The hand in the 57.65 s climb, measured from its mouse moves:
+
+| | Half the time under | 99% under | Highest |
+|---|---|---|---|
+| Speed | 0.59 m/s | 0.70 m/s | 0.70 m/s |
+| Acceleration | 6.7 m/s² | 18.7 m/s² | 27.1 m/s² |
+| Sideways acceleration | 4.9 m/s² | 11.7 m/s² | 11.8 m/s² |
+
+The highest accelerations are slightly over the limits because each move is rounded to the finest one.
+
+Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
 
 Hand error, tiredness, pad size and lifting the mouse are not limited. The network also reads the game's internal state, where a person only sees the screen.
 
 ## Training
 
-The best network's last 11 hours of training, on an RTX 3050. It starts from a network trained at 30 actions a second and moves to 60:
+The network started from random weights and played 5 billion actions, which took 7.7 hours on an RTX 3050:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/network-dark.svg">
-  <img src="images/network-light.svg" alt="Getting Over It climb time against hours of PPO training: the median falls to 54.8 s and the fastest to 54.0 s, both under the human record of 58.33 s">
+  <source media="(prefers-color-scheme: dark)" srcset="images/training-dark.svg">
+  <img src="images/training-light.svg" alt="Getting Over It climb time against billions of PPO actions: the median falls from 79 s to 59.9 s, and the fastest of each test from 71 s to 58.0 s, just under the human record of 58.33 s">
 </picture>
 
-Search finds faster climbs than the network plays by itself. Its best climb over the first three days:
+Each point is a test of 512 simulated climbs, with the opening of the game added to their times. The graph starts at 0.5 billion actions, the first test where over half the climbs finished.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/search-dark.svg">
-  <img src="images/search-light.svg" alt="Best Getting Over It climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network, 47.33 s with the automatic search">
-</picture>
+- A third of the climbs begin at the bottom. The rest begin at places along five of the top 10 speedruns, the record included, which I traced from their videos. Most of these get small errors in the moves just before, so that no two are the same
+- The network is paid for new ground, for time saved on the human runs and for reaching the top. It loses a little for every second, and more for a fall
+- It's also paid for holding the hammer and pot as the human runs did. That pay stops on each part of the route once the network is as quick there
+- It learns to finish first, and then time gets more expensive. The trainer does this by itself, tests the network every 250 million actions and keeps the best one
+- Until 3.25 billion actions the hand had looser limits: up to 1.0 m/s, and twice the other values. After that it had the limits above
+- It made 60 actions a second until 4.3 billion, then 120
+
+The [usage guide](USAGE.md#the-settings-i-used) has every setting.
 
 Training speed at 30 actions a second, with no other heavy work running:
 
