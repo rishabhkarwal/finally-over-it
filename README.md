@@ -38,14 +38,17 @@ You can also train it with [human limits](#human-limits) on the hand that moves 
 
 ## The neural network
 
+This is the network in training now. The climbs on this page came from earlier ones with 256 inputs and 40 rays, which saw 12 m from the pot and 4 m from the hammer tip.
+
 | Part | Details |
 |---|---|
-| Network | Two hidden layers of 512 ReLU units, about 396,000 weights. A second one of the same shape scores positions during training |
-| Learning | PPO, discount 0.9975, lambda 0.975, learning rate 0.0001, minibatches of 131,072 |
-| Action | A mouse move (dx, dy), up to 48 units each way per physics step, held for 2 steps: 60 actions a second |
-| View | 256 numbers read from the physics, no pixels |
+| Network | Two hidden layers of 512 ReLU units, about 519,000 weights. A second one of the same shape scores positions during training |
+| Learning | PPO, discount 0.9975, lambda 0.975, minibatches of 65,536. The learning rate starts at 0.0002 and adjusts itself |
+| Action | A mouse move (dx, dy), up to 33 units per physics step (0.7 m/s of hand), held for 2 steps: 60 actions a second |
+| View | 496 numbers read from the physics, no pixels |
 | Body | Position, angle and speed of the pot, the hammer and the parts that join them, and what each is gripping |
-| Terrain | 40 rays, 24 from the pot (12 m) and 16 from the hammer tip (4 m), each with distance and surface direction |
+| Terrain | 120 rays, each with distance and surface direction. From the pot, 48 reach 40 m and 24 reach 12 m; from the hammer tip, 32 reach 12 m and 16 reach 4 m |
+| Hand | Its speed and last change of speed, so the network knows what its limits allow next |
 | Route | The way ahead at 4, 8, 16 and 32 m |
 | Place | Where the pot and the hammer tip are in the level, encoded as waves 2 to 64 m long |
 
