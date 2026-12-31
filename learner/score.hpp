@@ -109,7 +109,8 @@ template <class Learner> int score_main(int argc, char **argv) {
                2;
     }
     const std::string net = argv[1];
-    const int n = std::atoi(argv[2]);
+    int n = 0;
+    Settings::read("<worlds>", argv[2], n);
     if (n < int(NOISE.size())) {
         throw std::runtime_error("play at least " + std::to_string(NOISE.size()) + " worlds");
     }

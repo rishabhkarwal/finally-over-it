@@ -115,8 +115,9 @@ template <class Learner> int train(int argc, char **argv) {
         return std::puts("usage: train <run dir> <minutes> <worlds> <frames.bin>..."), 2;
     }
     const std::string dir = argv[1];
-    const double minutes = std::atof(argv[2]);
-    const int n = std::atoi(argv[3]);
+    double minutes = 0;
+    int n = 0;
+    Settings::read("<minutes>", argv[2], minutes), Settings::read("<worlds>", argv[3], n);
     std::filesystem::create_directories(dir);
     Captures c(argv + 4);
     Settings set = read_settings();
