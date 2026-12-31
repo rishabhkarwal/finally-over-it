@@ -1,0 +1,55 @@
+#!/bin/bash
+# keep a training run going: start it again whenever it dies, until it is done or <run dir>/STOP is there
+# usage: tools/run <run dir> <settings file> <worlds> <frames.bin>...   the settings file is only for a new run
+# COPY=<dir or host:dir> gets the net, its state and the logs every EVERY seconds (300); a lost run dir comes back from there
+# PROGRAM=<trainer> runs that one, such as one built for 60 actions a second, in place of tools/train
+set -euo pipefail
+[ $# -ge 4 ] || { sed -n 2,5p "$0" >&2; exit 2; }
+dir=$1 settings=$2 worlds=$3
+shift 3
+PROGRAM=${PROGRAM:-$(dirname "$0")/train} FOREVER=1000000
+mkdir -p "$dir"
+[ -e "$dir/STOP" ] && { echo "$dir/STOP is there: delete it to carry on" >&2; exit 1; }
+
+# the state goes first: a log longer than the state is cut back when a run resumes, but a shorter one would leave a gap
+copy() {
+    [ -n "${COPY:-}" ] && [ -f "$dir/state.txt" ] || return 0
+    rsync -a "$dir/state.txt" "$COPY/" &&
+        rsync -a --exclude state.txt --exclude archive.bin --exclude nets --exclude '*.part' "$dir/" "$COPY/" ||
+        echo "could not copy to $COPY" >&2
+}
+if [ -n "${COPY:-}" ]; then
+    case $COPY in
+    *:*) ;;
+    *) mkdir -p "$COPY" ;;
+    esac
+    if [ ! -f "$dir/ppo.bin" ] && rsync -a --exclude STOP "$COPY/" "$dir/" 2>/dev/null && [ -f "$dir/ppo.bin" ]; then
+        echo "carrying on from $COPY" >&2
+    fi
+fi
+
+trainer=
+trap 'kill $trainer 2>/dev/null; exit 130' INT TERM
+failures=0
+while [ ! -e "$dir/STOP" ]; do
+    [ -f "$dir/ppo.bin" ] && [ -f "$dir/settings.txt" ] && settings=$dir/settings.txt
+    before=$(cksum "$dir/state.txt" 2>/dev/null) || before=
+    SETTINGS=$settings "$PROGRAM" "$dir" $FOREVER "$worlds" "$@" >>"$dir/out.txt" 2>&1 &
+    trainer=$!
+    last=$SECONDS
+    while kill -0 $trainer 2>/dev/null; do
+        sleep 2
+        if [ $((SECONDS - last)) -ge "${EVERY:-300}" ]; then copy && last=$SECONDS; fi
+    done
+    code=0
+    wait $trainer || code=$?
+    copy
+    [ $code = 0 ] && continue
+    [ "$(cksum "$dir/state.txt" 2>/dev/null)" = "$before" ] && failures=$((failures + 1)) || failures=1
+    echo "$(date '+%F %T') the trainer ended with $code; $failures in a row without a save" | tee -a "$dir/out.txt" >&2
+    if [ $failures -ge 5 ]; then
+        tail -n 5 "$dir/out.txt" >&2
+        exit 1
+    fi
+done
+echo "$dir is done" >&2
