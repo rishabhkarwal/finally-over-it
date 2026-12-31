@@ -25,6 +25,7 @@
 
 constexpr int LOAD_IN = 656, RATE = 120, LONGEST = 100 * RATE;
 constexpr float MOUSE = 12.0f, WIN_Y = 467.0f; // as in train.hpp; the zone's top is y 467.6
+constexpr int RUN_ON = 2 * RATE;               // steps played past WIN_Y, so that the credits start in the kept climb
 struct Body {
     float x, y, degrees, vx, vy, w;
 };
@@ -243,6 +244,7 @@ int main(int argc, char **argv) {
     std::printf("game clock %.4f s, frame %ld\n", double(game.clock), start);
     game.oracle(xs, ns);
     float top = 0.0f;
+    int won = 0; // the action that got to the top, counted from 1
     const HumanHand human = human_hand(set);
     float held[HAND] = {};
     for (int s = 0; s < LONGEST / HOLD; ++s) {
@@ -284,10 +286,13 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
         }
         // the tip can leave the zone before the pot, so this can be a few steps later than the real win
-        if (pot.y > WIN_Y) {
+        if (won == 0 && pot.y > WIN_Y) {
+            won = s + 1;
             std::printf("%s", planned ? "every pot position matched the plan\n" : ""),
-                std::printf("won after %.2f s at pot %.2f %.2f; %.2f ms a decision\n", double(s + 1) * HOLD / RATE,
-                            double(pot.x), double(pot.y), thought / (s + 1));
+                std::printf("won after %.2f s at pot %.2f %.2f; %.2f ms a decision\n", double(won) * HOLD / RATE,
+                            double(pot.x), double(pot.y), thought / won);
+        }
+        if (won != 0 && (s + 1 - won) * HOLD >= RUN_ON) {
             for (int k = 0; k < 15 * RATE; ++k) {
                 play(b2Vec2(0.0f, 0.0f));
             }
@@ -298,7 +303,7 @@ int main(int argc, char **argv) {
             // the next run overwrites live_*, so every win is kept for REPLAY
             const std::string wins = show + "/wins";
             char file_name[40];
-            std::snprintf(file_name, sizeof file_name, "/%.2f_clock%ld", double(s + 1) * HOLD / RATE, start);
+            std::snprintf(file_name, sizeof file_name, "/%.2f_clock%ld", double(won) * HOLD / RATE, start);
             const std::string name = wins + file_name;
             std::filesystem::create_directories(wins);
             for (const auto &[from, to] :
