@@ -166,7 +166,8 @@ int main(int argc, char **argv) {
     if (HOLD < 1) {
         throw std::runtime_error("HOLD is the number of physics steps an action is held: 2 or 4");
     }
-    set.built(HOLD, MOUSE, VIEW);
+    // a net with fewer inputs than this program ignores the rest
+    set.built(HOLD, MOUSE, set.inputs != 0 && set.inputs < VIEW ? set.inputs : VIEW);
     Captures c(argv + 4);
     c.lv.shapes = c.shapes.data(), c.lv.proxy = c.proxy.data(), c.lv.collide = c.collide.data(),
     c.lv.nodes = c.nodes.data(), c.lv.nodeCount = int(c.nodes.size());

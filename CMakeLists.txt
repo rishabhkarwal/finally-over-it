@@ -200,6 +200,8 @@ set_tests_properties(reward_gate PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(live tools/live.cpp)
 target_link_libraries(live PRIVATE goi_compact goi_learner)
+# every net fits: one with fewer inputs loads into this view
+target_compile_definitions(live PRIVATE FAR_SIGHT)
 
 add_executable(train_cpu learner/train.cpp)
 target_include_directories(train_cpu PRIVATE backends/cpu)
