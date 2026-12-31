@@ -548,8 +548,7 @@ To carry on after a stop, run the same command again.
 | Command | What it does |
 |---|---|
 | `SHOW=<pot file> tools/play <moves file>` | Plays mouse moves blindly and compares the pot with the file. For climbs with 30 actions a second |
-| `tools/goi probe --port 9101 --out f.bin` | Checks that saving and loading the game's state repeats exactly. Start the game with the plugin first |
-| `tools/goi replay --port 9101 --file f.bin` | The same check in a newly started game |
+| `tools/goi probe --port 9101` | Checks that the game runs one frame for each physics step and keeps exact time. Start the game with the plugin first. It also loads a saved state twice and lists the parts that differ. Most do, so nothing here relies on loading a state in the game |
 
 `tools/play <moves file> <folder>` and `tools/dump` record the game's memory for the tests. They need recordings that aren't included.
 
