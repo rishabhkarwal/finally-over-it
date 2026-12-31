@@ -227,6 +227,7 @@ COPY=~/copies/first tools/run run_logs/first settings.txt 16384 recs/start.bin
 | `HUMAN=<0 to 4>` | Off | Moves the mouse through a hand with [human limits](README.md#human-limits). The number is the reaction delay in actions, and 0 is no delay |
 | `HUMAN_EASE` | 1 | Times the limits are loosened, to start training gently |
 | `HUMAN_MM` | 0.176 | Millimetres of hand for one unit of mouse movement |
+| `HUMAN_SPEED` | 12 | The hand's top speed in mouse units a step, before `HUMAN_EASE`. 12 is 0.25 m/s |
 
 **Speed.** These change nothing about what is learned:
 
@@ -393,7 +394,7 @@ HOLD=2 GHOST= REPLAY=47_33.moves tools/play 54_23.bin
 |---|---|
 | `HOLD` | Physics steps each action is held: 4 by default, 2 for a network or climb with 60 actions a second. It must match |
 | `GREEDY=1` | Plays without random variation |
-| `HUMAN`, `HUMAN_EASE`, `HUMAN_MM` | As in training. Use the same values |
+| `HUMAN`, `HUMAN_EASE`, `HUMAN_MM`, `HUMAN_SPEED` | As in training. Use the same values |
 | `FULLSCREEN=1` | Fills the display |
 | `GHOST` | See below |
 
