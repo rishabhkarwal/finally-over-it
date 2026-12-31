@@ -33,9 +33,13 @@ int main(int argc, char **argv) {
 
     Settings set;
     set.starts = argv[3], set.run_up = 1.0f;
+    float state[HAND] = {};
+    hand_at(state, {0, 1.0f, HAND_MM, 33.0f}, {{24.0f, 0.0f}, {-48.0f, 0.0f}}, 1);
+    check(state[HAND - 4] == -33.0f / HAND_SPEED && state[HAND - 2] == -57.0f / HAND_SPEED,
+          "a start's hand has the climb's speed, up to its own top");
     for (const int delay : {-1, 0, 2}) {
         set.human = delay;
-        const Climb climb = follow(c, first, argv[3], delay, &map, false);
+        const Climb climb = follow(c, first, argv[3], human_hand(set), &map, false);
         std::map<int, const Kept *> at; // the climb's states by the game's clock
         for (const Kept &s : climb.states) {
             at[s.start.f.frame] = &s;

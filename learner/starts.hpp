@@ -93,22 +93,22 @@ inline std::vector<b2Vec2> read_moves(const std::string &path) {
 }
 
 // a hand that has just made moves[s] and has the next ones on their way
-inline void hand_at(float *hand, int delay, const std::vector<b2Vec2> &moves, size_t s) {
-    const auto put = [&](int at, b2Vec2 v) { hand[2 * at] = v.x, hand[2 * at + 1] = v.y; };
+inline void hand_at(float *state, const HumanHand &hand, const std::vector<b2Vec2> &moves, size_t s) {
+    const auto put = [&](int at, b2Vec2 v) { state[2 * at] = v.x, state[2 * at + 1] = v.y; };
     const auto kept = [&](size_t k) {
-        return k < moves.size() ? (1.0f / HAND_SPEED) * at_most(moves[k], HAND_SPEED) : b2Vec2(0.0f, 0.0f);
+        return k < moves.size() ? (1.0f / HAND_SPEED) * at_most(moves[k], hand.ease * hand.top) : b2Vec2(0.0f, 0.0f);
     };
-    for (int k = 0; k < delay; ++k) {
+    for (int k = 0; k < hand.delay; ++k) {
         put(k, kept(s + 1 + size_t(k)));
     }
-    if (delay >= 0) {
+    if (hand.delay >= 0) {
         put(HAND_DELAY, kept(s)), put(HAND_DELAY + 1, s ? kept(s) - kept(s - 1) : kept(s));
     }
 }
 
 // play a climb's moves and keep its states
-inline Climb follow(const Captures &c, const Start &first, const std::string &path, int delay, const Paths *map,
-                    bool must_win = true) {
+inline Climb follow(const Captures &c, const Start &first, const std::string &path, const HumanHand &hand,
+                    const Paths *map, bool must_win = true) {
     Env env(c, 64);
     std::vector<std::pair<int, const Start *>> all;
     for (int t = 0; t < env.n; ++t) {
@@ -125,7 +125,7 @@ inline Climb follow(const Captures &c, const Start &first, const std::string &pa
         climb.seen.insert(climb.seen.end(), v.v, v.v + VIEW);
         climb.action.insert(climb.action.end(), {move.x / MOUSE, move.y / MOUSE});
         // a start from this climb goes on with the moves that were on their way
-        hand_at(env.hands(), delay, climb.moves, s);
+        hand_at(env.hands(), hand, climb.moves, s);
         std::fill_n(env.mouse(), env.n, move), env.step(HOLD);
         won = v.offRoute < 0.0f, best = std::max(best, v.progress);
         while (float(climb.reached.size()) <= best) {
@@ -199,6 +199,7 @@ struct Starts {
             }
         }
         std::erase_if(places, [](const auto &p) { return p.empty(); });
+        const HumanHand hand = human_hand(set);
         const float second = float(HOLD) / 120, stay = std::exp(-second / SMOOTH);
         const int longest = std::max(1, int(set.run_up / second)), shortest = std::min(longest, int(SHORTEST / second));
         const size_t asked = places.size() * EACH, rounds = (asked + size_t(env.n) - 1) / size_t(env.n);
@@ -222,7 +223,7 @@ struct Starts {
                 for (size_t s = to + 1 - size_t(back); s < to + 1 + HAND_DELAY && s < climb->moves.size(); ++s) {
                     const b2Vec2 m = climb->moves[s];
                     // adding nothing would still turn -0 into 0
-                    const float most = set.human < 0 ? 4 * MOUSE : HAND_SPEED;
+                    const float most = hand.delay < 0 ? 4 * MOUSE : hand.ease * hand.top;
                     ask.moves.push_back(size == 0 ? m : at_most(m + error, std::max(most, std::hypot(m.x, m.y))));
                     const float fresh = size * std::sqrt(1 - stay * stay);
                     error = stay * error + b2Vec2(fresh * normal(rng), fresh * normal(rng));
@@ -236,7 +237,7 @@ struct Starts {
                 for (int t = 0; t < env.n; ++t) {
                     const Ask &ask = asks[size_t(t)];
                     env.mouse()[t] = s < ask.back ? ask.moves[size_t(s) + 1] : b2Vec2(0.0f, 0.0f);
-                    hand_at(env.hands() + size_t(t) * HAND, set.human, ask.moves, size_t(s) + 1);
+                    hand_at(env.hands() + size_t(t) * HAND, hand, ask.moves, size_t(s) + 1);
                 }
                 env.step(HOLD);
                 for (int t = 0; t < env.n; ++t) {

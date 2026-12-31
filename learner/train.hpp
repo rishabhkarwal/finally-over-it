@@ -207,14 +207,14 @@ template <class Learner> int train(int argc, char **argv) {
     Climb known;
     const std::vector<float> &pace = starts.pace;
     if (!set.climb.empty()) {
-        known = follow(c, first, set.climb, human.delay, nullptr), starts.pace = known.reached, starts.add(known);
+        known = follow(c, first, set.climb, human, nullptr), starts.pace = known.reached, starts.add(known);
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
         reward.cost = 0.01f;
     }
     if (starts.along) {
         std::istringstream names(set.starts);
         for (std::string name; names >> name;) {
-            starts.add(follow(c, first, name, human.delay, reward.map.get(), false));
+            starts.add(follow(c, first, name, human, reward.map.get(), false));
         }
         std::printf("practising from %d parts of %zu known climbs\n", starts.known.filled(), starts.climbs.size());
     }
@@ -238,7 +238,7 @@ template <class Learner> int train(int argc, char **argv) {
     {
         std::istringstream names(set.teach);
         for (std::string name; names >> name;) {
-            const Climb climb = follow(c, first, name, human.delay, nullptr);
+            const Climb climb = follow(c, first, name, human, nullptr);
             std::vector<Teach::Pose> poses;
             for (const float *v = climb.seen.data(); v < climb.seen.data() + climb.seen.size(); v += VIEW) {
                 poses.push_back({v[0], v[1], v[TIP_AT], v[TIP_AT + 1]});
