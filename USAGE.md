@@ -29,7 +29,7 @@ You need:
 - Your own copy of the game, version 1.5861 for macOS
 - CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library (macOS has one)
 - [uv](https://docs.astral.sh/uv/), for `tools/extract`
-- For an NVIDIA GPU, also CUDA and clang
+- For an NVIDIA GPU, also CUDA and clang (22 or later for CUDA 13)
 
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
