@@ -2,6 +2,8 @@
 
 A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **57.65 seconds**, 0.68 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO found the climb in a C++ reconstruction of the game's physics.
 
+This project is still in its early stages. I'm training on one modest GPU, so for now it only just beats the record. It's a step in the right direction, and it's still getting faster.
+
 https://github.com/user-attachments/assets/3dd18f8c-acfd-487d-b25d-e2b06ff5b03f
 
 <picture>
@@ -52,11 +54,11 @@ The network says where it wants the hand to go, and a model of a hand follows as
 | Hand speed | 0.7 m/s | 0.70 | Fast enough for the top 10's quickest swings. Professionals reach 1.80 |
 | Acceleration | 27 m/s² | 27.1 | Quickest professional |
 | Sideways acceleration | 11.5 m/s² | 11.8 | Quickest professional |
-| Change of acceleration | 700 m/s³ | not shown | Turns about as quick as the quickest professional's |
-| Finest move | 0.018 mm | not shown | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) |
+| Change of acceleration | 700 m/s³ | 1,850 | Turns about as quick as the quickest professional's |
+| Finest move | 0.018 mm | Smallest step, so no highest | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) |
 | Reaction delay | None | None | People take [about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) |
 
-Values are for an 800 DPI mouse, and rounding puts two slightly over. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
+Values are for an 800 DPI mouse, and rounding puts two slightly over. The change of acceleration is well over in about 4% of steps, because the speed and sideways limits act after it. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
 
 ## Training
 
