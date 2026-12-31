@@ -1,19 +1,19 @@
-# Finally Over It
+# Finally Over It: an AI that beats Getting Over It
 
-*Getting Over It with Bennett Foddy*, finished in **47.33 seconds** in the real game. A neural network and a search found the route in a C++ reconstruction of the game.
+A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **47.33 seconds**, 11 seconds faster than the human world record. A neural network trained with PPO and a search found the climb in a C++ reconstruction of the game's physics.
 
 https://github.com/user-attachments/assets/ae010dea-b473-4577-b9e0-bea82f3ec007
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
-  <img src="images/climb-light.svg" alt="Height against time: this project reaches the top at 47.33 s, the human record at 58.33 s">
+  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 47.33 s, the human world record at 58.33 s">
 </picture>
 
 | Climb | Time |
 |---|---|
 | Network and search | **47.328 s** |
 | Network alone | 54.229 s |
-| Human record, Oyama Takeshi | 58.326 s |
+| Human world record, Oyama Takeshi | 58.326 s |
 
 All three are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless) for glitchless runs. The current network reaches the top in 99.1% of 8,192 climbs, with a median of 54.850 s.
 
@@ -27,7 +27,7 @@ The idea came from [Yoshtm](https://youtube.com/@yoshtm), whose Trackmania RL vi
 
 My first attempt, last year, learned by watching the screen while the game ran in real time, which was slow. When I came back to it, I pulled the game apart and rebuilt its physics, so it could practise thousands of climbs at once. The goal was to beat the world record with inputs a human could actually do.
 
-## How it works
+## How the AI works
 
 1. First I rebuilt the game's physics (Box2D) and scripts in C++, and checked them bit for bit against the real game
 2. PPO then plays thousands of climbs at once and spends the most time on the parts where it's slow
@@ -36,7 +36,7 @@ My first attempt, last year, learned by watching the screen while the game ran i
 
 You can also train it with [human limits](#human-limits) on the hand that moves the mouse.
 
-## The network
+## The neural network
 
 | Part | Details |
 |---|---|
@@ -79,14 +79,14 @@ The best network's last 11 hours of training, on an RTX 3050. It starts from a n
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/network-dark.svg">
-  <img src="images/network-light.svg" alt="Climb time against hours of training: the median falls to 54.8 s and the fastest to 54.0 s, both under the human record of 58.33 s">
+  <img src="images/network-light.svg" alt="Getting Over It climb time against hours of PPO training: the median falls to 54.8 s and the fastest to 54.0 s, both under the human record of 58.33 s">
 </picture>
 
 Search finds faster climbs than the network plays by itself. Its best climb over the first three days:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/search-dark.svg">
-  <img src="images/search-light.svg" alt="Best climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network, 47.33 s with the automatic search">
+  <img src="images/search-light.svg" alt="Best Getting Over It climb against hours since the first search: 55.64 s with beam search, 50.40 s with the route explorer, 48.56 s with a wider network, 47.33 s with the automatic search">
 </picture>
 
 Training speed at 30 actions a second, with no other heavy work running:
