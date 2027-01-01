@@ -112,6 +112,17 @@ inline void write_replay(const std::string &path, const std::vector<b2Vec2> &mov
 
 #include "score.hpp"
 
+inline Teach::Pose pose_of(const float *view) {
+    return {view[0], view[1], view[TIP_AT], view[TIP_AT + 1]};
+}
+inline std::vector<Teach::Pose> poses_of(const Climb &climb) {
+    std::vector<Teach::Pose> poses;
+    for (size_t at = 0; at < climb.seen.size(); at += VIEW) {
+        poses.push_back(pose_of(&climb.seen[at]));
+    }
+    return poses;
+}
+
 template <class Learner> int train(int argc, char **argv) {
     if (argc < 5) {
         return std::puts("usage: train <run dir> <minutes> <worlds> <frames.bin>..."), 2;
@@ -245,24 +256,12 @@ template <class Learner> int train(int argc, char **argv) {
     {
         std::istringstream names(set.teach);
         for (std::string name; names >> name;) {
-            const Climb climb = follow(c, first, name, human, nullptr);
-            std::vector<Teach::Pose> poses;
-            for (const float *v = climb.seen.data(); v < climb.seen.data() + climb.seen.size(); v += VIEW) {
-                poses.push_back({v[0], v[1], v[TIP_AT], v[TIP_AT + 1]});
-            }
-            teach.add(poses, reward.second, *reward.map);
+            teach.add(poses_of(follow(c, first, name, human, nullptr)), reward.second, *reward.map);
         }
-        if (std::ifstream file(taught); file && !teach.runs.empty()) {
-            for (float &met : teach.met) {
-                file >> met;
-            }
-            if (!file) {
-                throw std::runtime_error(taught + " is damaged or of another map");
-            }
-        }
+        teach.resume(taught);
     }
     const auto pull = [&](const View &v, const Reward::Try &t) {
-        return set.pose_pay * teach.near({v.v[0], v.v[1], v.v[TIP_AT], v.v[TIP_AT + 1]}, t.last);
+        return set.pose_pay * teach.near(pose_of(v.v), t.last);
     };
     // each world keeps its share of the route, so worlds that share a warp meet the same terrain and branches
     const auto share = [&](int t) { return t % env.each; };

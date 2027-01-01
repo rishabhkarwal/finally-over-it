@@ -2,6 +2,9 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include "paths.hpp"
 
@@ -60,6 +63,19 @@ struct Teach {
             for (Run &r : runs) {
                 r.weight[b] = std::max(SHARE, std::exp2(best - took(r, b)));
             }
+        }
+    }
+    // what a run has learnt of them; a file that is not there leaves it at nothing
+    void resume(const std::string &path) {
+        std::ifstream file(path);
+        if (!file || runs.empty()) {
+            return;
+        }
+        for (float &m : met) {
+            file >> m;
+        }
+        if (!file) {
+            throw std::runtime_error(path + " is damaged or of another map");
         }
     }
     void learned(int b, bool matched) {
