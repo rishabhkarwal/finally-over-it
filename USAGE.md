@@ -23,7 +23,16 @@ What works where:
 | Playing in the real game | Yes | Yes |
 | Films, tracing a video | Yes | Not tested |
 
-On Windows, use Linux inside [WSL2](https://learn.microsoft.com/windows/wsl/install), with the Linux copy of the game. That isn't tested yet.
+Every version of the game can be played, but training data comes from 1.5861 only:
+
+| Version | macOS game | Linux game | Windows game |
+|---|---|---|---|
+| 1.5861 | Yes | Yes | Yes |
+| 1.60 and the newest | No | No | Yes |
+
+The macOS and Linux games from 1.60 on are compiled in a way BepInEx 5 can't load. On Linux, play the Windows game through [Wine](https://www.winehq.org) instead. That is tested without graphics only, and not on macOS at all.
+
+On Windows, use Linux inside [WSL2](https://learn.microsoft.com/windows/wsl/install) with your Windows copy of the game. That isn't tested yet.
 
 ## 1. Set up
 
@@ -444,7 +453,7 @@ To go as fast as possible, repeat a loop: explore each section, explore the whol
 
 ## 5. Connect the real game
 
-For version 1.5861 only, on macOS or Linux. You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) (the macOS or the Linux x64 file) and the [.NET SDK](https://dotnet.microsoft.com/download).
+You need [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) and the [.NET SDK](https://dotnet.microsoft.com/download). For the Windows game, take BepInEx's Windows x86 file for version 1.5861 and the x64 file for later ones. For the other two, take the macOS or the Linux x64 file.
 
 **A copy of the game.** The tools never start your Steam copy. They use copies in `~/goi_instances`, and `tools/play` uses the one called `instance_2`:
 
@@ -457,6 +466,12 @@ cp -R "$HOME/.local/share/Steam/steamapps/common/Getting Over It/." ~/goi_instan
 ```
 
 Unpack BepInEx into the same folder. In its `run_bepinex.sh`, set `executable_name="GettingOverIt.app"` on macOS, or `executable_name="GettingOverIt.x86_64"` on Linux. The folder should then hold the game, `BepInEx`, `run_bepinex.sh` and `libdoorstop.dylib` or `libdoorstop.so`.
+
+**The Windows game.** Copy the whole game folder into the instance and unpack BepInEx beside `GettingOverIt.exe`. There is no `run_bepinex.sh` to edit. `tools/play` starts the game by itself in WSL2 and through `wine` anywhere else.
+
+- In WSL2, set `networkingMode=mirrored` under `[wsl2]` in Windows' `.wslconfig`, so that the tools can reach the game
+- On Linux, [DepotDownloader](https://github.com/SteamRE/DepotDownloader) fetches the Windows game with your Steam account: `DepotDownloader -app 240720 -os windows -branch 1.60 -username <name> -dir ~/goi_instances/instance_2`. The other branches are `1.5861` and `public`, the newest
+- It can't make films
 
 **The plugin:**
 
