@@ -74,6 +74,9 @@ int main(int argc, char **argv) {
     for (float &q : r.logp) {
         q += 0.2f * normal(rng); // so some samples are clipped
     }
+    for (float &q : r.eager) {
+        q = 1 + 4 * std::abs(normal(rng));
+    }
     goi::Ppo::Batch b{4096,
                       {r.x.begin(), r.x.begin() + 4096 * VIEW},
                       {r.action.begin(), r.action.begin() + 8192},
@@ -82,7 +85,7 @@ int main(int argc, char **argv) {
                       {r.next_value.begin(), r.next_value.begin() + 4096}};
     // demonstrated rows follow the samples
     const std::vector<float> shown(r.x.end() - 300 * VIEW, r.x.end()), done(r.action.end() - 600, r.action.end());
-    b.demos = 300;
+    b.demos = 300, b.eager.assign(r.eager.begin(), r.eager.begin() + 4096);
     b.x.insert(b.x.end(), shown.begin(), shown.end()), b.action.insert(b.action.end(), done.begin(), done.end());
     std::vector<float> want(cpu.params.size()), got;
     goi::PpoStats s;

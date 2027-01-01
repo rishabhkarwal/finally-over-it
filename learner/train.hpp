@@ -398,6 +398,7 @@ template <class Learner> int train(int argc, char **argv) {
                     Reward::Try &trial = tries[i];
                     // where the action was taken, not where it led
                     trial.slow = teach.slow(trial.last);
+                    r.eager[at + i] = 1 + set.slow_entropy * trial.slow;
                     // only new ground pays: with drops charged, it stood at the ledge at s = 537 for 2.0e9 actions
                     const float left = trial.best;
                     const float human_s = reward.map && !bad ? reward.climbed(trial, v.v[0], v.v[1], v.v[SPEED_AT],

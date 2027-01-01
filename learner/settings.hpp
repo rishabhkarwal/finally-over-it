@@ -48,8 +48,9 @@ struct Settings {
     float fast_pay = 0.0f;   // reward for each second saved on the quickest human over a split
     int split = 240;         // game steps of that human in a split
     float slow_cost = 0.0f; // times TIME_COST added in a split where no try is as quick as that human, less as more are
-    std::string teach;      // moves of human climbs whose poses the net is drawn to
-    float pose_pay = 0.0f;  // the pull of a teacher's exact pose, which adds up to nothing over a try
+    float slow_entropy = 0.0f; // the same for ENTROPY, so the net tries more where it is slow
+    std::string teach;         // moves of human climbs whose poses the net is drawn to
+    float pose_pay = 0.0f;     // the pull of a teacher's exact pose, which adds up to nothing over a try
 
     float lost = 10.0f; // m off the route that end a try: the ground right of the mountain reads as s = 194
     float fall = 20.0f; // m below the best that end a try, at the price of never moving again
@@ -95,8 +96,8 @@ struct Settings {
             f("KEPT_SPEED", kept_speed);
         f("TIME_COST", time_cost), f("WIN_PAY", win_pay), f("FALL_PAY", fall_pay);
         f("PATHS", paths), f("PACE_PAY", pace_pay), f("METRE_PAY", metre_pay), f("WIDE", wide), f("MOST_PAY", most_pay);
-        f("FAST_PAY", fast_pay), f("SPLIT", split), f("SLOW_COST", slow_cost), f("TEACH", teach),
-            f("POSE_PAY", pose_pay);
+        f("FAST_PAY", fast_pay), f("SPLIT", split), f("SLOW_COST", slow_cost), f("SLOW_ENTROPY", slow_entropy),
+            f("TEACH", teach), f("POSE_PAY", pose_pay);
         f("LOST", lost), f("FALL", fall), f("GAIN", gain), f("STALL", stall), f("PRACTICE", practice);
         f("AUTO", auto_run), f("CHECK_EVERY", check_every), f("FINISHED", finished), f("HELD", held), f("EASE", ease);
         f("PLATEAU", plateau), f("LATE_ENTROPY", late_entropy), f("FAST_COST", fast_cost), f("RAMP", ramp),
@@ -193,7 +194,8 @@ struct Settings {
         need(keep_every >= 0, "KEEP_EVERY is at least 0");
         need(ease > 0 && ease <= finished && finished <= 1, "EASE is above 0 and at most FINISHED, which is at most 1");
         need(teach.empty() == (pose_pay <= 0), "TEACH and POSE_PAY need each other");
-        need(slow_cost >= 0 && (slow_cost <= 0 || !teach.empty()), "SLOW_COST is at least 0 and needs TEACH");
+        need(slow_cost >= 0 && slow_entropy >= 0 && ((slow_cost <= 0 && slow_entropy <= 0) || !teach.empty()),
+             "SLOW_COST and SLOW_ENTROPY are at least 0 and need TEACH");
         need(slow_cost <= 0 || slow_cost * std::max(time_cost, auto_run != 0 ? fast_cost : 0.0f) < pace_pay,
              "SLOW_COST times the charge for time must stay below PACE_PAY, or standing still beats a slow split");
     }

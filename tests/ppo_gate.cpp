@@ -41,6 +41,7 @@ void gradient(bool taught) {
     for (float &p : b.logp) {
         p += 0.3F * normal(ppo.rng);
     }
+    fill(b.eager, 64);
     std::vector<float> grad(ppo.params.size());
     ppo.loss(b, nullptr, grad.data());
     double error = 0;

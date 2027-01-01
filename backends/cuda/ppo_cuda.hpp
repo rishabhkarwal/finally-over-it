@@ -152,6 +152,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         const size_t n = size_t(b.n);
         lay(b.x.data(), b.n + b.demos, x_), a_.put(b.action.data(), b.action.size());
         l_.put(b.logp.data(), n), v_.put(b.advantage.data(), n), t_.put(b.target.data(), n);
+        e_.put((b.eager.empty() ? std::vector<float>(n, 1.0f) : b.eager).data(), n);
         if (!b.taught.empty()) {
             k_.put(b.taught.data(), b.taught.size());
         }
@@ -170,6 +171,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         const R *rx = rx_.p;
         const float *ra = ra_.put(r.action.data(), r.action.size()), *rl = rl_.put(r.logp.data(), r.logp.size());
         const float *rv = rv_.put(advantage.data(), advantage.size()), *rt = rt_.put(target.data(), target.size());
+        const float *re = re_.put(r.eager.data(), r.eager.size());
         const int out = policy.out;
         const bool taught = teacher_;
         const float *rk = taught ? rk_.room(size_t(n) * out) : nullptr;
@@ -192,7 +194,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
             CK(cudaMemcpy(a + size_t(m) * actions, demo_action_.data(), demo_action_.size() * sizeof(float),
                           cudaMemcpyHostToDevice));
         }
-        float *l = l_.room(m), *v = v_.room(m), *t = t_.room(m);
+        float *l = l_.room(m), *v = v_.room(m), *t = t_.room(m), *e = e_.room(m);
         std::vector<int> order(n);
         std::iota(order.begin(), order.end(), 0);
         goi::PpoStats total;
@@ -210,7 +212,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
                     for (int k = 0; taught && k < out; ++k) {
                         k_out[i * out + k] = rk[from * out + k];
                     }
-                    l[i] = rl[from], t[i] = rt[from], v[i] = (rv[from] - centre) * stretch;
+                    l[i] = rl[from], t[i] = rt[from], e[i] = re[from], v[i] = (rv[from] - centre) * stretch;
                 });
                 const Eight<R> *all = reinterpret_cast<const Eight<R> *>(rx);
                 Eight<R> *some = reinterpret_cast<Eight<R> *>(x);
@@ -275,7 +277,8 @@ template <class R> class PpoCudaOf : public goi::Ppo {
     };
     Lane main_;
     std::deque<Actor> actors_;
-    Buffer<float> packed_, p_, m_, s_, g_, a_, l_, v_, t_, ra_, rl_, rv_, rt_, k_, rk_, sample_, one_, centre_, scale_;
+    Buffer<float> packed_, p_, m_, s_, g_, a_, l_, v_, t_, e_, ra_, rl_, rv_, rt_, re_, k_, rk_, sample_, one_, centre_,
+        scale_;
     Buffer<R> q_, x_, rx_, dp_, dv_; // q_: the weights as the products read them
     bool held_ = false;              // rx_ already holds the rollout's inputs
     Buffer<int> pick_;
@@ -372,7 +375,7 @@ template <class R> class PpoCudaOf : public goi::Ppo {
             pull_back(p + second, d2, row, n, H, w.h1.p, d1);
         gemm(main_, CUBLAS_OP_N, CUBLAS_OP_T, H, net.in + 1, n, d1, row, x, wide(net.in), grad, H, mean);
     }
-    // the batch waits in x_, a_, l_, v_ and t_, a teacher's outputs in k_; the gradient goes to g_
+    // the batch waits in x_, a_, l_, v_, t_ and e_, a teacher's outputs in k_; the gradient goes to g_
     goi::PpoStats loss_gradient(int n, int demos, bool taught) {
         if (one_.n < size_t(n)) {
             one_.put(std::vector<float>(size_t(n), 1.0f).data(), size_t(n));
@@ -383,15 +386,16 @@ template <class R> class PpoCudaOf : public goi::Ppo {
         if (out > 8) {
             throw std::runtime_error("at most 4 actions fit the loss kernel");
         }
-        const float *y = pw_.y.p, *value = cw_.y.p, *a = a_.p, *l = l_.p, *v = v_.p, *t = t_.p, *wanted = k_.p;
+        const float *y = pw_.y.p, *value = cw_.y.p, *a = a_.p, *l = l_.p, *v = v_.p, *t = t_.p, *e = e_.p,
+                    *wanted = k_.p;
         R *dy = dp_.room(size_t(n + demos) * out), *dv = dv_.room(n);
         float *stats = sample_.room(size_t(n + 1) * 5);
         each_of(n, [=] __device__(int i) {
             const auto kept = [](float d, int rows) { return R(fminf(fmaxf(d * float(rows), -6e4f), 6e4f)); };
             float slope[8], slopeV;
-            const Loss s =
-                taught ? taught_loss(c, n, y + i * out, value[i], wanted + i * out, t[i], slope, slopeV)
-                       : sample_loss(c, n, y + i * out, value[i], a + i * c.actions, l[i], v[i], t[i], slope, slopeV);
+            const Loss s = taught ? taught_loss(c, n, y + i * out, value[i], wanted + i * out, t[i], slope, slopeV)
+                                  : sample_loss(c, n, y + i * out, value[i], a + i * c.actions, l[i], v[i], t[i], e[i],
+                                                slope, slopeV);
             for (int k = 0; k < out; ++k) {
                 dy[i * out + k] = kept(slope[k], n + demos);
             }

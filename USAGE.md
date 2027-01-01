@@ -216,7 +216,7 @@ By default it gets 0.1 for each new metre of the route, and loses a little for e
 | `TIME_COST` | 0.06 | Reward lost a second, without `CLIMB` |
 | `WIN_PAY` | 5 | Reward for reaching the top |
 | `FALL_PAY` | 0 | Reward lost once when a fall, or being stuck, ends a try |
-| `PATHS=<paths.bin>` | None | The way up as human climbs took it, written by `tools/paths.py <climb.moves>...`. The next eight settings need it, and it can't be used with `CLIMB` |
+| `PATHS=<paths.bin>` | None | The way up as human climbs took it, written by `tools/paths.py <climb.moves>...`. The next nine settings need it, and it can't be used with `CLIMB` |
 | `PACE_PAY` | 0 | Pays for the seconds the quickest human took over new ground, instead of for metres. Slow, hard parts are then worth more. Set it whenever you set `PATHS`: 1.5 is a good start |
 | `WIDE` | 4 | Metres from the nearest human path with full pay. It falls to 0 at twice that |
 | `METRE_PAY` | 0 | Pays for each new metre too. Without it a long launch is worth little, since it is over so quickly, and my run got stuck below one. Try 0.1 |
@@ -225,6 +225,7 @@ By default it gets 0.1 for each new metre of the route, and loses a little for e
 | `TEACH="<climb.moves> ..."` | None | Human climbs whose poses draw the network. The pull adds up to nothing over a try, and goes from each part of the climb once the network is as quick there in half its tries. It also needs `CLOCK` and `BREATH_AT` |
 | `POSE_PAY` | 0 | How strong that pull is. Set it whenever you set `TEACH` |
 | `SLOW_COST` | 0 | Makes time dearer where the network is slower than the quickest human: 1 doubles the price where no try is as quick, and the extra fades as more are. It needs `TEACH`. Times the price of time it must stay below `PACE_PAY`, or standing still pays better |
+| `SLOW_ENTROPY` | 0 | The same for `ENTROPY`, so the network tries more where it is slow |
 
 **A run that looks after itself**
 

@@ -201,6 +201,7 @@ struct Rollout {
     int steps;
     int envs;
     std::vector<float> x, action, logp, value, reward, next_value;
+    std::vector<float> eager; // times the entropy bonus of each sample
     std::vector<std::uint8_t> done;
 
     Rollout(int step_count, int env_count, const PpoConfig &c) : steps(step_count), envs(env_count) {
@@ -210,6 +211,7 @@ struct Rollout {
         for (auto *v : {&logp, &value, &reward, &next_value}) {
             v->resize(n);
         }
+        eager.assign(n, 1.0F);
         done.resize(n);
     }
 };
@@ -406,13 +408,14 @@ class Ppo {
         std::vector<float> x, action, logp, advantage, target;
         int demos = 0;
         std::vector<float> taught{}; // the teacher's outputs, if there is one
+        std::vector<float> eager{};  // times the entropy bonus of each sample; empty is 1
     };
     struct Loss {
         float policy, value, kl, clipped, entropy;
     };
     // one sample of a batch of n: losses, then d/dy and d/dvalue; no allocation, so a GPU kernel can run it
     static Loss sample_loss(const PpoConfig &c, int n, const float *y, float value, const float *action, float logp,
-                            float advantage, float target, float *dy, float &dvalue) {
+                            float advantage, float target, float eager, float *dy, float &dvalue) {
         float lp = 0;
         float entropy = 0;
         for (int a = 0; a < c.actions; a++) {
@@ -432,7 +435,8 @@ class Ppo {
             const float z = (action[a] - y[a]) * inverse;
             const float bend = std::tanh(y[c.actions + a]);
             dy[a] = dlp * z * inverse / count;
-            dy[c.actions + a] = (dlp * (z * z - 1.0F) - c.entropy) * SPREAD_REACH * (1.0F - bend * bend) / count;
+            dy[c.actions + a] =
+                (dlp * (z * z - 1.0F) - c.entropy * eager) * SPREAD_REACH * (1.0F - bend * bend) / count;
         }
         float outside = 0;
         for (int a = 0; a < c.actions; a++) {
@@ -442,7 +446,9 @@ class Ppo {
         }
         const float error = value - target;
         dvalue = c.value_weight * error / count;
-        return {outside - std::min(free, held), 0.5F * error * error, ratio - 1.0F - log_ratio,
+        // the plain bonus is taken off the mean, so that the log shows the spread itself
+        const float extra = c.entropy * (eager - 1.0F) * entropy;
+        return {outside - std::min(free, held) - extra, 0.5F * error * error, ratio - 1.0F - log_ratio,
                 std::abs(ratio - 1.0F) > c.clip ? 1.0F : 0.0F, entropy};
     }
 
@@ -596,10 +602,11 @@ class Ppo {
                 *dvalue = 0.0F;
                 continue;
             }
-            const Loss s = b.taught.empty() ? sample_loss(config, b.n, y, *value, action, b.logp[at], b.advantage[at],
-                                                          b.target[at], dy, *dvalue)
-                                            : taught_loss(config, b.n, y, *value, &b.taught[at * policy.out],
-                                                          b.target[at], dy, *dvalue);
+            const Loss s =
+                b.taught.empty()
+                    ? sample_loss(config, b.n, y, *value, action, b.logp[at], b.advantage[at], b.target[at],
+                                  b.eager.empty() ? 1.0F : b.eager[at], dy, *dvalue)
+                    : taught_loss(config, b.n, y, *value, &b.taught[at * policy.out], b.target[at], dy, *dvalue);
             sum.add({s.policy, s.value, s.kl, s.clipped, s.entropy});
         }
     }
@@ -729,7 +736,7 @@ class Ppo {
         batch_.n = n;
         batch_.x.resize(static_cast<std::size_t>(n) * config.inputs);
         batch_.action.resize(static_cast<std::size_t>(n) * config.actions);
-        for (auto *v : {&batch_.logp, &batch_.advantage, &batch_.target}) {
+        for (auto *v : {&batch_.logp, &batch_.advantage, &batch_.target, &batch_.eager}) {
             v->resize(n);
         }
         const auto [mean, scale] = spread_of(advantage, pick);
@@ -742,6 +749,7 @@ class Ppo {
                             &batch_.action[static_cast<std::size_t>(i) * config.actions]);
                 batch_.logp[i] = r.logp[from];
                 batch_.target[i] = target[from];
+                batch_.eager[i] = r.eager[from];
                 batch_.advantage[i] = static_cast<float>((advantage[from] - mean) * scale);
             }
         });
