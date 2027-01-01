@@ -409,6 +409,14 @@ build/metal_policy <ppo.bin> 2048 out recs/start.bin
 build/score_cpu <ppo.bin> 512 out recs/start.bin
 ```
 
+**Compare it with another climb.** This shows how much of the time a climb is behind another one, and where it loses it:
+
+```sh
+tools/behind --than <other>.ghost <climb>.ghost
+```
+
+Each can be a `.ghost`, or a `.moves` with its `.pot` beside it.
+
 **Check that a climb is fair.** This looks for parts of the climber inside rock or passing through it:
 
 ```sh

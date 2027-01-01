@@ -1,0 +1,110 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12,<3.15"
+# dependencies = ["numpy>=2"]
+# ///
+"""show for how much of the way a climb is behind another one, the record by default
+
+usage: tools/behind [--than <climb>] <climb>...   a climb is a .ghost, or a .moves with its .pot beside it
+both are compared place by place: how much later was the pot there than the other climb's
+"""
+
+import importlib.machinery
+import importlib.util
+import pathlib
+import sys
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+RATE = 30  # poses a second in a .ghost
+OPENING = 656 / 120  # the game's timer at the first pose
+TOP = 467.0  # metres up, where the climb is won
+SLOPE = 15  # poses on each side when asking who is quicker just here
+
+loader = importlib.machinery.SourceFileLoader("ghost", str(ROOT / "tools/ghost"))
+ghost = importlib.util.module_from_spec(importlib.util.spec_from_loader("ghost", loader))
+loader.exec_module(ghost)
+
+
+def load(name: str) -> np.ndarray:
+    """return where the pot is, RATE times a second, up to the win"""
+    path = pathlib.Path(name)
+    if path.suffix == ".ghost":
+        header, poses = ghost.read_ghost(path)
+        mesh = poses[:, header[header.index(b"Handle") :].decode().split("\n").index("Mesh")]
+        tilt = 2 * np.arctan2(mesh[:, 5], mesh[:, 6])
+        pot = mesh[:, :2] - ghost.turned(np.tile(ghost.MESH, (len(mesh), 1)), tilt)
+    else:
+        pot = np.fromfile(path.with_suffix(".pot"), "<f4").reshape(-1, 2).astype(float)
+        hold = path.with_suffix(".moves").stat().st_size // (8 * len(pot))  # steps between two points
+        pot = pot[np.arange(0, len(pot) * hold, ghost.EVERY) // hold]
+    won = np.flatnonzero(pot[:, 1] > TOP)
+    return pot[: won[0] + 1] if len(won) else pot
+
+
+def when(climb: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """return the pose at which `other` was where `climb` is, for each pose of `climb`
+
+    the pairing keeps both in order and the distance between the pots least, so a path that crosses itself is no problem
+    """
+    n, m = len(climb), len(other)
+    far = np.hypot(*(climb[:, None] - other[None]).transpose(2, 0, 1))
+    cost = np.full((n + 1, m + 1), np.inf)
+    cost[0, 0] = 0
+    for d in range(2, n + m + 1):
+        i = np.arange(max(1, d - m), min(n, d - 1) + 1)
+        j = d - i
+        cost[i, j] = far[i - 1, j - 1] + np.minimum(cost[i - 1, j - 1], np.minimum(cost[i - 1, j], cost[i, j - 1]))
+    total, count = np.zeros(n), np.zeros(n)
+    i, j = n, m
+    # a climb that fell short is paired with the part of the other one that it reached
+    if climb[-1, 1] <= TOP:
+        j = int(cost[n, 1:].argmin()) + 1
+    while i and j:
+        total[i - 1] += j - 1
+        count[i - 1] += 1
+        i, j = min(((i - 1, j - 1), (i - 1, j), (i, j - 1)), key=lambda at: cost[at])
+    return total / count
+
+
+def report(name: str, other: np.ndarray, parts: list[tuple[str, float]]) -> None:
+    """print how much of the climb is behind, then the gap at the end of each part"""
+    climb = load(name)
+    gap = (np.arange(len(climb)) - when(climb, other)) / RATE
+    won = "won" if climb[-1, 1] > TOP else f"ended {climb[-1, 1]:.0f} m up"
+    ahead, behind = gap[gap < 0], gap[gap > 0]
+    wide = np.pad(gap, SLOPE, "edge")
+    losing = wide[2 * SLOPE :] > wide[: -2 * SLOPE]
+    print(f"{name}: {won}, behind for {len(behind) / len(gap):.0%} of the time, losing time for {losing.mean():.0%}")
+    print(
+        f"  most behind {max(behind, default=0):.2f} s, most ahead {-min(ahead, default=0):.2f} s, end {gap[-1]:+.2f} s"
+    )
+    reached = np.arange(len(climb)) / RATE - gap + OPENING
+    last = gap[0]
+    for part, end in parts:
+        if reached[-1] < end - 1:
+            break
+        now = float(np.interp(end, reached, gap))
+        print(f"  {part:16} {now - last:+6.2f} s in it, {now:+6.2f} s at its end")
+        last = now
+
+
+def main() -> None:
+    names, than = sys.argv[1:], str(ROOT / "run_logs/show/wr.ghost")
+    if names[:1] == ["--than"]:
+        than, names = names[1], names[2:]
+    if not names:
+        raise SystemExit(__doc__)
+    table, parts = ROOT / "run_logs/splits.tsv", []
+    # the parts are the record's, so they fit no other climb
+    if table.exists() and than.endswith("wr.ghost"):
+        rows = [line.split("\t") for line in table.read_text().splitlines()]
+        parts = [(row[0], float(row[rows[0].index("WR")])) for row in rows[1:] if row[0][0] != "-"]
+    other = load(than)
+    for name in names:
+        report(name, other, parts)
+
+
+if __name__ == "__main__":
+    main()
