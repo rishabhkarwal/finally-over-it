@@ -61,7 +61,7 @@ static Score play(const Reward &reward, const std::vector<Pot> &pot, End end) {
         s.discounted += worth * double(paid), s.total += double(paid), worth *= double(reward.gamma);
         s.most = over ? s.most : std::max(s.most, paid);
     }
-    s.discounted += end == FELL ? worth * double(reward.hopeless()) : 0;
+    s.discounted += end == FELL ? worth * double(reward.hopeless(t)) : 0;
     s.banked = first - t.best;
     return s;
 }
@@ -163,5 +163,21 @@ int main(int argc, char **argv) {
     }
     shaped += worth / double(reward.gamma) * 2;
     check(std::abs(shaped + 0.4) < 1e-3, "poses add up to minus where they began: " + std::to_string(shaped));
+
+    // a slow split charges more, yet getting through it beats standing still, which beats falling
+    Settings dear = set;
+    dear.slow_cost = 1, dear.time_cost = 1;
+    const Reward paying(dear, SECOND, std::sqrt(0.995f));
+    Reward::Try slow = Reward::begin(40), quick = slow;
+    slow.slow = 1;
+    const auto step = [&](Reward::Try &at, float human) {
+        return paying.pay(at, paying.pace_pay * human, human, 0, false, false, false, sums).total;
+    };
+    const double charged = sums[Reward::TIME];
+    const float still = step(slow, 0), cheap = step(quick, 0), moving = step(slow, SECOND);
+    check(std::abs(still - 2 * cheap) < 1e-6f, "SLOW_COST 1 doubles the charge where the net is always slow");
+    check(std::abs(sums[Reward::TIME] - charged - double(2 * still + cheap)) < 1e-6, "the log adds the dearer charge");
+    check(moving > cheap, "going through a slow split at a human's pace beats waiting before it");
+    check(std::abs(paying.hopeless(slow) - still / (1 - paying.gamma)) < 1e-3f, "being stuck costs what waiting does");
     return failed > 0 ? 1 : 0;
 }

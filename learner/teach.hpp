@@ -67,6 +67,11 @@ struct Teach {
             met[size_t(b)] += LEARN * (float(matched) - met[size_t(b)]);
         }
     }
+    // how often the net is slower than the quickest human here; no try ever completes the split at the top
+    float slow(float left) const {
+        const size_t b = size_t(left / split);
+        return b > 0 && b < met.size() ? 1 - met[b] : 0.0f;
+    }
     // 1 in the pose of the best teacher, 0.61 with the pot 1 m off, 0.37 with the head 1 m off
     // a split lets go as the net learns it, and is free once half its tries are as quick as the quickest human
     float near(const Pose &p, float left) const {
