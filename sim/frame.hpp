@@ -314,7 +314,7 @@ inline void sync_transforms(Game &g, int from) {
 }
 
 // Simulate's write-back, Update (CraneMove, cursor), LateUpdate (Teleporter, Hub); Mecanim moves Hub z after the
-// opening
+// opening; `hub_z_moved` is for a hand that is not animated, since the animation shows by itself when z holds
 inline void late_update(Game &g, bool hub_z_moved = true) {
     ++g.frame;
     const double sine = static_cast<float>(std::sin(static_cast<double>(time_at(g.frame))));
@@ -345,7 +345,8 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
     }
     const F4 hub_at = world_position(g.h, 2);
     float hub_z = g.hub_z;
-    if (g.hand.animation != nullptr && g.frame >= g.hand.from) {
+    const bool animated = g.hand.animation != nullptr && g.frame >= g.hand.from;
+    if (animated) {
         const HubAnimation &a = *g.hand.animation;
         const auto *slider = static_cast<const b2PrismaticJoint *>(g.slider->joint);
         const Vec2 place =
@@ -353,7 +354,7 @@ inline void late_update(Game &g, bool hub_z_moved = true) {
                        slider->GetLowerLimit(), slider->GetUpperLimit(), g.h.local[2].rot);
         hub_z = hand_z(a, g.hand.breath[g.frame], place, nearest_spline_z(a, {hub_at.x, hub_at.y}));
     }
-    const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, hub_z, 0.0F}) || hub_z_moved;
+    const bool hub_moved = set_position(g.h, 2, {hub_at.x, hub_at.y, hub_z, 0.0F}) || (!animated && hub_z_moved);
     if (teleported || hub_moved) {
         sync_transforms(g, teleported ? 1 : 2);
     }

@@ -680,7 +680,7 @@ WORLD_INLINE float32 hub_z(const Level &lv, const FrameLevel &fl, const World &w
                        goi::nearest_spline_z(*fl.hand.animation, {hub.x, hub.y}));
 }
 
-// everything after b2World::Step; hub z's animation always counts as moved, as after the opening
+// everything after b2World::Step; hub z counts as moved on every frame without the animation, as after the opening
 WORLD_INLINE void frame_end(const Level &lv, const FrameLevel &fl, World &w, Frame &f, b2Vec2 cursorBefore) {
     using namespace goi;
     reset_move(lv, w, fl.chain[0], f.cursor), reset_move(lv, w, fl.crane, f.crane);
@@ -711,7 +711,10 @@ WORLD_INLINE void frame_end(const Level &lv, const FrameLevel &fl, World &w, Fra
         sync(fl.chain[0], f.h.local[0].pos.x, f.h.local[0].pos.y);
     }
     const F4 hub = world_position(f.h, 2);
-    set_position(f.h, 2, {hub.x, hub.y, hub_z(lv, fl, w, f, hub), 0.0F});
+    const bool animated = fl.hand.animation && f.frame >= fl.hand.from;
+    if (!set_position(f.h, 2, {hub.x, hub.y, hub_z(lv, fl, w, f, hub), 0.0F}) && animated && !teleported) {
+        return;
+    }
     for (int k = teleported ? 1 : 2; k < CHAIN_BODIES; ++k) {
         const int at = fl.chain[k];
         const F4 p = world_position(f.h, k);

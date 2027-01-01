@@ -157,6 +157,13 @@ endforeach()
 add_test(NAME frame_world_gate_scene COMMAND frame_world_gate ${CMAKE_SOURCE_DIR}/recs/scene.bin ${CMAKE_SOURCE_DIR}/recs/curves.bin 0)
 set_tests_properties(frame_world_gate_scene PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT HAND=${CMAKE_SOURCE_DIR}/recs/hub/hub.bin)
 
+# 321 frames of the real game round a hand height that holds for one frame, 5,200 actions into a climb
+add_executable(climb_gate tests/climb_gate.cpp)
+target_link_libraries(climb_gate PRIVATE goi_compact)
+add_test(NAME climb_gate COMMAND climb_gate recs/gate_caps/h0.bin recs/frames/long1 2177 5200
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(climb_gate PROPERTIES SKIP_RETURN_CODE 77)
+
 # vector lanes as wide as the machine that builds; -ffp-contract=off keeps FMA out of the wider instruction sets too
 add_library(goi_lanes INTERFACE)
 target_include_directories(goi_lanes INTERFACE learner)
