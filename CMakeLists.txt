@@ -217,6 +217,12 @@ foreach(tool follow search explore)
     target_link_libraries(${tool}_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
 endforeach()
 
+# a climb saved at any number of actions a second can be read a step at a time
+add_executable(rewards learner/rewards.cpp)
+target_include_directories(rewards PRIVATE backends/cpu)
+target_compile_definitions(rewards PRIVATE HOLD_FRAMES=1)
+target_link_libraries(rewards PRIVATE goi_lanes goi_learner Threads::Threads)
+
 add_executable(starts_gate tests/starts_gate.cpp)
 target_include_directories(starts_gate PRIVATE backends/cpu)
 target_link_libraries(starts_gate PRIVATE goi_lanes goi_learner Threads::Threads)

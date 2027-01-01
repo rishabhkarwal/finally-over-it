@@ -417,6 +417,14 @@ tools/behind --than <other>.ghost <climb>.ghost
 
 Each can be a `.ghost`, or a `.moves` with its `.pot` beside it.
 
+**See what the trainer pays for it.** This plays climbs in the simulator with a run's settings, draws each part of the reward on every game step, and lists payments that look wrong. Build it once with `cmake --build build --target rewards`:
+
+```sh
+tools/rewards <run dir> <climb.moves> ...
+```
+
+The climbs need not come from that run, so you can compare the network with a human or with an older climb. The graphs go to `run_logs/rewards`.
+
 **Check that a climb is fair.** This looks for parts of the climber inside rock or passing through it:
 
 ```sh

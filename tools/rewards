@@ -1,0 +1,189 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12,<3.15"
+# dependencies = ["matplotlib>=3.9", "numpy>=2"]
+# ///
+"""draw what the trainer would pay for climbs, game step by game step, and list the odd payments
+
+usage: tools/rewards [--start <start.bin>] [--out <folder>] <run dir> <climb.moves>...
+the run gives the settings and what its net has learnt; the climbs need not be its own
+writes <out>/<climb>.png and .csv for each climb, and <out>/all.png with every climb's lead; times are about official
+"""
+
+import argparse
+import pathlib
+import subprocess
+import tempfile
+
+import matplotlib
+
+matplotlib.use("agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OPENING = 656 / 120  # the game's timer at the first step
+AFTER = 60  # steps added to each climb, since many files stop at the win
+LEAP = 3.0  # m of route in one step; a pot at full speed covers about 0.3
+JUMP = 0.15  # human seconds in one step, which lasts 0.008
+FLIP = 0.5  # pose pay in one step
+LOST = 0.05  # human seconds of ground that a stretch off the paths goes without
+WIDE, NONE = 4, 8  # m off the paths where ground begins to pay less, and pays nothing (WIDE in the settings)
+INK, SOFT, GRID = "#191919", "#666666", "#e4e4e4"
+HUES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+
+def price(run: str, start: str, out: pathlib.Path, climbs: list[pathlib.Path]) -> None:
+    """have build/rewards play the climbs and write a table for each"""
+    with tempfile.TemporaryDirectory() as folder:
+        longer = []
+        for climb in climbs:
+            moves = np.fromfile(climb, "<f4").reshape(-1, 2)
+            longer.append(pathlib.Path(folder) / climb.name)
+            np.concatenate([moves, np.repeat(moves[-1:], AFTER, 0)]).tofile(longer[-1])
+        subprocess.run([ROOT / "build/rewards", run, start, out, *longer], check=True)
+
+
+def stretches(mask: np.ndarray, apart: int = 1) -> list[tuple[int, int]]:
+    """return the first and last step of each run of True, joining runs less than `apart` steps from each other"""
+    at = np.flatnonzero(mask)
+    if not len(at):
+        return []
+    return [(int(part[0]), int(part[-1])) for part in np.split(at, np.flatnonzero(np.diff(at) > apart) + 1)]
+
+
+def odd(t: np.ndarray) -> list[tuple[int, int, str]]:
+    """return the odd payments as first step, last step and what is odd"""
+    found = []
+    leap = np.diff(t["route"], prepend=t["route"][0])
+    for a, b in stretches(leap > LEAP):
+        metres = leap[a : b + 1].sum()
+        found.append((a, b, f"route jumps {metres:.0f} m, paid {t['metres'][a : b + 1].sum():.1f}"))
+    # the win brings all that is left, so the last step is no jump
+    jump = t["human"] > JUMP
+    jump[-1] = False
+    for a, b in stretches(jump):
+        found.append((a, b, f"{t['human'][a : b + 1].sum():.2f} human s in {b - a + 1} step(s)"))
+    for a, b in stretches(t["unpaid"] > 1e-4, 60):
+        if (lost := t["unpaid"][a : b + 1].sum()) > LOST:
+            found.append(
+                (a, b, f"{lost:.2f} human s unpaid, up to {t['off_path'][a : b + 1].max():.1f} m off the paths")
+            )
+    for a, b in stretches(t["ends"] != "-", 60):
+        found.append((a, b, f"the trainer would end the try: {t['ends'][a]}"))
+    return sorted(found)
+
+
+def lead(t: np.ndarray) -> np.ndarray:
+    """return the seconds the climb is ahead of the quickest human at each step"""
+    return np.cumsum(t["human"] + t["unpaid"]) - t["s"]
+
+
+def panel(ax: plt.Axes, title: str) -> None:
+    ax.set_title(title, loc="left", color=INK, fontsize=12, pad=8)
+    ax.spines[:].set_visible(False)
+    ax.grid(axis="y", color=GRID, linewidth=1)
+    ax.set_axisbelow(True)
+    ax.tick_params(colors=SOFT, length=0, pad=6)
+    ax.margins(x=0)
+
+
+def draw(name: str, t: np.ndarray, places: list[tuple[int, int, str]], out: pathlib.Path) -> None:
+    """one climb: its lead, each part of its pay and its distance from the paths, over time"""
+    x = t["s"] + OPENING
+    fig, axes = plt.subplots(6, 1, figsize=(15, 17), sharex=True, height_ratios=[3, 2, 2, 2, 2, 2])
+    panels = [
+        ("Seconds ahead of the quickest human", lead(t)),
+        ("Paid for new ground in human seconds, each step (PACE_PAY)", t["ground"]),
+        ("Paid for new ground in metres, each step (METRE_PAY)", t["metres"]),
+        ("Paid for speed, each split (FAST_PAY)", t["split"]),
+        ("Paid for the teachers' poses, each step (POSE_PAY)", t["pose"]),
+        ("Metres from the nearest human path", t["off_path"]),
+    ]
+    for ax, (title, y) in zip(axes, panels, strict=True):
+        panel(ax, title)
+        for a, b, _ in places:
+            ax.axvspan(x[a] - 0.06, x[b] + 0.06, color=GRID, linewidth=0, zorder=0)
+        ax.plot(x, y, color=HUES[0], linewidth=1.5)
+    axes[0].axhline(0, color=SOFT, linewidth=1)
+    for y, text in ((WIDE, "pays less"), (NONE, "pays nothing")):
+        axes[5].axhline(y, color=SOFT, linewidth=1.2, dashes=(4, 2.7))
+        axes[5].annotate(text, (x[0], y), xytext=(4, 7), textcoords="offset points", va="center", color=INK)
+    axes[5].set_ylim(0, max(NONE + 2, t["off_path"].max() * 1.05))
+    axes[5].set_xlabel("Official time, seconds", color=SOFT)
+    # places close together share a label, so the numbers stay readable
+    groups: list[list[int]] = []
+    for k, (a, _, _) in enumerate(places):
+        if groups and x[a] - x[places[groups[-1][0]][0]] < 1.2:
+            groups[-1].append(k)
+        else:
+            groups.append([k])
+    for group in groups:
+        text = f"{group[0] + 1}" + (f"-{group[-1] + 1}" if len(group) > 1 else "")
+        place = (x[places[group[0]][0]], 0)
+        axes[0].annotate(text, place, xycoords=("data", "axes fraction"), xytext=(2, 6), textcoords="offset points",
+                         color=SOFT, fontsize=9)  # fmt: skip
+    fig.suptitle(f"{name}: about {x[-1]:.2f} s, paid {t['total'].sum():.1f}", x=0.01, ha="left", color=INK, fontsize=16)
+    fig.tight_layout(rect=(0, 0, 1, 0.985))
+    fig.savefig(out / f"{name}.png", dpi=110, facecolor="white")
+    plt.close(fig)
+
+
+def draw_all(tables: dict[str, np.ndarray], out: pathlib.Path) -> None:
+    """every climb's lead at the same places, so they can be compared"""
+    fig, ax = plt.subplots(figsize=(15, 8))
+    panel(ax, "Seconds ahead of the quickest human, by how many human seconds of the way are done")
+    ends = []
+    for k, (name, t) in enumerate(tables.items()):
+        ahead = lead(t)
+        ax.plot(np.cumsum(t["human"] + t["unpaid"]), ahead, color=HUES[k], linewidth=2, label=name)
+        ends.append((float(ahead[-1]), name, HUES[k]))
+    ax.set_xlabel("Human seconds of the way done", color=SOFT)
+    ax.axhline(0, color=SOFT, linewidth=1)
+    low, high = ax.get_ylim()
+    at = -np.inf
+    for y, name, hue in sorted(ends):
+        at = max(y, at + (high - low) / 28)
+        ax.annotate(f"{name} {y:+.1f}", (1, at), xycoords=("axes fraction", "data"), xytext=(18, 0),
+                    textcoords="offset points", va="center", color=INK, annotation_clip=False)  # fmt: skip
+        ax.annotate("●", (1, at), xycoords=("axes fraction", "data"), xytext=(6, 0), textcoords="offset points",
+                    va="center", color=hue, fontsize=9, annotation_clip=False)  # fmt: skip
+    fig.tight_layout()
+    fig.savefig(out / "all.png", dpi=110, facecolor="white")
+    plt.close(fig)
+
+
+def main() -> None:
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("run")
+    ask.add_argument("climbs", type=pathlib.Path, nargs="+")
+    ask.add_argument("--start", default=str(ROOT / "recs/start.bin"))
+    ask.add_argument("--out", type=pathlib.Path, default=ROOT / "run_logs/rewards")
+    a = ask.parse_args()
+    names = [climb.stem for climb in a.climbs]
+    if len(set(names)) < len(names) or "all" in names:
+        raise SystemExit("each climb needs a file name of its own, and not all.moves")
+    if len(names) > len(HUES):
+        raise SystemExit(f"at most {len(HUES)} climbs at a time")
+    a.out.mkdir(parents=True, exist_ok=True)
+    price(a.run, a.start, a.out, a.climbs)
+    tables = {n: np.genfromtxt(a.out / f"{n}.csv", delimiter=",", names=True, dtype=None, encoding=None) for n in names}
+    for name, t in tables.items():
+        parts = sum(t[k].sum() for k in ("ground", "metres", "time", "split", "pose", "win"))
+        if abs(parts - t["total"].sum() - t["owed"][-1]) > 0.01:
+            raise SystemExit(f"{name}: the parts of the reward do not add up to what was paid")
+        places = odd(t)
+        draw(name, t, places, a.out)
+        gained, flips = t["pose"][t["pose"] > 0].sum(), int((np.abs(t["pose"]) > FLIP).sum())
+        print(f"{name}: about {t['s'][-1] + OPENING:.2f} s official, paid {t['total'].sum():.1f}")
+        print("  " + ", ".join(f"{k} {t[k].sum():+.1f}" for k in ("ground", "metres", "time", "split", "pose", "win")))
+        print(f"  pose pay goes up {gained:.0f} and down {gained - t['pose'].sum():.0f}, {flips} steps over {FLIP}")
+        for k, (first, _, what) in enumerate(places, 1):
+            print(f"  {k:3}  {t['s'][first] + OPENING:6.2f} s  at ({t['x'][first]:.0f}, {t['y'][first]:.0f})  {what}")
+    if len(tables) > 1:
+        draw_all(tables, a.out)
+    print(f"graphs and tables are in {a.out}")
+
+
+if __name__ == "__main__":
+    main()
