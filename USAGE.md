@@ -436,7 +436,7 @@ The file needs a few moves after the win; [Settings](#settings) shows how to add
 ## 4. Search
 
 > [!NOTE]
-> The searches don't know about the human limits, so their climbs may need a hand no person has. I didn't use them for the 57.10 s climb.
+> Both searches keep to the human limits the network trained with, read from the `settings.txt` beside it. Without that file there are no limits. The explorer doesn't check that the climb it starts from keeps to them. I used neither for the 57.10 s climb.
 
 Search finds faster climbs than the network plays by itself. Both searches need a trained network to suggest moves. Build them first, here for an NVIDIA GPU:
 
@@ -448,7 +448,7 @@ export CLOCK=2177 BREATH_AT=4.83817768
 
 On an Apple GPU, use `backends/metal/build.sh` with the same `DEFS`, and `build/metal_search` and `build/metal_explore` below. `cmake --build build --target search_cpu explore_cpu` builds them for the processor, for networks with 30 actions a second and 256 inputs. Use fewer worlds there, such as 256.
 
-**Beam search** starts from nothing but the network. It plays many climbs side by side and keeps the ones ahead. It takes a few minutes:
+**Beam search** starts from nothing but the network. It plays many climbs side by side and keeps the ones ahead. It takes a few minutes. It compares them every 3 actions; `-DSEARCH_WINDOW=12` in `DEFS` changes that:
 
 ```sh
 build/search_gpu <ppo.bin> 16384 fast.moves fast.pot recs/start.bin

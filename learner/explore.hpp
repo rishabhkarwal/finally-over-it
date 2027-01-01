@@ -69,6 +69,9 @@ template <class Learner> int explore_main(int argc, char **argv) {
         return read;
     };
     const std::vector<b2Vec2> known = read_moves(argv[2]);
+    Settings set = settings_of(argv[1]); // the hand the net trained with, unless the environment says otherwise
+    set.built(HOLD, MOUSE, VIEW);
+    const HumanHand human = human_hand(set);
 
     std::vector<Node> nodes;
     std::vector<b2Vec2> moves;
@@ -147,6 +150,7 @@ template <class Learner> int explore_main(int argc, char **argv) {
                 env.save({{0, cell->state.get()}}), on_climb.push_back({key, s}), cell->pinned = true;
             }
             if (s < best) {
+                hand_at(env.hands(), human, known, size_t(s));
                 std::fill_n(env.mouse(), 64, known[size_t(s)]), env.step(HOLD);
             }
         }
@@ -161,6 +165,7 @@ template <class Learner> int explore_main(int argc, char **argv) {
             int node = 0, sooner = 0;
             for (int s = 1; s <= int(way.size()); ++s) {
                 const b2Vec2 &move = way[size_t(s) - 1];
+                hand_at(env.hands(), human, way, size_t(s) - 1);
                 std::fill_n(env.mouse(), 64, move), env.step(HOLD);
                 const View &v = env.views()[0];
                 if (v.offRoute < 0.0f || env.overflow()[0] || ruled_out(v)) {
@@ -298,7 +303,8 @@ template <class Learner> int explore_main(int argc, char **argv) {
                     }
                     m = push[t];
                 }
-                env.mouse()[t].Set(std::clamp(m.x, -4.0f, 4.0f) * MOUSE, std::clamp(m.y, -4.0f, 4.0f) * MOUSE);
+                const float want[2] = {m.x, m.y};
+                env.mouse()[t] = human.move(env.hands() + t * HAND, human.wanted(want, MOUSE), HOLD);
                 if (!dead[t]) {
                     since[t * size_t(leg_length) + size_t(count[t]++)] = env.mouse()[t];
                 }
