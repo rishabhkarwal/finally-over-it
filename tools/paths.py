@@ -3,12 +3,14 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy>=2", "scipy>=1.14"]
 # ///
-"""join human climbs into recs/paths.bin: the way up from every place, and the human seconds left from there
+"""join human climbs into a map: the way up from every place, and the human seconds left from there
 
-usage: tools/paths.py <climb.moves | trace.npz>...
+usage: tools/paths.py [--pace <climb>] [--out <map.bin>] <climb.moves | trace.npz>...
 a climb needs its .pot beside it; one climb alone makes a map too
+the seconds left are those of the best parts of all the climbs, or with --pace those of that climb alone
 """
 
+import argparse
 import pathlib
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -19,6 +21,7 @@ from level import RECS, outlines
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 
 STEPS = 120  # physics steps a second
 TOP = 467.0  # metres up, where the climb is won
@@ -121,6 +124,33 @@ def join(paths: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return points, speed, dijkstra(graph, indices=ends[won], min_only=True)
 
 
+def retime(path: np.ndarray, pace: np.ndarray) -> np.ndarray:
+    """return the seconds the climb `pace` has left at each point of a path, spread by time where the two part"""
+    close = cdist(path[:, 1:], pace[:, 1:])
+    for k in np.flatnonzero((close < JOIN).any(1)):
+        by = np.flatnonzero(close[k] < JOIN)
+        close[k, by[~clear(path[k, 1:], pace[by, 1:])]] = JOIN
+    # the longest line of meetings in the same order on both, since a climb passes some places twice
+    good = np.maximum(JOIN - close, 0)
+    total = np.zeros((len(path) + 1, len(pace) + 1))
+    for k, worth in enumerate(good):
+        total[k + 1, 1:] = np.maximum.accumulate(np.maximum(total[k, 1:], total[k, :-1] + worth))
+    k, by, met = len(path), len(pace), []
+    while k and by:
+        if total[k, by] == total[k - 1, by]:
+            k -= 1
+        elif total[k, by] == total[k, by - 1]:
+            by -= 1
+        else:
+            k, by = k - 1, by - 1
+            met.append((k, by))
+    met = [(0, 0), *met[::-1]] if met[-1][0] else met[::-1]
+    if met[-1][0] < len(path) - 1 and path[-1, 2] > TOP:
+        met.append((len(path) - 1, len(pace) - 1))
+    at, by = np.array(met).T
+    return pace[-1, 0] - np.interp(path[:, 0], path[at, 0], pace[by, 0])
+
+
 def row(corner: np.ndarray, wide: int, y: int, starts: np.ndarray, left: np.ndarray) -> list[np.ndarray]:
     """return the segments in clear sight of each cell of a row, the nearest first"""
     tree, cells = cKDTree(starts), []
@@ -140,10 +170,18 @@ def row(corner: np.ndarray, wide: int, y: int, starts: np.ndarray, left: np.ndar
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    paths = [thin(*load(name)) for name in sys.argv[1:]]
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("climbs", nargs="+")
+    ask.add_argument("--pace")
+    ask.add_argument("--out", type=pathlib.Path, default=RECS / "paths.bin")
+    a = ask.parse_args()
+    paths = [thin(*load(name)) for name in a.climbs]
     points, speed, left = join(paths)
+    if a.pace:
+        pace = thin(*load(a.pace))
+        if pace[-1, 2] <= TOP:
+            sys.exit(f"{a.pace} does not reach the top")
+        left = np.concatenate([retime(p, pace) for p in paths])
     ends = np.cumsum([len(p) for p in paths]) - 1
     first = np.setdiff1d(np.flatnonzero(np.isfinite(left)), ends)
     first = first[np.isfinite(left[first + 1])]
@@ -155,13 +193,13 @@ def main() -> None:
         cells = [cell for one in rows for cell in one]
     segments = np.c_[points[first], left[first], points[first + 1], left[first + 1], speed[first]].astype("<f4")
     begins = np.cumsum([0] + [len(c) for c in cells])
-    with open(RECS / "paths.bin", "wb") as f:
+    with open(a.out, "wb") as f:
         f.write(np.array([len(first), wide, high, begins[-1]], "<i4").tobytes())
         f.write(np.array([*corner, CELL, REACH], "<f4").tobytes())
         f.write(segments.tobytes() + begins.astype("<i4").tobytes() + np.concatenate(cells).astype("<i4").tobytes())
-    for name, p, end in zip(sys.argv[1:], paths, ends, strict=True):
+    for name, p, end in zip(a.climbs, paths, ends, strict=True):
         begin = end - len(p) + 1
-        print(f"{name}: {p[-1, 0] - p[0, 0]:.2f} s, {left[begin] - left[end]:.2f} s with the best parts of all")
+        print(f"{name}: {p[-1, 0] - p[0, 0]:.2f} s, {left[begin] - left[end]:.2f} s on the map")
 
 
 if __name__ == "__main__":
