@@ -252,25 +252,35 @@ void learns() {
     std::filesystem::remove(path);
 }
 
-// smoothed draws are still plain normal ones, and carry over as much as asked
+// what is played carries over as much as asked, while what is learnt holds only the fresh draw
 void smooths() {
     constexpr int N = 20000;
     goi::Ppo ppo({.inputs = 1, .actions = 1, .hidden = 8, .smooth = 0.7F}, 5);
     const std::vector<float> outputs(std::size_t{N} * 2, 0.0F);
-    std::vector<float> noise(N), action(N), logp(N);
+    std::vector<float> noise(std::size_t{N} * 2), action(N), logp(N);
     for (int s = 0; s < 30; s++) {
         ppo.sample(outputs.data(), N, action.data(), logp.data(), false, ppo.rng, noise.data());
     }
+    // without a draw, `logp` is the spread and the constant of a normal's density
+    ppo.sample(outputs.data(), 1, action.data(), logp.data(), true, ppo.rng);
+    const double size = std::exp(-logp[0] - 0.9189385);
     const std::vector<float> before = noise;
     ppo.sample(outputs.data(), N, action.data(), logp.data(), false, ppo.rng, noise.data());
     double square = 0;
     double shared = 0;
-    for (int i = 0; i < N; i++) {
-        square += noise[i] * noise[i] / N;
-        shared += noise[i] * before[i] / N;
+    double learnt = 0;
+    double apart = 0;
+    for (std::size_t i = 0; i < N; i++) {
+        const double played = (action[i] + noise[i * 2 + 1]) / size;
+        square += played * played / N;
+        shared += played * before[i * 2] / N;
+        learnt += action[i] / size * before[i * 2] / N;
+        apart = std::max(apart, std::abs(played - noise[i * 2]));
     }
     expect(std::abs(square - 1) < 0.04, "smoothed noise keeps its size", square);
     expect(std::abs(shared - 0.7) < 0.04, "and carries over", shared);
+    expect(std::abs(learnt) < 0.04, "but not in the action that is learnt from", learnt);
+    expect(apart < 1e-5, "and the noise kept is the noise played", apart);
 }
 
 } // namespace

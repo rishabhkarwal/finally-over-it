@@ -45,7 +45,7 @@ constexpr int STRETCH = 5;          // bins, 20 m of route; with STARTS every st
 template <class Learner> struct Eyes {
     static constexpr bool SHARED_VIEWS = requires(Learner l, goi::Rollout r) { l.act_on(0, nullptr, 0, 0, 0, 0, r); };
     std::vector<float> raw, x, some;
-    std::vector<float> noise; // each world's last draw, empty when draws have nothing to do with each other
+    std::vector<float> noise; // four a world, as `Ppo::sample` keeps them; empty when draws are all fresh
     const float *pack(const Env &env, int n) {
         raw.resize(size_t(n) * VIEW);
         goi::in_blocks(n, [&](int from, int to, int) {
@@ -57,7 +57,7 @@ template <class Learner> struct Eyes {
     }
     // worlds [from, from + n) of one part; a learner without act_on has one part, which is every world
     void act(Learner &ppo, const Env &env, int part, int step, int from, int n, goi::Rollout &r) {
-        float *last = noise.empty() ? nullptr : &noise[size_t(from) * 2];
+        float *last = noise.empty() ? nullptr : &noise[size_t(from) * 4];
         if constexpr (SHARED_VIEWS) {
             ppo.act_on(part, env.raw(), VIEW_STRIDE, step, from, n, r, last);
         } else {
@@ -201,7 +201,7 @@ template <class Learner> int train(int argc, char **argv) {
     env.restore(restart), env.step(0), first.v = env.views()[0];
     Eyes<Learner> eyes;
     if (set.smooth > 0) {
-        eyes.noise.resize(size_t(n) * 2);
+        eyes.noise.resize(size_t(n) * 4);
     }
     std::printf("seed %d\n", set.seed);
     std::printf("start: progress %.1f, %d inputs, %zu parameters\n", double(first.v.progress), VIEW, ppo.params.size());
@@ -371,8 +371,11 @@ template <class Learner> int train(int argc, char **argv) {
                     }
                 }
                 for (int t = from; t < to; ++t) {
-                    const float *a = &r.action[(at + size_t(t)) * 2];
-                    env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, human.wanted(a, MOUSE), HOLD);
+                    std::array a = {r.action[(at + size_t(t)) * 2], r.action[(at + size_t(t)) * 2 + 1]};
+                    if (!eyes.noise.empty()) {
+                        a[0] += eyes.noise[size_t(t) * 4 + 1], a[1] += eyes.noise[size_t(t) * 4 + 3];
+                    }
+                    env.mouse()[t] = human.move(env.hands() + size_t(t) * HAND, human.wanted(a.data(), MOUSE), HOLD);
                 }
                 const Clock::time_point sim = Clock::now();
                 env.step(part, HOLD);

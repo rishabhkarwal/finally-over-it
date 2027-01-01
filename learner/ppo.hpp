@@ -332,8 +332,9 @@ class Ppo {
         sample(outputs_.data(), n, action, logp, greedy, rng, noise);
         values(x, n, value);
     }
-    // draws actions from n rows of policy outputs; with `noise`, the last draw of each, part of it carries over
-    // `logp` leaves that out: each draw alone is still a plain normal one, and mild smoothing trains well this way
+    // draws actions from n rows of policy outputs
+    // `noise` holds two numbers an action: the noise carried over, and what to add to the action before playing it
+    // the action itself holds only the fresh draw, since that is all the policy chose at this step
     void sample(const float *outputs, int n, float *action, float *logp, bool greedy, std::mt19937_64 &random,
                 float *noise = nullptr) const {
         std::normal_distribution<float> normal;
@@ -342,12 +343,13 @@ class Ppo {
             const float *y = outputs + static_cast<std::size_t>(i) * policy.out;
             float lp = 0;
             for (int a = 0; a < config.actions; a++) {
-                float z = greedy ? 0.0F : normal(random);
-                if (noise != nullptr) {
-                    float &last = noise[i * config.actions + a];
-                    z = last = config.smooth * last + fresh * z;
-                }
+                const float z = greedy ? 0.0F : normal(random);
                 const float spread = log_std(y[config.actions + a]);
+                if (noise != nullptr) {
+                    float *carried = noise + static_cast<std::ptrdiff_t>(i * config.actions + a) * 2;
+                    carried[0] = config.smooth * carried[0] + fresh * z;
+                    carried[1] = (carried[0] - z) * std::exp(spread);
+                }
                 action[i * config.actions + a] = y[a] + z * std::exp(spread);
                 lp -= 0.5F * z * z + spread + HALF_LOG_TWO_PI;
             }
