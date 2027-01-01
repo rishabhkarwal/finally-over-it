@@ -92,9 +92,9 @@ The [usage guide](USAGE.md#2-train) has slower machines.
 ## Build
 
 > [!IMPORTANT]
-> Training needs data from your own copy of the game, version 1.5861 for macOS. `tools/extract` reads it from the game's files. It looks in Steam's usual folder on a Mac; anywhere else, give it the game's folder.
+> Training needs data from your own copy of the game, version 1.5861 for macOS, Windows or Linux. `tools/extract` finds it in your Steam libraries and reads it from the game's files; for a copy anywhere else, give it the game's folder.
 >
-> Playing in the real game also needs the game's memory offsets, which aren't included, so you need to find them yourself. `tools/native.example.json` lists the ones to fill in.
+> Recording the game's memory for the tests also needs its offsets, which aren't included, so you need to find them yourself. `tools/native.example.json` lists the ones to fill in. Training and playing don't need them.
 
 Runs on macOS and Linux. Needs CMake 3.28 or later, Ninja, a C++20 compiler and a BLAS library, and [uv](https://docs.astral.sh/uv/) for `tools/extract`. Training on an NVIDIA GPU also needs CUDA and clang.
 
