@@ -216,7 +216,7 @@ template <class Learner> int train(int argc, char **argv) {
     if (!set.climb.empty()) {
         known = follow(c, first, set.climb, human, nullptr), starts.pace = known.reached, starts.add(known);
         std::printf("racing a climb of %.2f s\n", double(pace.back()) * HOLD / 120.0);
-        reward.cost = 0.01f;
+        reward.cost = 0.3f * reward.second;
     }
     if (starts.along) {
         std::istringstream names(set.starts);
@@ -414,7 +414,7 @@ template <class Learner> int train(int argc, char **argv) {
                             ? reward.pace_pay * human_s + (higher ? set.metre_pay * (v.progress - best[i]) : 0.0f)
                         : !higher      ? 0.0f
                         : pace.empty() ? 0.1f * (v.progress - best[i])
-                                       : 0.05f * (starts.pace_at(v.progress) - starts.pace_at(best[i]));
+                                       : 1.5f * reward.second * (starts.pace_at(v.progress) - starts.pace_at(best[i]));
                     haul.covered += double(human_s / reward.second);
                     const bool fresh = reward.map ? !bad && !gone && trial.best < left : higher;
                     still[i] = fresh ? 0 : still[i] + 1;
