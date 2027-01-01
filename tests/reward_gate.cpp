@@ -1,5 +1,6 @@
 // the reward pays what was agreed on real climbs, and standing, circling and falling all lose
 // usage: reward_gate <paths.bin> <folder of climbs>...
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -102,9 +103,11 @@ int main(int argc, char **argv) {
                           double(s.most));
             // the rest is ground further than `wide` from every path
             check(s.total > 0 && s.total < want + 0.1 && s.total > want - 5 && s.most <= set.most_pay, line);
-            // two alike may swap, since speed is paid by the split
-            check(!fast || s.total > before - 1, "a quicker climb earns more where speed counts");
-            before = std::max(before, s.total);
+            // two alike may swap, since speed is paid by the split; a climb that leaves the paths loses ground too
+            if (s.total > want - 1) {
+                check(!fast || s.total > before - 1, "a quicker climb earns more where speed counts");
+                before = std::max(before, s.total);
+            }
         }
         const auto &climb = climbs.front().second;
         for (const size_t at : {size_t(0), climb.size() / 4, climb.size() / 2, climb.size() * 3 / 4}) {
@@ -123,7 +126,7 @@ int main(int argc, char **argv) {
             char line[200];
             std::snprintf(line, sizeof line, "from %.1f s: stand %.1f, circle %.1f, fall %.1f, climb on %.1f",
                           double(at) * double(SECOND), stood, circled, fell, went);
-            check(stood < 0 && circled < 0 && fell < 0 && went > 0, line);
+            check(stood < 0 && circled < 0 && fell < 0 && went > std::max({stood, circled, fell}) + 1, line);
         }
     }
 

@@ -75,7 +75,7 @@ struct Reward {
         t.split += human, t.ahead += human - second;
         if (t.split >= split) {
             paid.split = int(t.from / split), paid.matched = t.ahead >= 0;
-            saved = fast_pay * std::max(t.ahead, 0.0f), t.ahead = t.split = 0, t.from = t.best;
+            saved = fast_pay * t.ahead, t.ahead = t.split = 0, t.from = t.best;
         }
         t.owed += ground + saved;
         const float now = map && !over ? std::min(t.owed, most_pay) : t.owed;
