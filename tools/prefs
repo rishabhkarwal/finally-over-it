@@ -1,29 +1,56 @@
 #!/usr/bin/env python3
-"""keep, put back or change the game's own settings, its PlayerPrefs, on macOS and Linux
+"""keep, put back or change the game's own settings, its PlayerPrefs, on macOS, Linux and Windows
 
 usage: tools/prefs save <file> | tools/prefs restore <file> | tools/prefs set <name> <whole number>
+REG="wine reg" or REG=reg.exe is for the Windows game, which keeps them in the registry
 """
 
+import os
 import plistlib
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 MAC = sys.platform == "darwin"
 DOMAIN = "net.Foddy.GettingOverIt"
 LINUX = Path.home() / ".config/unity3d/Bennett Foddy/Getting Over It/prefs"
+REG = os.environ.get("REG", "").split()
+KEY = r"HKCU\Software\Bennett Foddy\Getting Over It"
 EMPTY = b'<unity_prefs version_major="1" version_minor="1">\n</unity_prefs>\n'
 
 
 def read() -> bytes:
     """the settings now; the same as no settings if the game never ran"""
+    if REG:
+        found = subprocess.run([*REG, "query", KEY], capture_output=True).returncode == 0
+        return registry("export") if found else b""
     if MAC:
         return subprocess.run(["defaults", "export", DOMAIN, "-"], check=True, capture_output=True).stdout
     return LINUX.read_bytes() if LINUX.exists() else EMPTY
 
 
+def registry(what: str, data: bytes = b"") -> bytes:
+    """`reg import` of `data`, or the bytes `reg export` writes"""
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder, "prefs.reg")
+        file.write_bytes(data)
+        # by its bare name, since a path that starts with / reads as an option
+        command = [*REG, what, file.name] if what == "import" else [*REG, what, KEY, file.name, "/y"]
+        done = subprocess.run(command, cwd=folder, capture_output=True)
+        if done.returncode:
+            sys.exit(f"cannot {what} the game's registry settings: {done.stderr.decode(errors='replace')}")
+        return file.read_bytes()
+
+
 def write(data: bytes) -> None:
+    if REG:
+        # an import only adds, so what the run added goes first
+        subprocess.run([*REG, "delete", KEY, "/f"], capture_output=True)
+        if data:
+            registry("import", data)
+        return
     if MAC:
         subprocess.run(["defaults", "import", DOMAIN, "-"], check=True, input=data)
         return
@@ -32,6 +59,8 @@ def write(data: bytes) -> None:
 
 
 def put(name: str, value: int) -> None:
+    if REG:
+        sys.exit("the Windows game's settings cannot be set one by one, so it cannot film")
     if MAC:
         subprocess.run(["defaults", "write", DOMAIN, name, "-int", str(value)], check=True)
         return
@@ -46,7 +75,7 @@ def restore(file: str) -> None:
     data = Path(file).read_bytes()
     write(data)
     now = read()
-    if not (plistlib.loads(now) == plistlib.loads(data) if MAC else now == data):
+    if not (plistlib.loads(now) == plistlib.loads(data) if MAC and not REG else now == data):
         sys.exit(f"prefs NOT restored; the copy is {file}")
     print("prefs restored")
 

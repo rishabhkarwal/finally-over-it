@@ -12,11 +12,25 @@
 # the film has both climbers' sounds, each quieter the further it is from the middle of the view
 # WIDTH=1280 HEIGHT=720 QUALITY=0 makes a quick film, to check the camera
 # INSTANCE=<n> is for tools/eval: it plays in that instance beside others, behind the other windows, and leaves the PlayerPrefs to the caller
+# an instance with the Windows game runs by itself in WSL2 and through Wine anywhere else
 # starts one instance, stops only that one, and puts the PlayerPrefs back as they were found
 set -u
 I=$HOME/goi_instances/instance_${INSTANCE:-2} PORT=$((9099 + ${INSTANCE:-2})) W=$(mktemp -d)
 GAME=GettingOverIt.x86_64
 [ "$(uname)" = Darwin ] && GAME=GettingOverIt.app/Contents/MacOS/GettingOverIt
+RUN=(./run_bepinex.sh) WINE=
+if [ -f "$I/GettingOverIt.exe" ]; then
+    GAME=GettingOverIt.exe
+    if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+        # the Windows game reads this side's files by this name
+        RUN=(./GettingOverIt.exe) REG=reg.exe GAME_ROOT=$(wslpath -w /)
+        export REG GAME_ROOT
+    else
+        WINE=1 RUN=(wine GettingOverIt.exe)
+        # a Wine folder of the instance's own, so its settings and processes are nobody else's
+        export REG="wine reg" WINEPREFIX=$I/wine WINEDLLOVERRIDES="winhttp=n,b" WINEDEBUG=-all
+    fi
+fi
 cd "$(dirname "$0")/.."
 if [ -n "${REPLAY:-}" ]; then
     [ -f "$REPLAY" ] && [ -f "${REPLAY%.moves}.pot" ] || { echo "REPLAY needs $REPLAY and ${REPLAY%.moves}.pot"; exit 1; }
@@ -45,6 +59,7 @@ restore() {
     trap '' INT TERM
     [ -n "$client" ] && kill "$client" 2>/dev/null
     pkill -f "$I/$GAME"
+    [ -n "$WINE" ] && wineserver -k
     # a run cut short may leave ffmpeg waiting for a game that never connected
     [ -n "$film" ] && [ "$code" != 0 ] && kill "$film" 2>/dev/null
     [ -n "$film" ] && wait "$film" && [ "$code" = 0 ] && {
@@ -64,7 +79,7 @@ trap 'exit 143' TERM
 if [ -n "${FILM:-}" ]; then
     python3 tools/film.py "${REPLAY%.moves}.ghost" run_logs/show/wr.ghost "$W/camera.bin" || exit 1
     export GOI_FILM=$W/camera.bin GOI_FILM_PORT=9190 GOI_FILM_SIZE=${WIDTH:-3840}x${HEIGHT:-2160} GOI_FILM_SOUND=$W/sound.wav
-    tools/prefs set Quality "${QUALITY:-5}"
+    tools/prefs set Quality "${QUALITY:-5}" || exit 1
     tools/prefs set MotionBlur 1
     tools/prefs set SubtitlesOn 0
     tools/prefs set CursorOn 0
@@ -83,7 +98,7 @@ else
     xrandr | awk '/\*/ {sub("x", " ", $1); print $1; exit}'
 fi)
 [ -n "${FILM:-}" ] && X=${GOI_FILM_SIZE%x*} Y=${GOI_FILM_SIZE#*x}
-(cd "$I" && exec nice -n $N ./run_bepinex.sh -screen-width $X -screen-height $Y -screen-fullscreen "${FULLSCREEN:-0}" >"$W/game.out" 2>&1) &
+(cd "$I" && exec nice -n $N "${RUN[@]}" -screen-width $X -screen-height $Y -screen-fullscreen "${FULLSCREEN:-0}" >"$W/game.out" 2>&1) &
 for _ in $(seq 90); do grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" 2>/dev/null && break; sleep 2; done
 grep -q 'waiting for a client' "$I/BepInEx/LogOutput.log" || { echo "the game never waited for a client; see $W/game.out"; exit 1; }
 [ "$(uname)" = Darwin ] && [ -n "${SHOW:-}${LIVE:-}" ] && [ -z "${FILM:-}${INSTANCE:-}" ] &&
