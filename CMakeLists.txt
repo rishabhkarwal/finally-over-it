@@ -211,6 +211,12 @@ add_executable(score_cpu learner/score.cpp)
 target_include_directories(score_cpu PRIVATE backends/cpu)
 target_link_libraries(score_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
 
+foreach(tool follow search explore)
+    add_executable(${tool}_cpu learner/${tool}.cpp)
+    target_include_directories(${tool}_cpu PRIVATE backends/cpu)
+    target_link_libraries(${tool}_cpu PRIVATE goi_lanes goi_learner Threads::Threads)
+endforeach()
+
 add_executable(starts_gate tests/starts_gate.cpp)
 target_include_directories(starts_gate PRIVATE backends/cpu)
 target_link_libraries(starts_gate PRIVATE goi_lanes goi_learner Threads::Threads)

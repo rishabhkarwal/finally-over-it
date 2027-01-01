@@ -23,6 +23,12 @@ class FlushSubnormals {
     uint64_t before_ = __builtin_arm_rsr64("fpcr");
 };
 
+#ifdef SURE
+constexpr const char *SHADERS = "build/goi_sure.metal";
+#else
+constexpr const char *SHADERS = "build/goi.metal";
+#endif
+
 struct Env {
     struct Stage {
         const char *name;
@@ -33,7 +39,7 @@ struct Env {
     static constexpr int CORES = -2; // the plan of the stage that the processor runs
     static constexpr int GROUP = 32, WORLD_BINS = 2 * (2 + (FC + 1) * (FC + 1) + Any::C + 1);
     int n, each; // worlds in all and in each part
-    Gpu g{slurp("build/goi.metal")};
+    Gpu g{slurp(SHADERS)};
     std::vector<id<MTLBuffer>> level, bound;
     std::vector<Stage> stages;
     id<MTLComputePipelineState> look;
@@ -160,6 +166,8 @@ struct Env {
             *s = {worlds()[t], frames()[t], views()[t]};
         }
     }
+    // the physics alone: the views come with the next step
+    void copy(int from, int to) { worlds()[to] = worlds()[from], frames()[to] = frames()[from]; }
     void step() {
         uint32 most = 0;
         for (int t = 0; t < n; ++t) {

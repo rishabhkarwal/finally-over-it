@@ -37,6 +37,10 @@ struct Env {
             *s = {world_[i], frame_[i], view_[i]};
         }
     }
+    // the physics alone: the views come with the next step
+    void copy(int from, int to) {
+        world_[size_t(to)] = world_[size_t(from)], frame_[size_t(to)] = frame_[size_t(from)];
+    }
 
   private:
     Cores cores_;

@@ -4,7 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 backends/common/box2d.sh
-python3 backends/metal/translate.py build/goi.metal backends/metal/pipeline.metal
+# the searches drop worlds the game would play from leftover memory, in the shaders too
+shaders=build/goi.metal
+if grep -q "^#define SURE" "backends/metal/$1.mm"; then
+    shaders=build/goi_sure.metal
+fi
+DEFS="${DEFS:-} $([ $shaders = build/goi.metal ] || echo -DSURE)" \
+    python3 backends/metal/translate.py $shaders backends/metal/pipeline.metal
 b=third_party/box2d/Box2D
 clang++ -std=c++20 -O3 -flto=thin -mcpu=native -fno-access-control -ffp-contract=off -fno-fast-math -fobjc-arc \
     -DNDEBUG -DACCELERATE_NEW_LAPACK ${DEFS:-} \

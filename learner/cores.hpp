@@ -63,3 +63,15 @@ class Cores {
     std::vector<RoutePoint> route_ = load_route();
     std::vector<std::unique_ptr<FrameGroup>> crew_;
 };
+
+// copies worlds over others, so that a search can branch from the ones it keeps
+// a kept world is never written to, so the copies cannot overtake each other
+template <class Env> void clone_all(Env &env, const std::vector<int> &parent) {
+    goi::in_blocks(env.n, [&](int from, int to, int) {
+        for (int t = from; t < to; ++t) {
+            if (const int p = parent[size_t(t)]; p != t) {
+                env.copy(p, t);
+            }
+        }
+    });
+}

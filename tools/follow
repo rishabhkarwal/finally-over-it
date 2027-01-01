@@ -6,10 +6,11 @@
 """find moves that take our climber along a climb traced by tools/trace, for the simulator and the game to play
 
 usage: CLOCK=<frame> BREATH_AT=<time> tools/follow <trace.npz> <climb.moves> <frames.bin> [<worlds>]
-needs an NVIDIA card and build/follow_gpu (backends/cuda/build.sh follow); writes <climb.pot> beside the moves
-HUMAN=0 keeps the moves to what a hand can do
+runs the program of the fastest hardware here that is built (USAGE.md says how); BACKEND=cuda|metal|cpu overrides it
+writes <climb.pot> beside the moves; HUMAN=0 keeps the moves to what a hand can do
 """
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -19,9 +20,10 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
 
-ACTIONS = 30  # a second, as in backends/cuda/follow.cu
+ACTIONS = 30  # a second, as in learner/follow.hpp
 ON = 4.0  # seconds the last speed goes on after the trace, since a trace may stop just short of the win
 WORLDS = 32768
+PROGRAMS = {"cuda": "follow_gpu", "metal": "metal_follow", "cpu": "follow_cpu"}
 
 
 def rows(trace: dict[str, np.ndarray]) -> np.ndarray:
@@ -48,13 +50,20 @@ def main() -> None:
     if len(sys.argv) not in (4, 5):
         raise SystemExit(__doc__)
     trace, moves, frames, worlds = *sys.argv[1:4], sys.argv[4] if len(sys.argv) == 5 else str(WORLDS)
-    program = pathlib.Path(__file__).resolve().parent.parent / "build" / "follow_gpu"
-    if not program.exists():
-        raise SystemExit("build it first: backends/cuda/build.sh follow")
+    root = pathlib.Path(__file__).resolve().parent.parent
+    asked = os.environ.get("BACKEND")
+    if asked and asked not in PROGRAMS:
+        raise SystemExit(f"BACKEND is cuda, metal or cpu, not {asked}")
+    names = [PROGRAMS[asked]] if asked else list(PROGRAMS.values())
+    program = next((p for name in names if (p := root / "build" / name).exists()), None)
+    if program is None:
+        raise SystemExit(f"build {' or '.join(names)} first: see USAGE.md, A network from your own videos")
     with tempfile.NamedTemporaryFile(suffix=".bin") as target:
         rows(dict(np.load(trace))).tofile(target.name)
-        pot = pathlib.Path(moves).with_suffix(".pot")
-        raise SystemExit(subprocess.run([program, target.name, worlds, moves, pot, frames], check=False).returncode)
+        moves = pathlib.Path(moves).resolve()
+        files = [moves, moves.with_suffix(".pot"), pathlib.Path(frames).resolve()]
+        # the programs look for the level and the shaders from the root
+        raise SystemExit(subprocess.run([program, target.name, worlds, *files], check=False, cwd=root).returncode)
 
 
 if __name__ == "__main__":

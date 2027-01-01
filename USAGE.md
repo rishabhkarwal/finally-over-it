@@ -19,7 +19,7 @@ What works where:
 | Part | macOS | Linux |
 |---|---|---|
 | Extract, simulator, training | Yes | Yes |
-| Search | No | Yes, with an NVIDIA GPU |
+| Search | Yes | Yes |
 | Playing in the real game | Yes | Yes |
 | Films, tracing a video | Yes | Not tested |
 
@@ -337,7 +337,7 @@ CLOCK=2177 BREATH_AT=4.83817768 HUMAN=0 tools/follow <run>.npz <run>.moves recs/
 tools/paths.py <run>.moves ...
 ```
 
-`tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way, and needs an NVIDIA GPU. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_65.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
+`tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way. Without an NVIDIA GPU, build it with `backends/metal/build.sh follow` for an Apple one or `cmake --build build --target follow_cpu` for the processor. It uses the fastest one you built. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_65.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
 
 ### The human limits
 
@@ -430,13 +430,15 @@ The file needs a few moves after the win; [Settings](#settings) shows how to add
 > [!NOTE]
 > The searches don't know about the human limits, so their climbs may need a hand no person has. I didn't use them for the 57.65 s climb.
 
-Search finds faster climbs than the network plays by itself. Both searches need an NVIDIA GPU and a trained network to suggest moves. Build them first:
+Search finds faster climbs than the network plays by itself. Both searches need a trained network to suggest moves. Build them first, here for an NVIDIA GPU:
 
 ```sh
 ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh search
 ARCH=sm_86 DEFS="-DHOLD_FRAMES=2" backends/cuda/build.sh explore
 export CLOCK=2177 BREATH_AT=4.83817768
 ```
+
+On an Apple GPU, use `backends/metal/build.sh` with the same `DEFS`, and `build/metal_search` and `build/metal_explore` below. `cmake --build build --target search_cpu explore_cpu` builds them for the processor, for networks with 30 actions a second and 256 inputs. Use fewer worlds there, such as 256.
 
 **Beam search** starts from nothing but the network. It plays many climbs side by side and keeps the ones ahead. It takes a few minutes:
 
