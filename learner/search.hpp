@@ -8,8 +8,11 @@
 #include <algorithm>
 #include <unordered_map>
 
-constexpr int WINDOW = 3, BRANCH = 8; // actions between two choices, copies of each kept world
-constexpr float BEHIND = 60.0f;       // progress behind the leader at which being different no longer counts
+#ifndef SEARCH_WINDOW
+#define SEARCH_WINDOW 3
+#endif
+constexpr int WINDOW = SEARCH_WINDOW, BRANCH = 8; // actions between two choices, copies of each kept world
+constexpr float BEHIND = 60.0f; // progress behind the leader at which being different no longer counts
 
 inline void play_all(Env &env, const std::vector<std::pair<int, const Start *>> &start) {
     env.restore(start), env.step(0);
@@ -29,6 +32,9 @@ template <class Learner> int search_main(int argc, char **argv) {
     start_at(c, std::stoi(std::getenv("CLOCK")), std::stof(std::getenv("BREATH_AT")));
     Env env(c, n);
     std::mt19937 rng(std::random_device{}());
+    Settings set = settings_of(argv[1]); // the hand the net trained with, unless the environment says otherwise
+    set.built(HOLD, MOUSE, VIEW);
+    const HumanHand human = human_hand(set);
     Learner ppo({.inputs = VIEW, .actions = 2, .hidden = goi::Ppo::width_of(argv[1])}, rng());
     ppo.load(argv[1]);
     const Start first{c.in[0], c.frameIn[0], {}};
@@ -114,6 +120,7 @@ template <class Learner> int search_main(int argc, char **argv) {
                 const size_t p = size_t(parent[t]);
                 if (p != t) {
                     now[t] = now[p], a[2 * t] = a[2 * p], a[2 * t + 1] = a[2 * p + 1];
+                    std::copy_n(env.hands() + p * HAND, HAND, env.hands() + t * HAND);
                 }
                 out[t] = 0;
                 // half the worlds act as the net does, a third are pushed off it and the rest hold one random move
@@ -133,8 +140,8 @@ template <class Learner> int search_main(int argc, char **argv) {
             // children of one parent share its sampled move, so each adds its own noise
             const b2Vec2 net(held[t] ? 0.0f : a[2 * t] + 0.15f * normal(rng),
                              held[t] ? 0.0f : a[2 * t + 1] + 0.15f * normal(rng));
-            env.mouse()[t].Set(std::clamp(net.x + push[t].x, -4.0f, 4.0f) * MOUSE,
-                               std::clamp(net.y + push[t].y, -4.0f, 4.0f) * MOUSE);
+            const float want[2] = {net.x + push[t].x, net.y + push[t].y};
+            env.mouse()[t] = human.move(env.hands() + t * HAND, human.wanted(want, MOUSE), HOLD);
         }
         played.insert(played.end(), env.mouse(), env.mouse() + n);
         env.step(HOLD);
