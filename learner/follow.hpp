@@ -12,7 +12,7 @@
 #include <unordered_map>
 
 static_assert(HOLD == 4, "the target has a row for every 4 steps");
-constexpr int BRANCH = 8;       // copies of each kept world
+constexpr int BRANCH = 4;       // copies of each kept world
 constexpr float FORGET = 0.93f; // of the error so far, kept from one action to the next
 constexpr float STRAY = 1.7f;   // metres off the target at which it goes back for another try
 constexpr int TRIES = 12;       // at one place, before it may stray twice as far there
@@ -126,7 +126,7 @@ inline int follow_main(int argc, char **argv) {
             const Runner &lead = run[size_t(order[0])];
             const Target &was = target[place(actions > 0 ? actions - 1 : 0, lead.shift)];
             const b2Vec2 at = mesh(lead.view);
-            astray = b2Vec2(at.x - was.x, at.y - was.y).Length();
+            astray = was.sure * b2Vec2(at.x - was.x, at.y - was.y).Length();
             if (actions % 60 == 0) {
                 std::printf("%5.2f s: %zu cells, error %.2f, pot %.2f %.2f, %.2f m off, shift %d, speed %.1f %.1f for "
                             "%.1f %.1f, head %.2f %.2f for %.2f %.2f\n",
