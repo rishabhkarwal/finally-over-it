@@ -401,7 +401,7 @@ It plays 2,048 climbs, a quarter of them at each of four amounts of random varia
 
 The random variation is the same every time, so a second run gives the same scores. The hand and the clock come from `settings.txt` beside the network; `HUMAN`, `CLOCK` and `BREATH_AT` change them.
 
-On an Apple GPU, or on the processor for networks with 30 actions a second. The Apple one plays without the human limits:
+On an Apple GPU, or on the processor for networks with 30 actions a second:
 
 ```sh
 DEFS="-DHOLD_FRAMES=2" backends/metal/build.sh policy
