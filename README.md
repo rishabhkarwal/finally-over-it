@@ -1,22 +1,22 @@
 # Finally Over It: an AI that beats Getting Over It
 
-A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **57.65 seconds**, 0.68 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO found the climb in a C++ reconstruction of the game's physics.
+A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **57.10 seconds**, 1.22 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO found the climb in a C++ reconstruction of the game's physics.
 
 This project is still in its early stages. I'm training on one modest GPU, so only its best climbs beat the world record. Most are still a little behind, but it's certainly catching up.
 
-https://github.com/user-attachments/assets/3dd18f8c-acfd-487d-b25d-e2b06ff5b03f
+https://github.com/user-attachments/assets/c04e2203-3771-4671-804c-141f0e6b71eb
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
-  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 57.65 s, the human world record at 58.33 s">
+  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 57.10 s, the human world record at 58.33 s">
 </picture>
 
 | Climb | Time |
 |---|---|
-| Network, with human limits | **57.647 s** |
+| Network, with human limits | **57.105 s** |
 | Human world record, Oyama Takeshi | 58.326 s |
 
-Both are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless). The network found this climb in the simulator, and it was replayed in the real game. A typical climb takes about 59.9 s, and 98.6% reach the top. The hand has [human limits](#human-limits), but no reaction delay yet.
+Both are from the real game, timed by the [speedrun.com rules](https://www.speedrun.com/goiwbf?h=glitchless). The network found this climb in the simulator, and it was replayed in the real game. A typical climb takes about 58.8 s, and about 99% reach the top. The hand has [human limits](#human-limits), but no reaction delay yet.
 
 ## Why I made this
 
@@ -52,17 +52,17 @@ The network says where it wants the hand to go, and a model of a hand follows as
 | Limit | Value | Highest in this climb | Based on |
 |---|---|---|---|
 | Hand speed | 0.7 m/s | 0.70 | Fast enough for the top 10's quickest swings. Professionals reach 1.80 |
-| Acceleration | 27 m/s² | 27.1 | Quickest professional |
+| Acceleration | 27 m/s² | 26.3 | Quickest professional |
 | Sideways acceleration | 11.5 m/s² | 11.8 | Quickest professional |
-| Change of acceleration | 700 m/s³ | 1,850 | Turns about as quick as the quickest professional's |
+| Change of acceleration | 700 m/s³ | 1,840 | Turns about as quick as the quickest professional's |
 | Finest move | 0.018 mm | Smallest step, so no highest | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) |
 | Reaction delay | None | None | People take [about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) |
 
-Values are for an 800 DPI mouse, and rounding puts two slightly over. The change of acceleration is well over in about 4% of steps, because the speed and sideways limits act after it. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
+Values are for an 800 DPI mouse, and rounding puts the sideways acceleration slightly over. The change of acceleration is well over in about 5% of steps, because the speed and sideways limits act after it. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
 
 ## Training
 
-The network started from random weights and played 5 billion actions, which took 7.7 hours on an RTX 3050:
+The network started from random weights and played 9.8 billion actions, which took 14 hours on an RTX 3050:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/training-dark.svg">

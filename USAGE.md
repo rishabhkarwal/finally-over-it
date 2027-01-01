@@ -195,10 +195,10 @@ All settings are environment variables in front of the command, as above.
 
 `STARTS` and `CLIMB` also need `CLOCK=2177 BREATH_AT=4.83817768`, the state of the game's clock and animation when the player can first move. The climbs in the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) use the same numbers.
 
-The climb must hold each move for at least as many physics steps as your trainer does. The 57.65 s climb changes its move on every step, so it needs a trainer built for 120 actions a second (see [Actions a second](#actions-a-second)):
+The climb must hold each move for at least as many physics steps as your trainer does. The 57.10 s climb changes its move on every step, so it needs a trainer built for 120 actions a second (see [Actions a second](#actions-a-second)):
 
 ```sh
-CLOCK=2177 BREATH_AT=4.83817768 STARTS=57_65.moves LAMBDA=0.9875 build/train_gpu run_logs/first 60 32768 recs/start.bin
+CLOCK=2177 BREATH_AT=4.83817768 STARTS=57_10.moves LAMBDA=0.9875 build/train_gpu run_logs/first 60 32768 recs/start.bin
 ```
 
 `CLIMB` also needs a few moves after the win. Wins saved by `tools/play` go on for 2 seconds after it, but a training run's `best.moves` stops at the win. This repeats its last move 60 times:
@@ -275,7 +275,7 @@ When the network stops getting better, a copy of the run trains on the faster on
 | `HUMAN_MM` | 0.176 | Millimetres of hand for one unit of mouse movement |
 | `HUMAN_SPEED` | 85.2 | The hand's top speed in mouse units a step, before `HUMAN_EASE`. 85.2 is 1.8 m/s |
 
-The 57.65 s climb and its network used `HUMAN=0 HUMAN_EASE=1 HUMAN_SPEED=33`: no delay, and at most 0.7 m/s.
+The 57.10 s climb and its network used `HUMAN=0 HUMAN_EASE=1 HUMAN_SPEED=33`: no delay, and at most 0.7 m/s.
 
 **Speed.** These change nothing about what is learned:
 
@@ -288,7 +288,7 @@ The 57.65 s climb and its network used `HUMAN=0 HUMAN_EASE=1 HUMAN_SPEED=33`: no
 
 ### The settings I used
 
-These trained the network behind the 57.65 s climb. Save them as `settings.txt` and give the file to `tools/run`, or to `tools/train` as `SETTINGS=settings.txt`:
+These trained the network behind the 57.10 s climb. Save them as `settings.txt` and give the file to `tools/run`, or to `tools/train` as `SETTINGS=settings.txt`:
 
 ```
 HIDDEN 512
@@ -337,7 +337,7 @@ CLOCK=2177 BREATH_AT=4.83817768 HUMAN=0 tools/follow <run>.npz <run>.moves recs/
 tools/paths.py <run>.moves ...
 ```
 
-`tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way. Without an NVIDIA GPU, build it with `backends/metal/build.sh follow` for an Apple one or `cmake --build build --target follow_cpu` for the processor. It uses the fastest one you built. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_65.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
+`tools/trace` finds the pot and the hammer in the video. `tools/follow` finds mouse moves that take the simulator's climber the same way. Without an NVIDIA GPU, build it with `backends/metal/build.sh follow` for an Apple one or `cmake --build build --target follow_cpu` for the processor. It uses the fastest one you built. `tools/paths.py` joins the climbs into `recs/paths.bin`. One climb is enough, so `57_10.moves` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) works too, with a trainer built for 120 actions a second.
 
 ### The human limits
 
@@ -352,15 +352,15 @@ tools/paths.py <run>.moves ...
 | Finest move | 0.018 mm | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) of 0.018 to 0.036 mm |
 | Reaction delay | None | People start to correct a movement [after about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) and reach full force by [about 150 ms](https://arxiv.org/abs/2104.06275). The trainer can add a delay, but this network was trained without one |
 
-The hand in the 57.65 s climb, measured from its mouse moves:
+The hand in the 57.10 s climb, measured from its mouse moves:
 
 | | Half the time under | 99% under | Highest |
 |---|---|---|---|
-| Speed | 0.59 m/s | 0.70 m/s | 0.70 m/s |
-| Acceleration | 6.7 m/s² | 18.7 m/s² | 27.1 m/s² |
+| Speed | 0.60 m/s | 0.70 m/s | 0.70 m/s |
+| Acceleration | 6.8 m/s² | 18.0 m/s² | 26.3 m/s² |
 | Sideways acceleration | 4.9 m/s² | 11.7 m/s² | 11.8 m/s² |
 
-The highest accelerations are slightly over the limits because each move is rounded to the finest one.
+The highest sideways acceleration is slightly over its limit because each move is rounded to the finest one.
 
 Distances are for an 800 DPI mouse with the game's sensitivity at its highest. A video shows the hammer and not the mouse, so the speedruns can't give the hand's own figures. They do check the limits: a hand inside them can follow four of the traced runs to the top in the simulator, the record included.
 
@@ -436,7 +436,7 @@ The file needs a few moves after the win; [Settings](#settings) shows how to add
 ## 4. Search
 
 > [!NOTE]
-> The searches don't know about the human limits, so their climbs may need a hand no person has. I didn't use them for the 57.65 s climb.
+> The searches don't know about the human limits, so their climbs may need a hand no person has. I didn't use them for the 57.10 s climb.
 
 Search finds faster climbs than the network plays by itself. Both searches need a trained network to suggest moves. Build them first, here for an NVIDIA GPU:
 
@@ -543,15 +543,15 @@ HOLD=1 GHOST= REPLAY=<climb.moves> tools/play <ppo.bin>
 
 The climb's `.pot` file must be beside it. The network takes over if the climb goes off course, or if the game starts at a different clock than 2177.
 
-To try it without training, download `57_65.moves`, `57_65.pot`, `57_65.bin` and `settings.txt` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) into one folder. The tools read the hand's limits and the actions a second from `settings.txt`:
+To try it without training, download `57_10.moves`, `57_10.pot`, `57_10.bin` and `settings.txt` from the [releases](https://github.com/rishabhkarwal/finally-over-it/releases) into one folder. The tools read the hand's limits and the actions a second from `settings.txt`:
 
 ```sh
-GHOST= REPLAY=<folder>/57_65.moves tools/play <folder>/57_65.bin
+GHOST= REPLAY=<folder>/57_10.moves tools/play <folder>/57_10.bin
 ```
 
 On Linux, a climb made for macOS leaves its path after about half a second, because the game rounds sines and arctangents with the system's own maths library. The network then plays the rest itself.
 
-To watch the network play by itself, use `LIVE=1` instead of `REPLAY=...`. Its climbs differ each time, most are slower than 57.65 s, and about 1 in 70 doesn't reach the top.
+To watch the network play by itself, use `LIVE=1` instead of `REPLAY=...`. Its climbs differ each time, most are slower than 57.10 s, and about 1 in 100 doesn't reach the top.
 
 | Setting | What it does |
 |---|---|
