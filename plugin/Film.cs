@@ -4,7 +4,11 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using UnityEngine;
+#if NEW_UNITY
+using Unity.Collections;
+#else
 using UnityEngine.Collections;
+#endif
 
 namespace Goi
 {

@@ -2,7 +2,13 @@ using System;
 using System.Collections;
 using System.Linq;
 using UnityEngine;
-using UnityEngine.PostProcessing;
+#if NEW_UNITY
+using Blur = UnityEngine.Rendering.PostProcessing.PostProcessVolume;
+using BlurProfile = UnityEngine.Rendering.PostProcessing.PostProcessProfile;
+#else
+using Blur = UnityEngine.PostProcessing.PostProcessingBehaviour;
+using BlurProfile = UnityEngine.PostProcessing.PostProcessingProfile;
+#endif
 
 namespace Goi
 {
@@ -32,7 +38,7 @@ namespace Goi
         Vector3 skyScale;
         // winning turns on the stars and the credits and turns off the foreground's blur, wherever the camera looks
         GravityControl ending;
-        PostProcessingProfile blur;
+        BlurProfile blur;
         // the stars are another flat picture
         Transform stars;
         Vector3 starsScale;
@@ -64,7 +70,7 @@ namespace Goi
             sky = GameObject.Find("Sky").transform;
             skyScale = sky.localScale;
             ending = FindObjectOfType<GravityControl>();
-            blur = ending.fgCam.GetComponent<PostProcessingBehaviour>().profile;
+            blur = ending.fgCam.GetComponent<Blur>().profile;
             stars = ending.starNest.transform;
             starsScale = stars.localScale;
             starLight = stars.GetComponent<MeshRenderer>().sharedMaterial;
@@ -149,7 +155,7 @@ namespace Goi
         void ShowEnding(float part)
         {
             starLight.SetFloat("_Brightness", part * brightness);
-            ending.fgCam.GetComponent<PostProcessingBehaviour>().profile = part > 0f ? ending.blurOffProfile : blur;
+            ending.fgCam.GetComponent<Blur>().profile = part > 0f ? ending.blurOffProfile : blur;
         }
 
         // half the height of a view that reaches this part of the gap from its middle

@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net35</TargetFramework>
     <AssemblyName>Goi</AssemblyName>
     <RootNamespace>Goi</RootNamespace>
     <LangVersion>latest</LangVersion>
@@ -10,11 +9,19 @@
     <GameDir Condition="'$(GameDir)' == ''">$(HOME)/goi_instances/instance_2</GameDir>
     <Managed>$(GameDir)/GettingOverIt.app/Contents/Resources/Data/Managed</Managed>
     <Managed Condition="Exists('$(GameDir)/GettingOverIt_Data')">$(GameDir)/GettingOverIt_Data/Managed</Managed>
-    <DefineConstants Condition="Exists('../recs/Offsets.cs')">$(DefineConstants);OFFSETS</DefineConstants>
+    <!-- 1.5861 is Unity 2017, 1.60 is Unity 2020 and the newest is Unity 6 -->
+    <TargetFramework>net35</TargetFramework>
+    <TargetFramework Condition="Exists('$(Managed)/Unity.Postprocessing.Runtime.dll')">netstandard2.0</TargetFramework>
+    <TargetFramework Condition="Exists('$(Managed)/Unity.Scripting.dll')">netstandard2.1</TargetFramework>
+    <DefineConstants Condition="'$(TargetFramework)' != 'net35'">$(DefineConstants);NEW_UNITY</DefineConstants>
+    <!-- names Unity 6 has replaced but still has; Unity 2017 has only these -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+    <!-- the offsets are the macOS game's -->
+    <DefineConstants Condition="Exists('../recs/Offsets.cs') And Exists('$(GameDir)/GettingOverIt.app')">$(DefineConstants);OFFSETS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net35" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Condition="'$(TargetFramework)' == 'net35'" Include="Microsoft.NETFramework.ReferenceAssemblies.net35" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -28,6 +35,8 @@
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(Managed)/UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(Managed)/UnityEngine.TextRenderingModule.dll" Private="false" />
     <Reference Include="UnityEngine.Physics2DModule" HintPath="$(Managed)/UnityEngine.Physics2DModule.dll" Private="false" />
+    <Reference Condition="'$(TargetFramework)' != 'net35'" Include="UnityEngine.InputLegacyModule" HintPath="$(Managed)/UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Condition="'$(TargetFramework)' != 'net35'" Include="Unity.Postprocessing.Runtime" HintPath="$(Managed)/Unity.Postprocessing.Runtime.dll" Private="false" />
     <Reference Include="UnityEngine.AudioModule" HintPath="$(Managed)/UnityEngine.AudioModule.dll" Private="false" />
   </ItemGroup>
 

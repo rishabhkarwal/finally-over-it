@@ -580,12 +580,21 @@ namespace Goi
             wr.Write(sliding.bounciness);
             wr.Write(Native(rb));
             var points = Traverse.Create(s).Field("collisionPoints").GetValue<Dictionary<Collider2D, ContactPoint2D[]>>();
+#if NEW_UNITY
+            var touching = new ContactPoint2D[32];
+            Array.Resize(ref touching, own.GetContacts(touching));
+#endif
             wr.Write(points.Count);
             foreach (KeyValuePair<Collider2D, ContactPoint2D[]> e in points)
             {
+                ContactPoint2D[] held = e.Value;
+#if NEW_UNITY
+                // from 1.60 every entry is one shared array with stale slots, so ask the physics engine instead
+                held = Array.FindAll(touching, p => p.collider == e.Key || p.otherCollider == e.Key);
+#endif
                 wr.Write(Native(e.Key));
-                wr.Write(e.Value.Length);
-                foreach (ContactPoint2D p in e.Value)
+                wr.Write(held.Length);
+                foreach (ContactPoint2D p in held)
                 {
                     wr.Write(p.point.x);
                     wr.Write(p.point.y);
