@@ -247,6 +247,15 @@ template <class Learner> int explore_main(int argc, char **argv) {
     double told = 0;
     long tried = 0, kept = 0, broken = 0;
     int wins = 0;
+    std::vector<b2Vec2> won; // the fastest climb not yet written
+    View ended;
+    double wrote = 0;
+    const auto write_win = [&] {
+        write_climb(c, won, ended, (dir + "/win.moves").c_str(), (dir + "/win.pot").c_str());
+        std::printf("%6.1f min: wrote the climb of %zu actions; repeated bit for bit\n", elapsed(), won.size());
+        std::fflush(stdout);
+        won.clear(), wrote = elapsed();
+    };
     while (elapsed() < minutes) {
         // a world that has just claimed a cell goes on from it, the others start from another one
         std::vector<Square *> square;
@@ -326,11 +335,9 @@ template <class Learner> int explore_main(int argc, char **argv) {
                 }
                 if (v.offRoute < 0.0f) {
                     dead[t] = 1, best = time[t], ++wins;
-                    std::vector<b2Vec2> all = moves_to(node[t]);
-                    all.insert(all.end(), &since[t * size_t(leg_length)], &since[t * size_t(leg_length)] + count[t]);
-                    write_climb(c, all, v, (dir + "/win.moves").c_str(), (dir + "/win.pot").c_str());
-                    std::printf("%6.1f min: won after %d actions, %.2f s; repeated bit for bit\n", elapsed(), best,
-                                best * HOLD / 120.0);
+                    won = moves_to(node[t]), ended = v;
+                    won.insert(won.end(), &since[t * size_t(leg_length)], &since[t * size_t(leg_length)] + count[t]);
+                    std::printf("%6.1f min: won after %d actions, %.2f s\n", elapsed(), best, best * HOLD / 120.0);
                     std::fflush(stdout);
                     continue;
                 }
@@ -340,6 +347,10 @@ template <class Learner> int explore_main(int argc, char **argv) {
                 }
             }
             env.save(keepers);
+        }
+        // playing a climb again takes up to a minute, and most gain a step or two on the last
+        if (!won.empty() && elapsed() - wrote > 5) {
+            write_win();
         }
         if (elapsed() - told > 2 || elapsed() >= minutes) {
             told = elapsed();
@@ -355,6 +366,10 @@ template <class Learner> int explore_main(int argc, char **argv) {
                 most * HOLD / 120.0, apart);
             std::fflush(stdout);
         }
+    }
+
+    if (!won.empty()) {
+        write_win();
     }
 
     // every cell's place and time, for a map
