@@ -23,7 +23,7 @@ What works where:
 | Playing in the real game | Yes | Yes |
 | Films, tracing a video | Yes | Not tested |
 
-Every version of the game can be played, but training data comes from 1.5861 only:
+Use version 1.5861. It works on every system, the network is fastest in it, and training data comes from it only. The others can be played too:
 
 | Version | macOS game | Linux game | Windows game |
 |---|---|---|---|
