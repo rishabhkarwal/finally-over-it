@@ -1,5 +1,6 @@
 // human climbs as teachers: how each held the pot and the hammer head with so many human seconds left
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -88,16 +89,18 @@ struct Teach {
         const size_t b = size_t(left / split);
         return b > 0 && b < met.size() ? 1 - met[b] : 0.0f;
     }
+    float open(size_t b) const { return std::max(0.0f, 1 - 2 * met[b]); }
     // 1 in the pose of the best teacher, 0.61 with the pot 1 m off, 0.37 with the head 1 m off
     // a split lets go as the net learns it, and is free once half its tries are as quick as the quickest human
     float near(const Pose &p, float left) const {
         if (runs.empty()) {
             return 0.0f;
         }
-        const size_t b = std::min(size_t(left / split), met.size() - 1), rows = runs[0].when.size(),
+        // blended between the middles of two splits, since a step at the edge paid and took back up to 1.4 for nothing
+        const float at = std::clamp(left / split - 0.5f, 0.0f, float(met.size() - 1));
+        const size_t b = size_t(at), next = std::min(b + 1, met.size() - 1), rows = runs[0].when.size(),
                      early = std::min(size_t((left + Paths::ONWARD) * ROWS), rows - 1),
                      late = size_t(std::max(left - Paths::ONWARD, 0.0f) * ROWS);
-        const float open = std::max(0.0f, 1 - 2 * met[b]);
         float best = 0.0f;
         for (const Run &r : runs) {
             // the seconds left jump a little between paths side by side, so the place picks the pose
@@ -111,9 +114,10 @@ struct Teach {
                 }
             }
             const Pose &q = r.pose[row];
-            const float hx = p[2] - q[2], hy = p[3] - q[3];
-            best = std::max(best, r.weight[b] * std::exp(-0.5f * pot - hx * hx - hy * hy));
+            const float hx = p[2] - q[2], hy = p[3] - q[3],
+                        pull = std::lerp(open(b) * r.weight[b], open(next) * r.weight[next], at - float(b));
+            best = std::max(best, pull * std::exp(-0.5f * pot - hx * hx - hy * hy));
         }
-        return open * best;
+        return best;
     }
 };

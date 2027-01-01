@@ -140,20 +140,34 @@ int main(int argc, char **argv) {
     Teach teach(reward.split);
     teach.add(poses, SECOND, *reward.map);
     float last = reward.map->whole, least = 1, away = 0;
+    std::vector<float> lefts(pot.size());
     for (size_t k = 1; k < pot.size(); ++k) {
         last = reward.map
                    ->at(pot[k][0], pot[k][1], (pot[k][0] - pot[k - 1][0]) / SECOND,
                         (pot[k][1] - pot[k - 1][1]) / SECOND, last)
                    .left;
+        lefts[k] = last;
         least = std::min(least, teach.near(poses[k], last));
         away = std::max(away, teach.near({pot[k][0], pot[k][1], 1.0f, 3.0f}, last));
     }
     check(least > 0.6f && away < 0.4f,
           "a teacher's own pose pulls at least " + std::to_string(least) + ", 1 m off at most " + std::to_string(away));
-    for (int k = 0; k < 2000; ++k) {
-        teach.learned(int(last / reward.split), true);
+    // one learnt split in the middle of the climb: its teacher is let go and taken up again smoothly
+    std::ranges::fill(teach.met, 0.0f);
+    teach.met[teach.met.size() / 2] = 1;
+    float jump = 0, before = 1, low = 1;
+    for (size_t k = 1; k < pot.size(); ++k) {
+        const float pull = teach.near(poses[k], lefts[k]);
+        jump = std::max(jump, std::abs(pull - before)), before = pull, low = std::min(low, pull);
     }
-    check(teach.near(poses.back(), last) == 0.0f, "a learnt split lets go");
+    check(low < 0.1f && jump < 0.3f,
+          "a learnt split lets go to " + std::to_string(low) + ", by at most " + std::to_string(jump) + " a step");
+    for (size_t b = 0; b < teach.met.size(); ++b) {
+        for (int k = 0; k < 2000; ++k) {
+            teach.learned(int(b), true);
+        }
+    }
+    check(teach.near(poses.back(), last) == 0.0f, "learnt splits let go");
 
     // whatever the poses, a potential gives back all it paid
     Reward::Try t{.pose = 0.4f};
