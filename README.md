@@ -1,19 +1,19 @@
 # Finally Over It: an AI that beats Getting Over It
 
-A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **50.65 seconds**, 7.67 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO and a search found the climb in a C++ reconstruction of the game's physics.
+A reinforcement learning (RL) AI bot for *Getting Over It with Bennett Foddy*. It finished the real game in **49.76 seconds**, 8.56 seconds faster than the human world record, with a mouse hand that can't move faster than a person's. A neural network trained with PPO and a search found the climb in a C++ reconstruction of the game's physics.
 
 This project is still in its early stages. I'm training on one modest GPU, so only the network's best climbs beat the world record. Most are still a little behind, but it's certainly catching up.
 
-https://github.com/user-attachments/assets/c7a6d86d-6a3e-4812-8ace-7bdcee0e694b
+https://github.com/user-attachments/assets/b902bde0-ef37-4992-b92a-4a47532e4b4e
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/climb-dark.svg">
-  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 50.65 s, the human world record at 58.33 s">
+  <img src="images/climb-light.svg" alt="Height against time in Getting Over It: the AI reaches the top at 49.76 s, the human world record at 58.33 s">
 </picture>
 
 | Climb | Time |
 |---|---|
-| Network and search | **50.654 s** |
+| Network and search | **49.762 s** |
 | Network alone | 57.105 s |
 | Human world record, Oyama Takeshi | 58.326 s |
 
@@ -60,7 +60,7 @@ The network or the search says where it wants the hand to go, and a model of a h
 | Finest move | 0.018 mm | Smallest step, so no highest | [Published range](https://doi.org/10.1007/978-3-642-23771-3_10) |
 | Reaction delay | None | None | People take [about 90 ms](https://doi.org/10.1523/JNEUROSCI.3112-18.2019) |
 
-Values are for an 800 DPI mouse, and rounding puts both accelerations slightly over. The change of acceleration is well over in about 5% of steps, because the speed and sideways limits act after it. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
+Values are for an 800 DPI mouse, and rounding puts both accelerations slightly over. The change of acceleration is well over in about 5% of steps, because the speed and sideways limits act after it. No limit yet covers how often the hand can make its quickest moves, so this climb has 35 hammer swings shorter than 150 ms, against 14 in the traced world record. The network also reads the game's internal state, where a person only sees the screen. The [usage guide](USAGE.md#the-human-limits) has more detail.
 
 ## Training
 
@@ -79,11 +79,11 @@ The times are from the climbs it trained on, smoothed and joined over restarts. 
 
 The [usage guide](USAGE.md#the-settings-i-used) has every setting.
 
-Search finds faster climbs than the network plays by itself. Starting from the network's best climb, it took 6.5 seconds off in just under five hours:
+Search finds faster climbs than the network plays by itself. Starting from the network's best climb, it took 7.3 seconds off in just over seven hours:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/search-dark.svg">
-  <img src="images/search-light.svg" alt="Best Getting Over It climb against hours of search: it falls from 57.10 s, the network alone, to 50.65 s after just under five hours, against the human record of 58.33 s">
+  <img src="images/search-light.svg" alt="Best Getting Over It climb against hours of search: it falls from 57.10 s, the network alone, to 49.76 s after just over seven hours, against the human record of 58.33 s">
 </picture>
 
 - Beam search goes up the climb once, keeping the climbs that are furthest ahead
