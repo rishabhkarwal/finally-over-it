@@ -5,8 +5,9 @@ import os
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/../recs")
 with open("native.json") as f:
-    at = json.load(f)["at"]
-if any(n is None for v in at.values() for n in v.values()):
+    native = json.load(f)
+at = native["at"]
+if any(n is None for v in (native["functions"], *at.values()) for n in v.values()):
     raise SystemExit("recs/native.json still has blank values: fill in every null")
 groups = {g: v for g, v in at.items() if not any(k.isdigit() for k in v)}
 with open("native.hpp", "w") as f:
@@ -22,7 +23,8 @@ def camel(s):
 
 with open("Offsets.cs", "w") as f:
     f.write("namespace Goi\n{\n    // potentially memory offsets\n    static class Offsets\n    {\n")
-    for g in ("rigidbody", "body"):
+    for g in ("rigidbody", "body", "time"):
         for k, n in groups[g].items():
             f.write(f"        internal const int {camel(g)}{camel(k)} = {n:#x};\n")
+    f.write(f"        internal const long TimeManager = {native['functions']['time_manager']:#x};\n")
     f.write("    }\n}\n")

@@ -2,9 +2,14 @@
   "functions": {
     "physics_manager": null,
     "physics_settings": null,
-    "world_step": null
+    "world_step": null,
+    "time_manager": null
   },
   "at": {
+    "time": {
+      "fixed": null,
+      "game": null
+    },
     "manager": {
       "world": null,
       "ignored": null,

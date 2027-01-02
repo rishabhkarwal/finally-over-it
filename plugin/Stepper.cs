@@ -65,6 +65,7 @@ namespace Goi
         HammerCollisions hammer;
         bool replyPending;
         bool continued;
+        int continuedAt;
         float updateTime;
 
         internal void Listen(int port, ManualLogSource logger)
@@ -82,6 +83,10 @@ namespace Goi
             if (pc == null && !continued)
             {
                 Continue();
+            }
+            else if (pc == null && Time.frameCount >= continuedAt + 21)
+            {
+                HoldClock();
             }
         }
 
@@ -112,6 +117,32 @@ namespace Goi
             log.LogInfo("lockstep pressing Continue at frame " + Time.frameCount);
             loader.ContinueGame();
             continued = true;
+            continuedAt = Time.frameCount;
+        }
+
+#if OFFSETS
+        delegate IntPtr NativeGet();
+        IntPtr time;
+        long gameTime;
+        long fixedTime;
+#endif
+
+        // a busy machine opens the level many frames late; each of them starts from the same clock until it does
+        void HoldClock()
+        {
+#if OFFSETS
+            if (time == IntPtr.Zero)
+            {
+                var get = (IntPtr)(Offsets.TimeManager - 0x100000000 + _dyld_get_image_header(0).ToInt64());
+                time = ((NativeGet)Marshal.GetDelegateForFunctionPointer(get, typeof(NativeGet)))();
+                gameTime = Marshal.ReadInt64(time, Offsets.TimeGame);
+                fixedTime = Marshal.ReadInt64(time, Offsets.TimeFixed);
+                return;
+            }
+            Marshal.WriteInt64(time, Offsets.TimeGame, gameTime);
+            Marshal.WriteInt64(time, Offsets.TimeFixed, fixedTime);
+            System.Threading.Thread.Sleep(20);
+#endif
         }
 
         void FixedUpdate()
